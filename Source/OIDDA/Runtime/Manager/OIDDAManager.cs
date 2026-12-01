@@ -27,6 +27,9 @@ public class OIDDAManager : Script
     [Range(0, 1), EditorDisplay("Director"), Tooltip("Influence of pacing on difficulty adjustments (0-1)")]
     public float DirectorInfluence = 0.7f;
 
+    [Range(0, 1), EditorDisplay("Director"), Tooltip("Blend between legacy and inverted pacing (0-1)")]
+    public float InvertPacingBlend = 0.5f;
+
     public DirectorManager Director = new();
 
     private OIDDAPlugin _pluginInstance;
@@ -168,7 +171,17 @@ public class OIDDAManager : Script
     float ApplyDirectorInfluence(float baseScore)
     {
         var pacingMultiplier = Director.DifficultyMultiplier;
-        var adjustedScore = Mathf.Lerp(baseScore, baseScore * pacingMultiplier, DirectorInfluence);
+
+        // Calculate both the legacy and inverted scores based on the pacing multiplier.
+        var legacyScore = baseScore * pacingMultiplier;
+        var invertedScore = Mathf.Saturate(baseScore / Mathf.Max(pacingMultiplier, 0.01f));
+
+        // Blended score between the legacy and inverted scores based on the InvertPacingBlend parameter.
+        float deviation = Mathf.Abs(pacingMultiplier - 1f);
+        float blendValue = Mathf.SmoothStep(0f,1f, deviation) * InvertPacingBlend;
+        var blendedScore = Mathf.Lerp(legacyScore, invertedScore, blendValue);
+
+        var adjustedScore = Mathf.Lerp(baseScore, blendedScore, DirectorInfluence);
 
         if (DebugMode)
         {
