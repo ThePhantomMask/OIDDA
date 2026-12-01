@@ -206,7 +206,17 @@ public sealed class OIDDAContext
     float ApplyDirectorInfluence(float baseScore)
     {
         var pacingMultiplier = _director.DifficultyMultiplier;
-        var adjustedScore = Mathf.Lerp(baseScore, baseScore * pacingMultiplier, _owner.DirectorInfluence);
+
+        // Calculate both the legacy and inverted scores based on the pacing multiplier.
+        var legacyScore = baseScore * pacingMultiplier;
+        var invertedScore = Mathf.Saturate(baseScore / Mathf.Max(pacingMultiplier, 0.01f));
+
+        // Blended score between the legacy and inverted scores based on the InvertPacingBlend parameter.
+        float deviation = Mathf.Abs(pacingMultiplier - 1f);
+        float blendValue = Mathf.SmoothStep(0f, 1f, deviation) * _owner.InvertPacingBlend;
+        var blendedScore = Mathf.Lerp(legacyScore, invertedScore, blendValue);
+
+        var adjustedScore = Mathf.Lerp(baseScore, blendedScore, _owner.DirectorInfluence);
 
         if (_owner.DebugMode)
         {

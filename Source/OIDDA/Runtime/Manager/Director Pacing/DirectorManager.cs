@@ -448,7 +448,7 @@ public class DirectorManager
         {
             if (rule == null) continue;
 
-            var score = overallScore + CalculateScoreByEmotion(rule, deltaTime);
+            var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult);
 
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, _store, smoothingManager, currentConfig.SmoothingSpeed, false))
@@ -457,19 +457,30 @@ public class DirectorManager
         return rulesApplied;
     }
 
-    float CalculateScoreByEmotion(DirectorRule rule, float deltaTime) => rule.Emotion switch
+    /// <summary>
+    /// Fixed time step used to scale the emotional score offset (60 Hz). The offset used to scale with the
+    /// real delta time, so raising <see cref="UpdateInterval"/> multiplied it (up to ~5 on a 0..1 score).
+    /// A fixed step keeps the same strength as the old 60 fps default for any interval or frame rate.
+    /// </summary>
+    const float EmotionReferenceStep = 1f / 60f;
+
+    float CalculateScoreByEmotion(DirectorRule rule)
     {
-        EmotionType.Stress => CurrentState switch
+        const float step = EmotionReferenceStep;
+        return rule.Emotion switch
         {
-            DirectorState.Build => deltaTime * 2f,
-            DirectorState.Peak => deltaTime * 5f,
-            DirectorState.Fade => -deltaTime * 1f,
-            DirectorState.Relax => -deltaTime * 3f,
+            EmotionType.Stress => CurrentState switch
+            {
+                DirectorState.Build => step * 2f,
+                DirectorState.Peak => step * 5f,
+                DirectorState.Fade => -step * 1f,
+                DirectorState.Relax => -step * 3f,
+                _ => 0f
+            },
+            EmotionType.Fatigue => (CurrentState == DirectorState.Relax) ? -step * 2f : step * 0.5f,
             _ => 0f
-        },
-        EmotionType.Fatigue => (CurrentState == DirectorState.Relax) ? -deltaTime * 2f : deltaTime * 0.5f,
-        _ => 0f
-    };
+        };
+    }
 
     /// <summary>
     /// Gets the current difficulty multiplier based on the pacing state and intensity.

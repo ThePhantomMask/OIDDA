@@ -25,6 +25,9 @@ public class OIDDAManager : Script
     [Range(0, 1), EditorDisplay("Director"), Tooltip("Influence of pacing on difficulty adjustments (0-1)")]
     public float DirectorInfluence = 0.7f;
 
+    [Range(0, 1), EditorDisplay("Director"), Tooltip("Blend between legacy and inverted pacing (0-1)")]
+    public float InvertPacingBlend = 0.5f;
+
     public DirectorManager Director = new();
 
     /// <summary> Id of the default (local) player. Single-player always uses it. </summary>
