@@ -205,15 +205,20 @@ public struct GameplayValue
     /// <summary>
     /// Reads the value as <typeparamref name="T"/>. Returns true only if the value holds exactly that type (no conversion: an Int is not a
     /// Float). Otherwise it returns false and <paramref name="value"/> is the default for <typeparamref name="T"/> (0, false, a zero
-    /// vector, <see cref="Color.White"/>, <see cref="Quaternion.Identity"/>, an empty string...).
+    /// vector, <see cref="Color.White"/>, <see cref="Quaternion.Identity"/>, an empty string...). A null string or texture holds no object,
+    /// so it is not a match.
     /// </summary>
     public bool TryGetGameplayValueAs<T>(out T value)
     {
-        bool matched = Value is not null;
+        // Value boxes the stored value: read it once. A value that holds no object (a null string or texture) is not a match either.
+        if (Value is T typed)
+        {
+            value = typed;
+            return true;
+        }
 
-        // A value that holds the right type but no object (a null string or texture) still counts as a match, and reads as the default.
-        value = Value is T t ? t : GetDefaultForType<T>();
-        return matched;
+        value = GetDefaultForType<T>();
+        return false;
     }
 
     // The value as T, or the default for T when it holds another type.
