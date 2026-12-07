@@ -6,32 +6,6 @@ using System.Collections.Generic;
 namespace OIDDA;
 
 /// <summary>
-/// Evidence the manager can hand to the profiler besides the game variables.
-/// </summary>
-public readonly struct ProfileSignals
-{
-    public readonly bool HasOverallScore;
-    /// <summary> Difficulty score of the metrics, 0-1 (high = the player is struggling). </summary>
-    public readonly float OverallScore;
-    public readonly bool HasDirector;
-    /// <summary> Director stress, 0-100. </summary>
-    public readonly float Stress;
-    /// <summary> Director fatigue, 0-100. </summary>
-    public readonly float Fatigue;
-
-    public ProfileSignals(bool hasOverallScore, float overallScore, bool hasDirector, float stress, float fatigue)
-    {
-        HasOverallScore = hasOverallScore;
-        OverallScore = overallScore;
-        HasDirector = hasDirector;
-        Stress = stress;
-        Fatigue = fatigue;
-    }
-
-    public static ProfileSignals None => default;
-}
-
-/// <summary>
 /// Rule-based player profiling. Each style gets a score (0-1) from its <see cref="ProfileRule"/>s and a confidence (0-1).
 /// Styles are independent: a player can be Aggressive and Strategic at once.
 /// </summary>
@@ -40,7 +14,7 @@ public readonly struct ProfileSignals
 /// moving average. Confidence: coverage x warm-up x stability. Adaptive has no rules: it grows with how often the leading
 /// style changes. The class has no engine dependency beyond the vector types, so it can be tested on its own.
 /// </remarks>
-public class PlayerProfiler
+public class PlayerProfiler : IPlayerProfile
 {
     private const int StyleCount = 7;
     private const int RuledStyleCount = 6;           // every style but Adaptive
@@ -407,9 +381,13 @@ public class PlayerProfiler
             case float f: number = f; break;
             case int i: number = i; break;
             case bool b: number = b ? 1f : 0f; break;
-            case Vector2 v2: number = (float)v2.Length; break;
-            case Vector3 v3: number = (float)v3.Length; break;
-            case Vector4 v4: number = (float)v4.Length; break;
+            case Vector2 v2: number = v2.Length; break;
+            case Vector3 v3: number = v3.Length; break;
+            case Vector4 v4: number = v4.Length; break;
+            case Quaternion q: number = q.Length; break;
+            case Color c: number = c.ValuesSum; break;
+            case Transform t: number = t.Translation.Length; break;
+            case Matrix m: number = m.TranslationVector.Length; break;
             default: number = 0f; return false;
         }
 

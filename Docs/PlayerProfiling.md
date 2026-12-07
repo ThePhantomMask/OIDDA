@@ -102,6 +102,36 @@ manager.OnStyleChanged += (style, active) => { /* a style started or stopped cou
 `ORS.OnStyleChanged` is the manager's event: subscribe once the scene with the manager has loaded (before that the
 subscription is ignored, with a warning), and again if a scene change replaces the manager.
 
-Profiling only **reads**: it does not change the difficulty. With `UseProfiling` off every score is 0 and
+## Using styles in rules
+
+A condition (`DDACondition` of a rule or of a rule exception, `DirectorCondition` of a Director rule or exception) has a
+list **`StyleClauses`** next to its normal `Clauses`. Both lists follow the same `RequireAll` (AND / OR), so a rule can ask
+for "Aggressive **and** health below 30", or for "Struggling **or** health below 10".
+
+| Field | Meaning |
+| --- | --- |
+| `Style` | The style to ask about. |
+| `Mode` | `IsStyle`: the style counts as the player's (score and confidence over the thresholds of `ProfileSettings`). `IsNotStyle`: the style is known **not** to count. `ScoreAtLeast` / `ScoreAtMost`: compare the score with `Value`. |
+| `Value` | 0-1, for `ScoreAtLeast` and `ScoreAtMost`. |
+| `MinConfidence` | Default 0.5. Whatever the mode, the clause is **false** while the confidence of the style is under this. |
+
+What is not known never matches. A clause is false while the style's confidence is under `MinConfidence` (even
+`IsNotStyle`: a rule meant "for players who are not Struggling" does not fire in the first seconds, when nobody knows
+yet), while profiling is off and when a style has no data. A condition with no clauses at all (neither list) is true, as
+before.
+
+Rule exceptions work the same way: an exception whose condition is "Struggling" can swap a rule's values for softer
+ones.
+
+With `UseProfiling` off, style clauses are never met. If the config has any, OIDDA logs one warning when it loads.
+
+`ConditionBase.IsMet(metrics)` (no context) only knows the variable clauses, so style clauses are false there; the rules
+use `IsMet(metrics, ctx)`, where the context carries the profile.
+
+**A loop to know about:** with `UseDirectorSignalsForStruggling` on, Struggling depends on the Director stress and
+fatigue. A Director rule that depends on Struggling therefore closes a loop (the rule changes the stress, the stress
+changes Struggling). It works, but the effect can feed itself, so keep such rules gentle.
+
+Profiling only **reads**: it does not change the difficulty by itself, only the rules you write with style conditions do. With `UseProfiling` off every score is 0 and
 `DominantStyles` is empty. Changing the config at runtime restarts what was learned; scores are not saved between
 sessions.

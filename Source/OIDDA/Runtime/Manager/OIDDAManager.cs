@@ -95,6 +95,8 @@ public class OIDDAManager : Script
                 _isUseDirector = Director.currentConfig.UseDirector;
                 _isUseProfiling = Director.currentConfig.UseProfiling;
                 _profiler.Configure(Director.currentConfig.ProfileRules, Director.currentConfig.ProfileSettings);
+                Director.Profile = _isUseProfiling ? _profiler : null;
+                WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
             }
         }
         _timeSinceLastUpdate = _timeSinceLastAdjustment = 0;
@@ -222,7 +224,7 @@ public class OIDDAManager : Script
     int ApplyRules(Dictionary<string, object> currentValues, float overallScore)
     {
         var config = Director.currentConfig;
-        var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold);
+        var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null);
         int rulesApplied = 0;
 
         foreach (var rule in config.Rules)
@@ -299,6 +301,50 @@ public class OIDDAManager : Script
     {
         add => _profiler.StyleChanged += value;
         remove => _profiler.StyleChanged -= value;
+    }
+
+    private bool _warnedStyleClauses;
+
+    // Style clauses are false while profiling is off, so rules that depend on them silently never fire: say it once.
+    void WarnIfStyleClausesWithoutProfiling(OIDDAConfig config)
+    {
+        if (_isUseProfiling || _warnedStyleClauses || !ConfigUsesStyleClauses(config)) return;
+
+        _warnedStyleClauses = true;
+        Debug.LogWarning("[OIDDA] The config has rules with style conditions, but UseProfiling is off: those conditions are never met. Turn UseProfiling on in the OIDDA config.");
+    }
+
+    static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;
+
+    static bool ConfigUsesStyleClauses(OIDDAConfig config)
+    {
+        if (config.Rules != null)
+        {
+            foreach (var rule in config.Rules)
+            {
+                if (rule == null) continue;
+                if (HasStyleClauses(rule.Condition)) return true;
+                if (rule.RuleExceptions == null) continue;
+
+                foreach (var exception in rule.RuleExceptions)
+                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
+            }
+        }
+
+        if (config.DirectorRules != null)
+        {
+            foreach (var rule in config.DirectorRules)
+            {
+                if (rule == null) continue;
+                if (HasStyleClauses(rule.Condition)) return true;
+                if (rule.RuleExceptions == null) continue;
+
+                foreach (var exception in rule.RuleExceptions)
+                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
+            }
+        }
+
+        return false;
     }
 
     void UpdateProfiler()
