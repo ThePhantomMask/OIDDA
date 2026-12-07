@@ -37,4 +37,16 @@ public class OIDDAConfig
     public bool UseDirector = true;
     [EditorOrder(2), EditorDisplay("Config")]
     public float SmoothingSpeed = 0.1f;
+    /// <summary>
+    /// Turns on player profiling (play styles with score and confidence). Off by default: nothing changes without it.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Profiling")]
+    public bool UseProfiling = false;
+    /// <summary>
+    /// Evidence for each play style: which game variable to read, how, and with what weight.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Profiling")]
+    public List<ProfileRule> ProfileRules = new();
+    [EditorDisplay("Profiling")]
+    public PlayerProfilerSettings ProfileSettings = new();
 }

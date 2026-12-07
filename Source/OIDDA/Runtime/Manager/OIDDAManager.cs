@@ -34,7 +34,8 @@ public class OIDDAManager : Script
 
     private OIDDAPlugin _pluginInstance;
 
-    private bool _isUseSmoothing, _isUseDirector;
+    private bool _isUseSmoothing, _isUseDirector, _isUseProfiling;
+    private readonly PlayerProfiler _profiler = new();
     private Dictionary<string, IORSAgentD> _orsAgentDB = new();
     private Dictionary<string, IORSAgentS> _staticORSDB = new();
     private float _updateInterval, _delay, _timeSinceLastUpdate = 0f, _timeSinceLastAdjustment = 0f;
@@ -92,6 +93,8 @@ public class OIDDAManager : Script
                     ? Director.currentConfig.UseDirectorSmoothing
                     : _isUseSmoothing;
                 _isUseDirector = Director.currentConfig.UseDirector;
+                _isUseProfiling = Director.currentConfig.UseProfiling;
+                _profiler.Configure(Director.currentConfig.ProfileRules, Director.currentConfig.ProfileSettings);
             }
         }
         _timeSinceLastUpdate = _timeSinceLastAdjustment = 0;
@@ -104,6 +107,7 @@ public class OIDDAManager : Script
         if (_staticORSDB.Count != 0) _staticORSDB.Clear();
         _smoothingManager.Clear();
         Director.ResetSmoothing();
+        _profiler.Reset();
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
         _pendingSends.Clear();
@@ -265,6 +269,7 @@ public class OIDDAManager : Script
         if (_delay != 0f) FlushPendingSends();
         if (_isUseSmoothing) _smoothingManager.SmoothUpdate(Time.DeltaTime);
         if (_isUseDirector) Director.OnDirectorUpdate(Time.DeltaTime, _currentGlobal);
+        if (_isUseProfiling && _profiler.ShouldUpdate(Time.DeltaTime)) UpdateProfiler();
         _timeSinceLastUpdate += Time.DeltaTime;
         _timeSinceLastAdjustment += Time.DeltaTime;
 
@@ -274,6 +279,57 @@ public class OIDDAManager : Script
             _timeSinceLastUpdate -= _updateInterval;
         }
     }
+
+    #region Player Profiling
+
+    /// <summary> Score (0-1) of a play style. Styles are independent: several can be high at once. </summary>
+    public float GetStyleScore(PlayerStyle style) => _profiler.GetScore(style);
+
+    /// <summary> How much the score of a play style can be trusted (0-1): data available, time observed, stability. </summary>
+    public float GetStyleConfidence(PlayerStyle style) => _profiler.GetConfidence(style);
+
+    /// <summary> True when both the score and the confidence of the style are over their thresholds. </summary>
+    public bool IsStyle(PlayerStyle style) => _profiler.IsStyle(style);
+
+    /// <summary> The styles that count as the player's, best score first. </summary>
+    public IReadOnlyList<PlayerStyle> DominantStyles => _profiler.DominantStyles;
+
+    /// <summary> Raised when a style starts (true) or stops (false) counting as the player's style. </summary>
+    public event System.Action<PlayerStyle, bool> OnStyleChanged
+    {
+        add => _profiler.StyleChanged += value;
+        remove => _profiler.StyleChanged -= value;
+    }
+
+    void UpdateProfiler()
+    {
+        // GameplayGlobals.Values can be a marshalled copy: read it once per update.
+        var values = _currentGlobal.Values;
+        _profiler.Update(values, BuildProfileSignals(values));
+    }
+
+    ProfileSignals BuildProfileSignals(Dictionary<string, object> values)
+    {
+        if (!_profiler.Settings.UseDirectorSignalsForStruggling) return ProfileSignals.None;
+
+        // The score is only evidence when at least one metric has a value; with none it would be a made-up 0.5.
+        var metrics = Director.currentConfig?.Metrics;
+        bool hasScore = false;
+        if (metrics != null)
+        {
+            foreach (var metric in metrics)
+            {
+                if (metric == null || !values.ContainsKey(metric.MetricName)) continue;
+                hasScore = true;
+                break;
+            }
+        }
+
+        float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
+        return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel);
+    }
+
+    #endregion
 
     #region Director Agent Management
 
