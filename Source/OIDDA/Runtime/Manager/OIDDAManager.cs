@@ -561,6 +561,73 @@ public class OIDDAManager : Script
         UpdateGroupLifetimes(deltaTime);
     }
 
+    #region Player Profiling
+
+    /// <summary> Score (0-1) of a play style for the default player. Styles are independent: several can be high at once. </summary>
+    public float GetStyleScore(PlayerStyle style) => DefaultContext.Profiler.GetScore(style);
+
+    /// <summary> How much the score of a play style can be trusted (0-1): data available, time observed, stability. </summary>
+    public float GetStyleConfidence(PlayerStyle style) => DefaultContext.Profiler.GetConfidence(style);
+
+    /// <summary> True when both the score and the confidence of the style are over their thresholds. </summary>
+    public bool IsStyle(PlayerStyle style) => DefaultContext.Profiler.IsStyle(style);
+
+    /// <summary> The styles that count as the default player's, best score first. </summary>
+    public IReadOnlyList<PlayerStyle> DominantStyles => DefaultContext.Profiler.DominantStyles;
+
+    /// <summary> Raised when a style of the default player starts or stops counting as their style. </summary>
+    public event System.Action<PlayerStyle, bool> OnStyleChanged
+    {
+        add => DefaultContext.Profiler.StyleChanged += value;
+        remove => DefaultContext.Profiler.StyleChanged -= value;
+    }
+
+    private bool _warnedStyleClauses;
+
+    // Style clauses are false while profiling is off, so rules that depend on them silently never fire: say it once.
+    internal void WarnIfStyleClausesWithoutProfiling(OIDDAConfig config)
+    {
+        if (config.UseProfiling || _warnedStyleClauses || !ConfigUsesStyleClauses(config)) return;
+
+        _warnedStyleClauses = true;
+        Debug.LogWarning("[OIDDA] The config has rules with style conditions, but UseProfiling is off: those conditions are never met. Turn UseProfiling on in the OIDDA config.");
+    }
+
+    static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;
+
+    static bool ConfigUsesStyleClauses(OIDDAConfig config)
+    {
+        if (config.Rules != null)
+        {
+            foreach (var rule in config.Rules)
+            {
+                if (rule == null) continue;
+                if (HasStyleClauses(rule.Condition)) return true;
+                if (rule.RuleExceptions == null) continue;
+
+                foreach (var exception in rule.RuleExceptions)
+                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
+            }
+        }
+
+        if (config.DirectorRules != null)
+        {
+            foreach (var rule in config.DirectorRules)
+            {
+                if (rule == null) continue;
+                if (HasStyleClauses(rule.Condition)) return true;
+                if (rule.RuleExceptions == null) continue;
+
+                foreach (var exception in rule.RuleExceptions)
+                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
+            }
+        }
+
+        return false;
+    }
+
+    #endregion
+
     #region Director Agent Management
 
     public void AddDirectorIntensity(float amount, string reason = "") => DefaultContext.AddDirectorIntensity(amount, reason);

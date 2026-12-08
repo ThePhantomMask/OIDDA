@@ -104,6 +104,18 @@ public abstract class ORSAgent
     #region  Director API methods
     public abstract void AddDirectorIntensity(float amount, string reason = "");
     #endregion
+
+    #region Player profiling API methods
+    public abstract float GetStyleScore(PlayerStyle style);
+
+    public abstract float GetStyleConfidence(PlayerStyle style);
+
+    public abstract bool IsStyle(PlayerStyle style);
+
+    public abstract IReadOnlyList<PlayerStyle> DominantStyles { get; }
+
+    public abstract event Action<PlayerStyle, bool> OnStyleChanged;
+    #endregion
 }
 
 /// <summary>
@@ -686,6 +698,52 @@ public class ORS : ORSAgent
     /// Gets the current fatigue level of the player.
     /// </summary>
     public float CurrentFatigue => IsRemoteClient ? (TryLocalRemoteState(out var remote) ? remote.Fatigue : 0f) : (_oiddaManager) ? _oiddaManager.PlayerFatigue : 0.0f;
+
+    #endregion
+
+    #region Player profiling API methods
+
+    /// <summary>
+    /// Gets the score (0-1) of a play style. Styles are independent: several can be high at once. 0 without a manager or with profiling off.
+    /// </summary>
+    public override float GetStyleScore(PlayerStyle style) => (_oiddaManager) ? _oiddaManager.GetStyleScore(style) : 0f;
+
+    /// <summary>
+    /// Gets how much the score of a play style can be trusted (0-1). 0 without a manager or with profiling off.
+    /// </summary>
+    public override float GetStyleConfidence(PlayerStyle style) => (_oiddaManager) ? _oiddaManager.GetStyleConfidence(style) : 0f;
+
+    /// <summary>
+    /// Gets a value indicating whether both the score and the confidence of the style are over their thresholds.
+    /// </summary>
+    public override bool IsStyle(PlayerStyle style) => (_oiddaManager) && _oiddaManager.IsStyle(style);
+
+    /// <summary>
+    /// Gets the styles that count as the player's, best score first. The list is reused: copy it to keep it.
+    /// </summary>
+    public override IReadOnlyList<PlayerStyle> DominantStyles => (_oiddaManager) ? _oiddaManager.DominantStyles : Array.Empty<PlayerStyle>();
+
+    private static bool _warnedStyleEvent;
+
+    /// <summary>
+    /// Raised when a style starts (true) or stops (false) counting as the player's style.
+    /// </summary>
+    /// <remarks>It is the manager's event: subscribe once the scene with the OIDDAManager is loaded, and again after a scene change that replaces the manager.</remarks>
+    public override event Action<PlayerStyle, bool> OnStyleChanged
+    {
+        add
+        {
+            if (_oiddaManager) { _oiddaManager.OnStyleChanged += value; return; }
+
+            if (_warnedStyleEvent) return;
+            _warnedStyleEvent = true;
+            Debug.LogWarning("[OIDDA] ORS.OnStyleChanged: there is no OIDDAManager in the scene yet, so the subscription was ignored. Subscribe after the scene has loaded.");
+        }
+        remove
+        {
+            if (_oiddaManager) _oiddaManager.OnStyleChanged -= value;
+        }
+    }
 
     #endregion
 }

@@ -15,9 +15,10 @@ public sealed class OIDDAContext
 {
     readonly OIDDAManager _owner;
     readonly SmoothingManager _smoothing = new();
+    readonly PlayerProfiler _profiler = new();
     DirectorManager _director;
 
-    bool _isUseSmoothing, _isUseDirector, _isAnalyzing;
+    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isAnalyzing;
     float _timeSinceLastUpdate, _timeSinceLastAdjustment;
 
     // Delay (per variable): last send/receive time, the newest value waiting to be sent, and the last value read.
@@ -85,6 +86,8 @@ public sealed class OIDDAContext
 
     public DirectorManager Director => _director;
 
+    internal PlayerProfiler Profiler => _profiler;
+
     public bool IsUseSmoothing => _isUseSmoothing;
 
     public bool IsUseDirector => _isUseDirector;
@@ -106,6 +109,10 @@ public sealed class OIDDAContext
         _isUseSmoothing = config.UseDDASmoothing;
         _director.isDirectorSmoothing = config.OverrideDirectorSmoothing ? config.UseDirectorSmoothing : _isUseSmoothing;
         _isUseDirector = config.UseDirector;
+        _isUseProfiling = config.UseProfiling;
+        _profiler.Configure(config.ProfileRules, config.ProfileSettings);
+        _director.Profile = _isUseProfiling ? _profiler : null;
+        _owner.WarnIfStyleClausesWithoutProfiling(config);
     }
 
     internal void ResetTimers() => _timeSinceLastUpdate = _timeSinceLastAdjustment = 0f;
@@ -121,6 +128,7 @@ public sealed class OIDDAContext
         if (HasStore) Store.ResetValues();
         _smoothing.Clear();
         _director.ResetSmoothing();
+        _profiler.Reset();
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
         _pendingSends.Clear();
@@ -135,6 +143,7 @@ public sealed class OIDDAContext
         if (_owner.Delay != 0f) FlushPendingSends();
         if (_isUseSmoothing) _smoothing.SmoothUpdate(deltaTime);
         if (_isUseDirector) _director.OnDirectorUpdate(deltaTime, Effective);
+        if (_isUseProfiling && _profiler.ShouldUpdate(deltaTime)) UpdateProfiler();
         _timeSinceLastUpdate += deltaTime;
         _timeSinceLastAdjustment += deltaTime;
 
@@ -143,6 +152,32 @@ public sealed class OIDDAContext
             AnalyzeAndApply();
             _timeSinceLastUpdate -= _owner.UpdateInterval;
         }
+    }
+
+    void UpdateProfiler()
+    {
+        var values = Effective.Values;
+        _profiler.Update(values, BuildProfileSignals(values));
+    }
+
+    ProfileSignals BuildProfileSignals(Dictionary<string, object> values)
+    {
+        if (!_profiler.Settings.UseDirectorSignalsForStruggling) return ProfileSignals.None;
+
+        var metrics = _director.currentConfig?.Metrics;
+        bool hasScore = false;
+        if (metrics != null)
+        {
+            foreach (var metric in metrics)
+            {
+                if (metric == null || !values.ContainsKey(metric.MetricName)) continue;
+                hasScore = true;
+                break;
+            }
+        }
+
+        float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
+        return new ProfileSignals(hasScore, score, _isUseDirector, _director.StressLevel, _director.FatigueLevel);
     }
 
     #endregion
@@ -253,7 +288,7 @@ public sealed class OIDDAContext
     int ApplyRules(Dictionary<string, object> currentValues, float overallScore)
     {
         var config = _director.currentConfig;
-        var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold);
+        var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold, _isUseProfiling ? _profiler : null);
         int rulesApplied = 0;
 
         foreach (var rule in config.Rules)

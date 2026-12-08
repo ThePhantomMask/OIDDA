@@ -59,6 +59,11 @@ public class DirectorManager
     public float EngagementLevel { get; private set; }
 
     /// <summary>
+    /// Player profile read by the style clauses of the Director rules. Set by the manager (null when profiling is off); not serialized.
+    /// </summary>
+    internal IPlayerProfile Profile { get; set; }
+
+	/// <summary>
     /// Copies the tunable settings (not the runtime state) from another Director. Used to give every player's personal
     /// Director the same settings as the one configured on the manager.
     /// </summary>
@@ -449,7 +454,7 @@ public class DirectorManager
             if (rule == null) continue;
 
             var score = overallScore + CalculateScoreByEmotion(rule);
-            var ctx = new DifficultyContext(score, easy, difficult);
+            var ctx = new DifficultyContext(score, easy, difficult, Profile);
 
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, _store, smoothingManager, currentConfig.SmoothingSpeed, false))
                 rulesApplied++;

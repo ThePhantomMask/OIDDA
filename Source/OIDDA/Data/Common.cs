@@ -1,33 +1,68 @@
 ﻿using FlaxEngine;
 using System;
 using System.Collections.Generic;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace OIDDA.Data;
 
 public abstract class ConditionBase
 {
     public List<ConditionClause> Clauses;
+    /// <summary>
+    /// Conditions on the player's play style (profiling). They are combined with <see cref="Clauses"/> by <see cref="RequireAll"/>.
+    /// </summary>
+    public List<StyleClause> StyleClauses = new();
     public bool RequireAll = true;  // true = AND, false = OR
 
-    public bool IsMet(Dictionary<string, object> metrics)
+    /// <summary>
+    /// Evaluates the variable clauses. Style clauses need the profile carried by a <see cref="DifficultyContext"/>,
+    /// so here they are never met: use <see cref="IsMet(Dictionary{string, object}, in DifficultyContext)"/> to include them.
+    /// </summary>
+    public bool IsMet(Dictionary<string, object> metrics) => IsMet(metrics, default);
+
+    public bool IsMet(Dictionary<string, object> metrics, in DifficultyContext ctx)
     {
-        if (Clauses == null || Clauses.Count == 0) return true;
-        
+        if ((Clauses == null || Clauses.Count == 0) && (StyleClauses == null || StyleClauses.Count == 0)) return true;
+
         if (RequireAll)
         {
-            foreach (var clause in Clauses)
+            if (Clauses != null)
             {
-                if (clause != null && !clause.Evaluate(metrics))
-                    return false;
+                foreach (var clause in Clauses)
+                {
+                    if (clause != null && !clause.Evaluate(metrics))
+                        return false;
+                }
+            }
+
+            if (StyleClauses != null)
+            {
+                foreach (var clause in StyleClauses)
+                {
+                    if (clause != null && !clause.Evaluate(ctx.Profile))
+                        return false;
+                }
             }
 
             return true;
         }
 
-        foreach (var clause in Clauses)
+        if (Clauses != null)
         {
-            if (clause != null && clause.Evaluate(metrics))
-                return true;
+            foreach (var clause in Clauses)
+            {
+                if (clause != null && clause.Evaluate(metrics))
+                    return true;
+            }
+        }
+
+        if (StyleClauses != null)
+        {
+            foreach (var clause in StyleClauses)
+            {
+                if (clause != null && clause.Evaluate(ctx.Profile))
+                    return true;
+            }
         }
 
         return false;
@@ -47,6 +82,55 @@ public class ConditionClause
 
         var metricValue = GameplayValue.ConvertObject(rawValue);
         return GameplayValueOperations.Compare(metricValue, CompareValue, Operator);
+    }
+}
+
+/// <summary>
+/// What a <see cref="StyleClause"/> asks about a play style.
+/// </summary>
+public enum StyleClauseMode
+{
+    /// <summary> The style counts as the player's (score and confidence over the profile thresholds). </summary>
+    IsStyle,
+    /// <summary> The style is known not to count as the player's. </summary>
+    IsNotStyle,
+    /// <summary> The style score is at least <see cref="StyleClause.Value"/>. </summary>
+    ScoreAtLeast,
+    /// <summary> The style score is at most <see cref="StyleClause.Value"/>. </summary>
+    ScoreAtMost
+}
+
+/// <summary>
+/// A condition on the player's play style, read from the player profiling. What is not known never matches:
+/// while the confidence of the style is under <see cref="MinConfidence"/>, or while profiling is off, the clause is false.
+/// </summary>
+[Serializable]
+public class StyleClause
+{
+    private bool usesValue => Mode == StyleClauseMode.ScoreAtLeast || Mode == StyleClauseMode.ScoreAtMost;
+
+    public PlayerStyle Style = PlayerStyle.Aggressive;
+    public StyleClauseMode Mode = StyleClauseMode.IsStyle;
+
+    [VisibleIf(nameof(usesValue)), Range(0, 1), Tooltip("Score to compare with (ScoreAtLeast, ScoreAtMost).")]
+    public float Value = 0.5f;
+
+    [Range(0, 1), Tooltip("Confidence the style needs before this clause can be true, whatever the mode.")]
+    public float MinConfidence = 0.5f;
+
+    internal bool Evaluate(IPlayerProfile profile)
+    {
+        if (profile == null) return false;
+        if (profile.GetConfidence(Style) < MinConfidence) return false;
+
+        return Mode switch
+        {
+            StyleClauseMode.IsStyle => profile.IsStyle(Style),
+            StyleClauseMode.IsNotStyle => !profile.IsStyle(Style),
+            StyleClauseMode.ScoreAtLeast => profile.GetScore(Style) >= Value,
+            StyleClauseMode.ScoreAtMost => profile.GetScore(Style) <= Value,
+            _ => false
+        };
     }
 }
 
@@ -140,6 +224,8 @@ public abstract class RuleBase<TCondition, TException>
 
     protected bool IsConditionMet(TCondition condition, Dictionary<string, object> metrics) => condition.IsMet(metrics);
 
+    protected bool IsConditionMet(TCondition condition, Dictionary<string, object> metrics, in DifficultyContext ctx) => condition.IsMet(metrics, ctx);
+
     public virtual bool IsContextSatisfied(in DifficultyContext ctx) => ctx.Matches(Context);
 
     public IEnumerable<RuleValue> GetValuesToApply(Dictionary<string, object> metrics, DifficultyContext ctx)
@@ -147,7 +233,7 @@ public abstract class RuleBase<TCondition, TException>
         if (TryGetActiveException(metrics, ctx, out var exception))
             return exception.GetOwnValues(ctx);
 
-        if (Condition != null && !IsConditionMet(Condition, metrics)) return Array.Empty<RuleValue>();
+        if (Condition != null && !IsConditionMet(Condition, metrics, ctx)) return Array.Empty<RuleValue>();
         if (!IsContextSatisfied(ctx)) return Array.Empty<RuleValue>();
 
         return GetOwnValues(ctx);
@@ -178,7 +264,7 @@ public abstract class RuleBase<TCondition, TException>
 
         foreach (var e in RuleExceptions)
         {
-            if (e?.Condition != null && IsConditionMet(e.Condition, metrics) && e.IsContextSatisfied(ctx))
+            if (e?.Condition != null && IsConditionMet(e.Condition, metrics, ctx) && e.IsContextSatisfied(ctx))
             {
                 activeException = e;
                 return true;
@@ -242,11 +328,19 @@ public readonly struct DifficultyContext
 {
     public readonly float Score, EasyThreshold, DifficultThreshold;
 
-    public DifficultyContext(float score, float easyThreshold, float difficultThreshold)
+    /// <summary> Player profile for the style clauses of conditions. Null when profiling is off. </summary>
+    internal readonly IPlayerProfile Profile;
+
+    public DifficultyContext(float score, float easyThreshold, float difficultThreshold) : this(score, easyThreshold, difficultThreshold, null)
+    {
+    }
+
+    internal DifficultyContext(float score, float easyThreshold, float difficultThreshold, IPlayerProfile profile)
     {
         Score = score;
         EasyThreshold = easyThreshold;
         DifficultThreshold = difficultThreshold;
+        Profile = profile;
     }
 
     public bool Matches(RuleApplicationContext context) => context switch
