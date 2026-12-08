@@ -25,6 +25,38 @@ public class LearningSettings
     [Range(0.01f, 1f)]
     public float OutcomeFullChange = 0.25f;
 
+    [Tooltip("Lets the verdicts change how the rules act: stronger when a rule is ineffective, weaker when it is counterproductive, and less often when it keeps failing. " +
+             "Off: the decisions are only logged and judged. Needs UseAdaptiveLearning.")]
+    public bool ApplyLearning = false;
+
+    [Tooltip("Weight of verdicts a situation needs before a rule can act stronger (a counterproductive rule acts weaker at once).")]
+    [Range(0, 50)]
+    public int MinSamples = 3;
+
+    [Tooltip("Weakest a rule can act, as a multiple of its normal strength.")]
+    [Range(0.01f, 1f)]
+    public float MinStrength = 0.25f;
+
+    [Tooltip("Strongest a rule can act, as a multiple of its normal strength. Pushes the value past what the rule computes.")]
+    [Range(1f, 5f)]
+    public float MaxStrength = 2f;
+
+    [Tooltip("The strength is multiplied by this after an ineffective verdict.")]
+    [Range(1.01f, 3f)]
+    public float EscalationFactor = 1.5f;
+
+    [Tooltip("The strength is multiplied by this after a counterproductive verdict.")]
+    [Range(0.01f, 0.99f)]
+    public float RetreatFactor = 0.5f;
+
+    [Tooltip("Longest cooldown of a rule that keeps failing, as a multiple of the normal one. 1: it never fires less often.")]
+    [Range(1f, 20f)]
+    public float MaxCooldownFactor = 4f;
+
+    [Tooltip("Seconds after which what was learned counts half. 0: it never fades.")]
+    [Range(0f, 7200f)]
+    public float HalfLifeSeconds = 600f;
+
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
 }

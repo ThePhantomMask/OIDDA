@@ -71,6 +71,8 @@ public abstract class ORSAgent
     public abstract void GetEvaluationHistory(List<DecisionEvaluation> result);
 
     public abstract event Action<DecisionEvaluation> OnDecisionEvaluated;
+
+    public abstract void GetRuleTrust(List<RuleTrust> result);
     #endregion
 }
 
@@ -331,6 +333,17 @@ public class ORS : ORSAgent
     public override void GetEvaluationHistory(List<DecisionEvaluation> result)
     {
         if (_oiddaManager) _oiddaManager.GetEvaluationHistory(result);
+        else result?.Clear();
+    }
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with what the learning knows about each situation of each rule that has verdicts:
+    /// how strongly the rule acts now, how long its cooldown is and how much it is trusted. Empty without a manager or unless
+    /// <c>ApplyLearning</c> is on. Read only: the learning is not changed from here.
+    /// </summary>
+    public override void GetRuleTrust(List<RuleTrust> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetRuleTrust(result);
         else result?.Clear();
     }
 

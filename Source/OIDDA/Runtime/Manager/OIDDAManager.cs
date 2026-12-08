@@ -38,6 +38,8 @@ public class OIDDAManager : Script
     private readonly PlayerProfiler _profiler = new();
     private readonly DecisionLog _decisionLog = new();
     private readonly OutcomeEvaluator _outcomes = new();
+    private readonly AdaptiveLearner _learner = new();
+    private bool _applyLearning;
     private readonly List<DecisionEvaluation> _evaluations = new(), _evaluationScratch = new();
     private string[] _outcomeVariableNames = System.Array.Empty<string>();
     private float[] _outcomeVariables = System.Array.Empty<float>();
@@ -122,6 +124,7 @@ public class OIDDAManager : Script
         _profiler.Reset();
         _decisionLog.Clear();
         _outcomes.Clear();
+        _learner.Clear();
         _evaluations.Clear();
         _outcomeTimer = 0f;
         _lastSendTime.Clear();
@@ -168,9 +171,10 @@ public class OIDDAManager : Script
 
         baseScore = score;
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
-        if (_timeSinceLastAdjustment < dynamicCooldown(score)) return;
+        var cooldown = dynamicCooldown(score);
+        if (_timeSinceLastAdjustment < cooldown) return;
 
-        int rulesApplied = ApplyRules(values, score, baseScore);
+        int rulesApplied = ApplyRules(values, score, baseScore, cooldown);
 
         if (rulesApplied > 0)
         {
@@ -236,11 +240,12 @@ public class OIDDAManager : Script
         return baseCooldown;
     }
 
-    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore)
+    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown)
     {
         var config = Director.currentConfig;
         var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null);
         int rulesApplied = 0;
+        var now = Time.GameTime;
 
         for (int i = 0; i < config.Rules.Count; i++)
         {
@@ -249,11 +254,22 @@ public class OIDDAManager : Script
 
             if (_isUseLearning) _appliedValues.Clear();
 
+            // What was learned about this rule in this situation: it can fire less often, and act weaker or stronger.
+            float strength = 1f;
+            var direction = DirectionOf(overallScore);
+            var state = Director.CurrentState;
+            if (_applyLearning)
+            {
+                if (!_learner.CanFire(i, direction, _isUseDirector, state, now, cooldown)) continue;
+                strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
+            }
+
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, config.SmoothingSpeed, DebugMode,
-                    _isUseLearning ? _appliedValues : null))
+                    _isUseLearning ? _appliedValues : null, strength))
             {
                 rulesApplied++;
-                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues);
+                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength);
             }
         }
         return rulesApplied;
@@ -310,6 +326,10 @@ public class OIDDAManager : Script
             directions.ToArray(), weights.ToArray());
         _evaluations.Clear();
         _outcomeTimer = 0f;
+
+        _applyLearning = _isUseLearning && settings != null && settings.ApplyLearning;
+        _learner.Configure(settings?.MinSamples ?? 3, settings?.MinStrength ?? 0.25f, settings?.MaxStrength ?? 2f,
+            settings?.EscalationFactor ?? 1.5f, settings?.RetreatFactor ?? 0.5f, settings?.MaxCooldownFactor ?? 4f, settings?.HalfLifeSeconds ?? 600f);
     }
 
     // Missing variables are NaN: they are left out of the judgement.
@@ -367,17 +387,38 @@ public class OIDDAManager : Script
                           $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}");
             }
 
+            // Learn first, so the subscribers see the strategy that follows from this verdict.
+            if (_applyLearning)
+            {
+                var change = _learner.Learn(evaluation);
+                if (DebugMode && change != StrategyChange.None)
+                {
+                    var d = evaluation.Decision;
+                    var now = evaluation.EvaluatedAt;
+                    Debug.Log($"[OIDDA] Learning: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) {change}: strength {_learner.GetStrength(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}, " +
+                              $"cooldown x{_learner.GetCooldownFactor(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}");
+                }
+            }
+
             OnDecisionEvaluated?.Invoke(evaluation);
         }
     }
 
-    void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues)
-    {
-        // The rules fire on the adjusted score, so the direction is judged on it too.
-        var direction = adjustedScore > DifficultThreshold ? DecisionDirection.Easier
-                      : adjustedScore < EasyThreshold ? DecisionDirection.Harder
-                      : DecisionDirection.Neutral;
+    // The rules fire on the adjusted score, so the direction is judged on it too.
+    DecisionDirection DirectionOf(float adjustedScore) =>
+        adjustedScore > DifficultThreshold ? DecisionDirection.Easier
+        : adjustedScore < EasyThreshold ? DecisionDirection.Harder
+        : DecisionDirection.Neutral;
 
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with what the learning knows about each situation of each rule that has verdicts:
+    /// how strongly the rule acts now, how long its cooldown is and how much it is trusted. Empty unless <c>ApplyLearning</c> is on.
+    /// </summary>
+    public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Time.GameTime);
+
+    void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
+        DecisionDirection direction, float strength)
+    {
         var changes = new DecisionChange[_appliedValues.Count];
         for (int i = 0; i < changes.Length; i++)
         {
@@ -390,7 +431,7 @@ public class OIDDAManager : Script
         var record = new DecisionRecord(
             Time.GameTime, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
             _isUseDirector, Director.CurrentState, Director.StressLevel, Director.FatigueLevel, Director.EngagementLevel, Director.IsInFlowState,
-            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes);
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength);
 
         _decisionLog.Add(record);
 
@@ -400,7 +441,7 @@ public class OIDDAManager : Script
         CollectEvaluations();
 
         if (DebugMode)
-            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed");
+            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}");
     }
 
     #endregion

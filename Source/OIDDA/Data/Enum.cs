@@ -85,6 +85,22 @@ public enum OutcomeDirection
     LowerIsBetter
 }
 
+/// <summary>
+/// A change of strategy the learning made for a rule, after a verdict.
+/// </summary>
+public enum StrategyChange
+{
+    None,
+    /// <summary> The rule will act stronger: it was ineffective. </summary>
+    Escalated,
+    /// <summary> The rule will act weaker: it was counterproductive. </summary>
+    Retreated,
+    /// <summary> Trust in the rule went low: it will fire less often, only to check it again now and then. </summary>
+    LowTrust,
+    /// <summary> An effective verdict brought a rule with low trust back to normal. </summary>
+    Recovered
+}
+
 #endregion
 
 #region DDA enums

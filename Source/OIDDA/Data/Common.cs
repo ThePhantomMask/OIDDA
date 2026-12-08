@@ -331,10 +331,12 @@ public class RuleValue
     /// <summary>
     /// Applies the specified gameplay value operation to the global variables.
     /// </summary>
-    public void ApplyToGlobals()
+    /// <param name="strength">How far the rule moves the value, as a multiple of normal (1 = as the rule says).</param>
+    public void ApplyToGlobals(float strength = 1f)
     {
         var currentValue = GameplayValue.ConvertObject(ORS.Instance.QuickReceiver<object>(TargetGlobal));
         var newValue = GameplayValueOperations.Apply(currentValue, Value, Operator);
+        if (strength != 1f) newValue = StrengthScaler.Scale(currentValue, newValue, strength);
         newValue = ClampResult(newValue);
 
         // Internal write: must not trigger a new analysis while rules are being applied.

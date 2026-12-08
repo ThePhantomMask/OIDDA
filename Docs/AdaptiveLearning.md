@@ -1,8 +1,9 @@
 # Adaptive learning
 
 OIDDA is going to learn from what its own decisions cause: if making the game easier does not improve things, it
-will change its strategy. This is built in small steps. **Step 1** keeps a log of the decisions and **step 2** judges what each one caused.
-Neither changes anything in the game, and the whole thing is **off by default**.
+will change its strategy. This is built in small steps. **Step 1** keeps a log of the decisions, **step 2** judges what each one caused and
+**step 3** changes how the rules act from those verdicts. Steps 1 and 2 change nothing in the game, step 3 only
+when `ApplyLearning` is on, and the whole thing is **off by default**.
 
 ## What is a decision
 
@@ -86,6 +87,44 @@ ORS.Instance.OnDecisionEvaluated += e => { /* e.Outcome, e.Decision.RuleName, e.
 The verdicts share the size of the decision log (`DecisionLogSize`). With `DebugMode` on, each verdict is written to the log.
 The score is sampled once a second, and only while a decision is being watched.
 
-## What comes next
+## Changing the strategy (step 3)
 
-Not in these steps: changing the strength and the cooldown of the rules from the verdicts.
+With `ApplyLearning` on (and `UseAdaptiveLearning`), each verdict changes how the rule that made the decision acts the next
+time. What is learned is kept for each *situation* of a rule: the rule, the direction of the decision (easier or harder)
+and the Director state. A rule can work in one situation and not in another.
+
+| Verdict | What happens |
+| --- | --- |
+| `Effective` | The strength that worked is kept. If the rule had low trust, it is back to normal. |
+| `Neutral` | Nothing: there was nothing to fix, so nothing is learned. |
+| `Ineffective` | Once there are `MinSamples` verdicts, the rule acts stronger (`EscalationFactor`, up to `MaxStrength`). If it already acts at the maximum and still fails, trust goes **low**. |
+| `Counterproductive` | The rule acts weaker at once (`RetreatFactor`, down to `MinStrength`), without waiting for evidence. If it already acts at the minimum, trust goes **low**. |
+
+- **Strength** is a multiple of what the rule says: 1 is as written, 0.5 moves the value half as far, 2 moves it twice as far,
+  past the value the rule computes. Over 1 this works for float, int, vectors and color; for the other types the rule acts as written.
+  Under 1 it works for every type, except bool and string, which cannot be blended and take the rule's value. `Min`/`Max` limits
+  of the rule still apply to the result.
+- **Low trust** means the rule keeps failing: it fires less often (its cooldown is longer, up to `MaxCooldownFactor` times the normal one)
+  so it is only tried now and then, and one effective verdict brings it back. After failing at the maximum it is tried at its normal strength;
+  after being harmful at the minimum it is tried at the minimum.
+- A verdict whose window was cut short (`IsPartial`) can keep or lower the strength, but never makes a rule act stronger or lose trust.
+- What was learned fades: after `HalfLifeSeconds` it counts half, so the strategy follows a player who changes.
+- The learning only changes the strength and the cooldown of the rules in `Rules`. Thresholds, the Director and the rules of the Director are not touched.
+- It lives in the session: it is cleared when the manager is disabled.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `ApplyLearning` | off | Lets the verdicts change how the rules act. |
+| `MinSamples` | 3 | Weight of verdicts a situation needs before a rule can act stronger (a partial verdict counts half). |
+| `MinStrength` / `MaxStrength` | 0.25 / 2 | Weakest and strongest a rule can act. |
+| `EscalationFactor` / `RetreatFactor` | 1.5 / 0.5 | Change of strength after an ineffective / counterproductive verdict. |
+| `MaxCooldownFactor` | 4 | Longest cooldown of a rule with low trust (1: never fires less often). |
+| `HalfLifeSeconds` | 600 | Seconds after which what was learned counts half (0: never fades). |
+
+```csharp
+var trust = new List<RuleTrust>();
+ORS.Instance.GetRuleTrust(trust);  // read only; one entry for each situation of a rule that has verdicts
+// trust[i].Strength, .CooldownFactor, .Trust (0-1), .IsLowTrust, .EffectiveCount ...
+```
+
+Each `DecisionRecord` stores the `Strength` the rule acted with, and with `DebugMode` on every change of strategy is written to the log.

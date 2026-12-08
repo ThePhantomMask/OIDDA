@@ -83,10 +83,12 @@ public readonly struct DecisionRecord
     public readonly PlayerStyle LeadingStyle;
     /// <summary> The values the rule changed. </summary>
     public readonly DecisionChange[] Changes;
+    /// <summary> How strongly the rule acted, as a multiple of its normal strength (1 unless the learning changed it). </summary>
+    public readonly float Strength;
 
     public DecisionRecord(float time, int ruleIndex, string ruleName, DecisionDirection direction, float baseScore, float adjustedScore,
         bool hasDirector, DirectorState directorState, float stress, float fatigue, float engagement, bool isInFlowState,
-        bool hasStyle, PlayerStyle leadingStyle, DecisionChange[] changes)
+        bool hasStyle, PlayerStyle leadingStyle, DecisionChange[] changes, float strength = 1f)
     {
         Time = time;
         RuleIndex = ruleIndex;
@@ -103,6 +105,7 @@ public readonly struct DecisionRecord
         HasStyle = hasStyle;
         LeadingStyle = leadingStyle;
         Changes = changes ?? System.Array.Empty<DecisionChange>();
+        Strength = strength;
     }
 }
 
@@ -144,5 +147,47 @@ public readonly struct DecisionEvaluation
         IsPartial = isPartial;
         Weight = weight;
         EvaluatedAt = evaluatedAt;
+    }
+}
+
+/// <summary>
+/// What the learning knows about one situation of a rule (the rule, the direction of the decision and the Director state).
+/// </summary>
+public readonly struct RuleTrust
+{
+    public readonly int RuleIndex;
+    public readonly DecisionDirection Direction;
+    /// <summary> True when the Director was on: <see cref="DirectorState"/> is then valid. </summary>
+    public readonly bool HasDirector;
+    public readonly DirectorState DirectorState;
+    /// <summary> How strongly the rule acts now, as a multiple of its normal strength. </summary>
+    public readonly float Strength;
+    /// <summary> How much longer than normal the cooldown of the rule is now (1 = normal). </summary>
+    public readonly float CooldownFactor;
+    /// <summary> 0 to 1: how well the decisions of this rule turned out. 0.5 when unknown. </summary>
+    public readonly float Trust;
+    /// <summary> Weight of the verdicts behind it (older ones count less). </summary>
+    public readonly float Evidence;
+    /// <summary> True when the rule fires less often because it keeps failing. </summary>
+    public readonly bool IsLowTrust;
+    public readonly int EffectiveCount, NeutralCount, IneffectiveCount, CounterproductiveCount;
+
+    public RuleTrust(int ruleIndex, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
+        float cooldownFactor, float trust, float evidence, bool isLowTrust, int effectiveCount, int neutralCount, int ineffectiveCount,
+        int counterproductiveCount)
+    {
+        RuleIndex = ruleIndex;
+        Direction = direction;
+        HasDirector = hasDirector;
+        DirectorState = directorState;
+        Strength = strength;
+        CooldownFactor = cooldownFactor;
+        Trust = trust;
+        Evidence = evidence;
+        IsLowTrust = isLowTrust;
+        EffectiveCount = effectiveCount;
+        NeutralCount = neutralCount;
+        IneffectiveCount = ineffectiveCount;
+        CounterproductiveCount = counterproductiveCount;
     }
 }
