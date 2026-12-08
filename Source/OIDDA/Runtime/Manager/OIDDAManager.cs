@@ -37,6 +37,11 @@ public class OIDDAManager : Script
     private bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning;
     private readonly PlayerProfiler _profiler = new();
     private readonly DecisionLog _decisionLog = new();
+    private readonly OutcomeEvaluator _outcomes = new();
+    private readonly List<DecisionEvaluation> _evaluations = new(), _evaluationScratch = new();
+    private string[] _outcomeVariableNames = System.Array.Empty<string>();
+    private float[] _outcomeVariables = System.Array.Empty<float>();
+    private float _outcomeTimer;
     private readonly List<RuleValue> _appliedValues = new();
     private Dictionary<string, IORSAgentD> _orsAgentDB = new();
     private Dictionary<string, IORSAgentS> _staticORSDB = new();
@@ -100,6 +105,7 @@ public class OIDDAManager : Script
                 Director.Profile = _isUseProfiling ? _profiler : null;
                 _isUseLearning = Director.currentConfig.UseAdaptiveLearning;
                 _decisionLog.Resize(Director.currentConfig.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
+                ConfigureOutcomes(Director.currentConfig.LearningSettings);
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
             }
         }
@@ -115,6 +121,9 @@ public class OIDDAManager : Script
         Director.ResetSmoothing();
         _profiler.Reset();
         _decisionLog.Clear();
+        _outcomes.Clear();
+        _evaluations.Clear();
+        _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
         _pendingSends.Clear();
@@ -244,7 +253,7 @@ public class OIDDAManager : Script
                     _isUseLearning ? _appliedValues : null))
             {
                 rulesApplied++;
-                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues);
             }
         }
         return rulesApplied;
@@ -260,7 +269,109 @@ public class OIDDAManager : Script
     /// </summary>
     public void GetDecisionHistory(List<DecisionRecord> result) => _decisionLog.CopyTo(result);
 
-    void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore)
+    /// <summary> Number of verdicts in the log (0 with adaptive learning off). </summary>
+    public int EvaluationCount => _evaluations.Count;
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the verdicts on the DDA decisions, oldest first. Empty with adaptive learning off.
+    /// </summary>
+    public void GetEvaluationHistory(List<DecisionEvaluation> result)
+    {
+        if (result == null) throw new System.ArgumentNullException(nameof(result));
+        result.Clear();
+        result.AddRange(_evaluations);
+    }
+
+    /// <summary>
+    /// Raised when a decision has been judged: after its observation window, or sooner when a newer decision cuts it short.
+    /// </summary>
+    public event System.Action<DecisionEvaluation> OnDecisionEvaluated;
+
+    void ConfigureOutcomes(LearningSettings settings)
+    {
+        var names = new List<string>();
+        var directions = new List<OutcomeDirection>();
+        var weights = new List<float>();
+
+        if (settings?.OutcomeVariables != null)
+        {
+            foreach (var variable in settings.OutcomeVariables)
+            {
+                if (variable == null || string.IsNullOrEmpty(variable.VariableName)) continue;
+                names.Add(variable.VariableName);
+                directions.Add(variable.Direction);
+                weights.Add(variable.Weight);
+            }
+        }
+
+        _outcomeVariableNames = names.ToArray();
+        _outcomeVariables = new float[names.Count];
+        _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
+            directions.ToArray(), weights.ToArray());
+        _evaluations.Clear();
+        _outcomeTimer = 0f;
+    }
+
+    // Missing variables are NaN: they are left out of the judgement.
+    void ReadOutcomeVariables(Dictionary<string, object> values)
+    {
+        for (int i = 0; i < _outcomeVariableNames.Length; i++)
+            _outcomeVariables[i] = values != null && values.TryGetValue(_outcomeVariableNames[i], out var value) && value != null
+                ? MetricBase.ToFloat(value)
+                : float.NaN;
+    }
+
+    // Samples the base score and the outcome variables while a decision is being watched, and judges the ones whose window is over.
+    void UpdateOutcomes(float deltaTime)
+    {
+        if (_outcomes.PendingCount == 0) return;
+
+        _outcomeTimer += deltaTime;
+        if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
+        _outcomeTimer = 0f;
+
+        var metrics = Director.currentConfig?.Metrics;
+        if (metrics == null || metrics.Count == 0) return;
+
+        // GameplayGlobals.Values can be a marshalled copy: read it once per sample.
+        var values = _currentGlobal.Values;
+
+        // No metric has a value yet: the score would be a neutral 0.5 that means nothing.
+        bool any = false;
+        foreach (var metric in metrics)
+        {
+            if (metric != null && values.ContainsKey(metric.MetricName)) { any = true; break; }
+        }
+        if (!any) return;
+
+        ReadOutcomeVariables(values);
+        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables);
+        _outcomes.Update(Time.GameTime, EasyThreshold, DifficultThreshold);
+        CollectEvaluations();
+    }
+
+    void CollectEvaluations()
+    {
+        _evaluationScratch.Clear();
+        _outcomes.TakeResults(_evaluationScratch);
+
+        foreach (var evaluation in _evaluationScratch)
+        {
+            _evaluations.Add(evaluation);
+            while (_evaluations.Count > _decisionLog.Capacity) _evaluations.RemoveAt(0);
+
+            if (DebugMode)
+            {
+                var d = evaluation.Decision;
+                Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
+                          $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}");
+            }
+
+            OnDecisionEvaluated?.Invoke(evaluation);
+        }
+    }
+
+    void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues)
     {
         // The rules fire on the adjusted score, so the direction is judged on it too.
         var direction = adjustedScore > DifficultThreshold ? DecisionDirection.Easier
@@ -282,6 +393,11 @@ public class OIDDAManager : Script
             hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes);
 
         _decisionLog.Add(record);
+
+        // Watch what the decision causes. This also judges, as partial, the decisions of earlier cycles.
+        ReadOutcomeVariables(currentValues);
+        _outcomes.Begin(record, _outcomeVariables, EasyThreshold, DifficultThreshold);
+        CollectEvaluations();
 
         if (DebugMode)
             Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed");
@@ -325,6 +441,7 @@ public class OIDDAManager : Script
         if (_isUseSmoothing) _smoothingManager.SmoothUpdate(Time.DeltaTime);
         if (_isUseDirector) Director.OnDirectorUpdate(Time.DeltaTime, _currentGlobal);
         if (_isUseProfiling && _profiler.ShouldUpdate(Time.DeltaTime)) UpdateProfiler();
+        if (_isUseLearning) UpdateOutcomes(Time.DeltaTime);
         _timeSinceLastUpdate += Time.DeltaTime;
         _timeSinceLastAdjustment += Time.DeltaTime;
 

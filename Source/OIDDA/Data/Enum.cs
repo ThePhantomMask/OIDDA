@@ -59,6 +59,32 @@ public enum DecisionDirection
     Neutral
 }
 
+/// <summary>
+/// What a decision turned out to cause, once its observation window is over.
+/// </summary>
+public enum DecisionOutcome
+{
+    /// <summary> The situation improved: the score moved towards the balanced band, or the outcome variables got better. </summary>
+    Effective,
+    /// <summary> Nothing changed and nothing needed to: the score is in the balanced band. </summary>
+    Neutral,
+    /// <summary> Nothing changed and the problem is still there: the score is still outside the balanced band. </summary>
+    Ineffective,
+    /// <summary> The situation got worse, or the score crossed over to the opposite side of the balanced band. </summary>
+    Counterproductive
+}
+
+/// <summary>
+/// Which way an outcome variable has to move to count as an improvement.
+/// </summary>
+public enum OutcomeDirection
+{
+    /// <summary> A higher value is better (for example score, time alive). </summary>
+    HigherIsBetter,
+    /// <summary> A lower value is better (for example deaths per minute, retries). </summary>
+    LowerIsBetter
+}
+
 #endregion
 
 #region DDA enums

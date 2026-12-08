@@ -65,6 +65,12 @@ public abstract class ORSAgent
     public abstract int DecisionCount { get; }
 
     public abstract void GetDecisionHistory(List<DecisionRecord> result);
+
+    public abstract int EvaluationCount { get; }
+
+    public abstract void GetEvaluationHistory(List<DecisionEvaluation> result);
+
+    public abstract event Action<DecisionEvaluation> OnDecisionEvaluated;
     #endregion
 }
 
@@ -311,6 +317,43 @@ public class ORS : ORSAgent
     {
         if (_oiddaManager) _oiddaManager.GetDecisionHistory(result);
         else result?.Clear();
+    }
+
+    /// <summary>
+    /// Gets the number of verdicts on DDA decisions in the log. 0 without a manager or with adaptive learning off.
+    /// </summary>
+    public override int EvaluationCount => (_oiddaManager) ? _oiddaManager.EvaluationCount : 0;
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the verdicts on the DDA decisions, oldest first: each tells if the decision
+    /// was effective, neutral, ineffective or counterproductive. Empty without a manager or with adaptive learning off.
+    /// </summary>
+    public override void GetEvaluationHistory(List<DecisionEvaluation> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetEvaluationHistory(result);
+        else result?.Clear();
+    }
+
+    private static bool _warnedEvaluationEvent;
+
+    /// <summary>
+    /// Raised when a DDA decision has been judged (after its observation window, or sooner when a newer decision cuts it short).
+    /// </summary>
+    /// <remarks>It is the manager's event: subscribe once the scene with the OIDDAManager is loaded, and again after a scene change that replaces the manager.</remarks>
+    public override event Action<DecisionEvaluation> OnDecisionEvaluated
+    {
+        add
+        {
+            if (_oiddaManager) { _oiddaManager.OnDecisionEvaluated += value; return; }
+
+            if (_warnedEvaluationEvent) return;
+            _warnedEvaluationEvent = true;
+            Debug.LogWarning("[OIDDA] ORS.OnDecisionEvaluated: there is no OIDDAManager in the scene yet, so the subscription was ignored. Subscribe after the scene has loaded.");
+        }
+        remove
+        {
+            if (_oiddaManager) _oiddaManager.OnDecisionEvaluated -= value;
+        }
     }
 
     #endregion

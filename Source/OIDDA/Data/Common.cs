@@ -188,7 +188,12 @@ public abstract class MetricBase
         return InverseLogic ? 1f - t : t;
     }
 
-    protected float ConvertToFloat(object value)
+    protected float ConvertToFloat(object value) => ToFloat(value);
+
+    /// <summary>
+    /// Converts a game value to a float (vectors and transforms by length, colors by sum of channels, bool as 1 or 0; 0 for other types).
+    /// </summary>
+    internal static float ToFloat(object value)
     {
         float number;
         switch (value)

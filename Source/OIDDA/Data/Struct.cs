@@ -105,3 +105,44 @@ public readonly struct DecisionRecord
         Changes = changes ?? System.Array.Empty<DecisionChange>();
     }
 }
+
+/// <summary>
+/// How a decision turned out: the verdict of its observation window. Judgement only: nothing here changes the game.
+/// </summary>
+public readonly struct DecisionEvaluation
+{
+    /// <summary> The decision that was judged. </summary>
+    public readonly DecisionRecord Decision;
+    public readonly DecisionOutcome Outcome;
+    /// <summary> Combined effect, -1 (much worse) to +1 (much better): the score and the outcome variables together. </summary>
+    public readonly float Effect;
+    /// <summary> Distance of the base score from the balanced band before the decision (0 = inside the band). </summary>
+    public readonly float DistanceBefore;
+    /// <summary> Distance of the base score from the balanced band after the decision, averaged over the second half of the window. </summary>
+    public readonly float DistanceAfter;
+    /// <summary> Base score after the decision, averaged over the second half of the window. </summary>
+    public readonly float BaseScoreAfter;
+    /// <summary> How many outcome variables were part of the judgement. </summary>
+    public readonly int VariablesUsed;
+    /// <summary> True when the window was cut short by a newer decision. </summary>
+    public readonly bool IsPartial;
+    /// <summary> How much this verdict counts: 1, or less when it is partial. </summary>
+    public readonly float Weight;
+    /// <summary> Game time (seconds) when the verdict was made. </summary>
+    public readonly float EvaluatedAt;
+
+    public DecisionEvaluation(DecisionRecord decision, DecisionOutcome outcome, float effect, float distanceBefore, float distanceAfter,
+        float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt)
+    {
+        Decision = decision;
+        Outcome = outcome;
+        Effect = effect;
+        DistanceBefore = distanceBefore;
+        DistanceAfter = distanceAfter;
+        BaseScoreAfter = baseScoreAfter;
+        VariablesUsed = variablesUsed;
+        IsPartial = isPartial;
+        Weight = weight;
+        EvaluatedAt = evaluatedAt;
+    }
+}
