@@ -34,8 +34,10 @@ public class OIDDAManager : Script
 
     private OIDDAPlugin _pluginInstance;
 
-    private bool _isUseSmoothing, _isUseDirector, _isUseProfiling;
+    private bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning;
     private readonly PlayerProfiler _profiler = new();
+    private readonly DecisionLog _decisionLog = new();
+    private readonly List<RuleValue> _appliedValues = new();
     private Dictionary<string, IORSAgentD> _orsAgentDB = new();
     private Dictionary<string, IORSAgentS> _staticORSDB = new();
     private float _updateInterval, _delay, _timeSinceLastUpdate = 0f, _timeSinceLastAdjustment = 0f;
@@ -96,6 +98,8 @@ public class OIDDAManager : Script
                 _isUseProfiling = Director.currentConfig.UseProfiling;
                 _profiler.Configure(Director.currentConfig.ProfileRules, Director.currentConfig.ProfileSettings);
                 Director.Profile = _isUseProfiling ? _profiler : null;
+                _isUseLearning = Director.currentConfig.UseAdaptiveLearning;
+                _decisionLog.Resize(Director.currentConfig.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
             }
         }
@@ -110,6 +114,7 @@ public class OIDDAManager : Script
         _smoothingManager.Clear();
         Director.ResetSmoothing();
         _profiler.Reset();
+        _decisionLog.Clear();
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
         _pendingSends.Clear();
@@ -139,7 +144,7 @@ public class OIDDAManager : Script
 
         // GameplayGlobals.Values can be a marshalled copy: read it once per cycle.
         var values = _pluginInstance.CurrentGlobals.Values;
-        float score;
+        float score, baseScore;
 
         if (DebugMode)
         {
@@ -152,10 +157,11 @@ public class OIDDAManager : Script
             score = MetricsAggregator.CalculateOverallScore(config.Metrics, values);
         }
 
+        baseScore = score;
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
         if (_timeSinceLastAdjustment < dynamicCooldown(score)) return;
 
-        int rulesApplied = ApplyRules(values, score);
+        int rulesApplied = ApplyRules(values, score, baseScore);
 
         if (rulesApplied > 0)
         {
@@ -221,20 +227,67 @@ public class OIDDAManager : Script
         return baseCooldown;
     }
 
-    int ApplyRules(Dictionary<string, object> currentValues, float overallScore)
+    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore)
     {
         var config = Director.currentConfig;
         var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null);
         int rulesApplied = 0;
 
-        foreach (var rule in config.Rules)
+        for (int i = 0; i < config.Rules.Count; i++)
         {
+            var rule = config.Rules[i];
             if (rule == null) continue;
-            if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, config.SmoothingSpeed, DebugMode))
+
+            if (_isUseLearning) _appliedValues.Clear();
+
+            if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, config.SmoothingSpeed, DebugMode,
+                    _isUseLearning ? _appliedValues : null))
+            {
                 rulesApplied++;
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore);
+            }
         }
         return rulesApplied;
     }
+
+    #region Adaptive Learning
+
+    /// <summary> Number of decisions in the log (0 with adaptive learning off). </summary>
+    public int DecisionCount => _decisionLog.Count;
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the logged DDA decisions, oldest first. Empty with adaptive learning off.
+    /// </summary>
+    public void GetDecisionHistory(List<DecisionRecord> result) => _decisionLog.CopyTo(result);
+
+    void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore)
+    {
+        // The rules fire on the adjusted score, so the direction is judged on it too.
+        var direction = adjustedScore > DifficultThreshold ? DecisionDirection.Easier
+                      : adjustedScore < EasyThreshold ? DecisionDirection.Harder
+                      : DecisionDirection.Neutral;
+
+        var changes = new DecisionChange[_appliedValues.Count];
+        for (int i = 0; i < changes.Length; i++)
+        {
+            var rv = _appliedValues[i];
+            changes[i] = new DecisionChange(rv.TargetGlobal, rv.Operator, rv.Value);
+        }
+
+        bool hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
+
+        var record = new DecisionRecord(
+            Time.GameTime, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
+            _isUseDirector, Director.CurrentState, Director.StressLevel, Director.FatigueLevel, Director.EngagementLevel, Director.IsInFlowState,
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes);
+
+        _decisionLog.Add(record);
+
+        if (DebugMode)
+            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed");
+    }
+
+    #endregion
 
     void LogAnalysis(MetricsAnalysis analysis)
     {

@@ -44,6 +44,23 @@ public enum ProfileReadMode
 
 #endregion
 
+#region Adaptive Learning enums
+
+/// <summary>
+/// Which way a decision pushed the difficulty, judged by the score the rules saw when they fired.
+/// </summary>
+public enum DecisionDirection
+{
+    /// <summary> The score was over the difficult threshold: the rule made the game easier. </summary>
+    Easier,
+    /// <summary> The score was under the easy threshold: the rule made the game harder. </summary>
+    Harder,
+    /// <summary> The score was in the balanced band (only possible for rules that ignore the score filter). </summary>
+    Neutral
+}
+
+#endregion
+
 #region DDA enums
 
 public enum ComparisonOperator

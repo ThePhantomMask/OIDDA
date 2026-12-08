@@ -60,6 +60,12 @@ public abstract class ORSAgent
 
     public abstract event Action<PlayerStyle, bool> OnStyleChanged;
     #endregion
+
+    #region Adaptive learning API methods
+    public abstract int DecisionCount { get; }
+
+    public abstract void GetDecisionHistory(List<DecisionRecord> result);
+    #endregion
 }
 
 /// <summary>
@@ -286,6 +292,25 @@ public class ORS : ORSAgent
         {
             if (_oiddaManager) _oiddaManager.OnStyleChanged -= value;
         }
+    }
+
+    #endregion
+
+    #region Adaptive learning API methods
+
+    /// <summary>
+    /// Gets the number of DDA decisions in the log. 0 without a manager or with adaptive learning off.
+    /// </summary>
+    public override int DecisionCount => (_oiddaManager) ? _oiddaManager.DecisionCount : 0;
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the logged DDA decisions, oldest first (one entry for each rule that fired).
+    /// Empty without a manager or with adaptive learning off.
+    /// </summary>
+    public override void GetDecisionHistory(List<DecisionRecord> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetDecisionHistory(result);
+        else result?.Clear();
     }
 
     #endregion
