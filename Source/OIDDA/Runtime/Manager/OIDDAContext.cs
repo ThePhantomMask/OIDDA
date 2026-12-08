@@ -16,10 +16,17 @@ public sealed class OIDDAContext
     readonly OIDDAManager _owner;
     readonly SmoothingManager _smoothing = new();
     readonly PlayerProfiler _profiler = new();
+    readonly DecisionLog _decisionLog = new();
+    readonly OutcomeEvaluator _outcomes = new();
+    readonly AdaptiveLearner _learner = new();
+    readonly List<DecisionEvaluation> _evaluations = new(), _evaluationScratch = new();
+    readonly List<RuleValue> _appliedValues = new();
     DirectorManager _director;
 
-    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isAnalyzing;
-    float _timeSinceLastUpdate, _timeSinceLastAdjustment;
+    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning, _applyLearning, _isAnalyzing;
+    float _timeSinceLastUpdate, _timeSinceLastAdjustment, _outcomeTimer;
+    List<string> _outcomeVariableNames = new();
+    List<float> _outcomeVariables = new();
 
     // Delay (per variable): last send/receive time, the newest value waiting to be sent, and the last value read.
     readonly Dictionary<string, float> _lastSendTime = new(), _lastReceiveTime = new();
@@ -112,6 +119,9 @@ public sealed class OIDDAContext
         _isUseProfiling = config.UseProfiling;
         _profiler.Configure(config.ProfileRules, config.ProfileSettings);
         _director.Profile = _isUseProfiling ? _profiler : null;
+        _isUseLearning = config.UseAdaptiveLearning;
+        _decisionLog.Resize(config.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
+        ConfigureOutcomes(config.LearningSettings);
         _owner.WarnIfStyleClausesWithoutProfiling(config);
     }
 
@@ -129,6 +139,11 @@ public sealed class OIDDAContext
         _smoothing.Clear();
         _director.ResetSmoothing();
         _profiler.Reset();
+        _decisionLog.Clear();
+        _outcomes.Clear();
+        _learner.Clear();
+        _evaluations.Clear();
+        _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
         _pendingSends.Clear();
@@ -144,6 +159,7 @@ public sealed class OIDDAContext
         if (_isUseSmoothing) _smoothing.SmoothUpdate(deltaTime);
         if (_isUseDirector) _director.OnDirectorUpdate(deltaTime, Effective);
         if (_isUseProfiling && _profiler.ShouldUpdate(deltaTime)) UpdateProfiler();
+        if (_isUseLearning) UpdateOutcomes(deltaTime);
         _timeSinceLastUpdate += deltaTime;
         _timeSinceLastAdjustment += deltaTime;
 
@@ -218,10 +234,12 @@ public sealed class OIDDAContext
             score = MetricsAggregator.CalculateOverallScore(config.Metrics, values);
         }
 
+        var baseScore = score;
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
-        if (_timeSinceLastAdjustment < dynamicCooldown(score)) return;
+        var cooldown = dynamicCooldown(score);
+        if (_timeSinceLastAdjustment < cooldown) return;
 
-        int rulesApplied = ApplyRules(values, score);
+        int rulesApplied = ApplyRules(values, score, baseScore, cooldown);
 
         if (rulesApplied > 0)
         {
@@ -285,20 +303,185 @@ public sealed class OIDDAContext
         return baseCooldown;
     }
 
-    int ApplyRules(Dictionary<string, object> currentValues, float overallScore)
+    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown)
     {
         var config = _director.currentConfig;
         var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold, _isUseProfiling ? _profiler : null);
         int rulesApplied = 0;
+        var now = Time.GameTime;
 
-        foreach (var rule in config.Rules)
+        for (int i = 0; i < config.Rules.Count; i++)
         {
+            var rule = config.Rules[i];
             if (rule == null) continue;
-            if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, config.SmoothingSpeed, _owner.DebugMode))
+
+            if (_isUseLearning) _appliedValues.Clear();
+
+            float strength = 1f;
+            var direction = DirectionOf(overallScore);
+            var state = _director.CurrentState;
+            if (_applyLearning)
+            {
+                if (!_learner.CanFire(i, direction, _isUseDirector, state, now, cooldown)) continue;
+                strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
+            }
+
+            if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, config.SmoothingSpeed, _owner.DebugMode,
+                    _isUseLearning ? _appliedValues : null, strength))
+            {
                 rulesApplied++;
+                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength);
+            }
         }
         return rulesApplied;
     }
+
+    #region Adaptive Learning
+
+    public int DecisionCount => _decisionLog.Count;
+
+    public void GetDecisionHistory(List<DecisionRecord> result) => _decisionLog.CopyTo(result);
+
+    public int EvaluationCount => _evaluations.Count;
+
+    public void GetEvaluationHistory(List<DecisionEvaluation> result)
+    {
+        if (result == null) throw new System.ArgumentNullException(nameof(result));
+        result.Clear();
+        result.AddRange(_evaluations);
+    }
+
+    public event System.Action<DecisionEvaluation> OnDecisionEvaluated;
+
+    void ConfigureOutcomes(LearningSettings settings)
+    {
+        var names = new List<string>();
+        var directions = new List<OutcomeDirection>();
+        var weights = new List<float>();
+
+        if (settings?.OutcomeVariables != null)
+        {
+            foreach (var variable in settings.OutcomeVariables)
+            {
+                if (variable == null || string.IsNullOrEmpty(variable.VariableName)) continue;
+                names.Add(variable.VariableName);
+                directions.Add(variable.Direction);
+                weights.Add(variable.Weight);
+            }
+        }
+
+        _outcomeVariableNames = names;
+        _outcomeVariables = new List<float>(names.Count);
+        _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
+            directions.ToArray(), weights.ToArray());
+        _evaluations.Clear();
+        _outcomeTimer = 0f;
+
+        _applyLearning = _isUseLearning && settings != null && settings.ApplyLearning;
+        _learner.Configure(settings?.MinSamples ?? 3, settings?.MinStrength ?? 0.25f, settings?.MaxStrength ?? 2f,
+            settings?.EscalationFactor ?? 1.5f, settings?.RetreatFactor ?? 0.5f, settings?.MaxCooldownFactor ?? 4f, settings?.HalfLifeSeconds ?? 600f);
+    }
+
+    void ReadOutcomeVariables(Dictionary<string, object> values)
+    {
+        for (int i = 0; i < _outcomeVariableNames.Count; i++)
+            _outcomeVariables[i] = values != null && values.TryGetValue(_outcomeVariableNames[i], out var value) && value != null
+                ? MetricBase.ToFloat(value)
+                : float.NaN;
+    }
+
+    void UpdateOutcomes(float deltaTime)
+    {
+        if (_outcomes.PendingCount == 0) return;
+
+        _outcomeTimer += deltaTime;
+        if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
+        _outcomeTimer = 0f;
+
+        var metrics = _director.currentConfig?.Metrics;
+        if (metrics == null || metrics.Count == 0) return;
+
+        var values = Effective.Values;
+        bool any = false;
+        foreach (var metric in metrics)
+        {
+            if (metric != null && values.ContainsKey(metric.MetricName)) { any = true; break; }
+        }
+        if (!any) return;
+
+        ReadOutcomeVariables(values);
+        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables.ToArray());
+        _outcomes.Update(Time.GameTime, _owner.EasyThreshold, _owner.DifficultThreshold);
+        CollectEvaluations();
+    }
+
+    void CollectEvaluations()
+    {
+        _evaluationScratch.Clear();
+        _outcomes.TakeResults(_evaluationScratch);
+
+        foreach (var evaluation in _evaluationScratch)
+        {
+            _evaluations.Add(evaluation);
+            while (_evaluations.Count > _decisionLog.Capacity) _evaluations.RemoveAt(0);
+
+            if (_owner.DebugMode)
+            {
+                var d = evaluation.Decision;
+                Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
+                          $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}");
+            }
+
+            if (_applyLearning)
+            {
+                var change = _learner.Learn(evaluation);
+                if (_owner.DebugMode && change != StrategyChange.None)
+                {
+                    var d = evaluation.Decision;
+                    var now = evaluation.EvaluatedAt;
+                    Debug.Log($"[OIDDA] Learning: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) {change}: strength {_learner.GetStrength(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}, " +
+                              $"cooldown x{_learner.GetCooldownFactor(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}");
+                }
+            }
+
+            OnDecisionEvaluated?.Invoke(evaluation);
+        }
+    }
+
+    DecisionDirection DirectionOf(float adjustedScore) =>
+        adjustedScore > _owner.DifficultThreshold ? DecisionDirection.Easier
+        : adjustedScore < _owner.EasyThreshold ? DecisionDirection.Harder
+        : DecisionDirection.Neutral;
+
+    public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Time.GameTime);
+
+    void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
+        DecisionDirection direction, float strength)
+    {
+        var changes = new DecisionChange[_appliedValues.Count];
+        for (int i = 0; i < changes.Length; i++)
+        {
+            var rv = _appliedValues[i];
+            changes[i] = new DecisionChange(rv.TargetGlobal, rv.Operator, rv.Value);
+        }
+
+        bool hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
+        var record = new DecisionRecord(
+            Time.GameTime, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
+            _isUseDirector, _director.CurrentState, _director.StressLevel, _director.FatigueLevel, _director.EngagementLevel, _director.IsInFlowState,
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength);
+
+        _decisionLog.Add(record);
+        ReadOutcomeVariables(currentValues);
+        _outcomes.Begin(record, _outcomeVariables.ToArray(), _owner.EasyThreshold, _owner.DifficultThreshold);
+        CollectEvaluations();
+
+        if (_owner.DebugMode)
+            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}");
+    }
+
+    #endregion
 
     void LogAnalysis(MetricsAnalysis analysis)
     {

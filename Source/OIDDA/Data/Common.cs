@@ -1,7 +1,6 @@
 ﻿using FlaxEngine;
 using System;
 using System.Collections.Generic;
-using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace OIDDA.Data;
 
@@ -188,7 +187,9 @@ public abstract class MetricBase
         return InverseLogic ? 1f - t : t;
     }
 
-    protected float ConvertToFloat(object value) => OIDDAValue.ToFloat(value);
+    protected float ConvertToFloat(object value) => ToFloat(value);
+
+    internal static float ToFloat(object value) => OIDDAValue.ToFloat(value);
 
     protected static MetricState DetermineState(float score) => score switch
     {
@@ -307,15 +308,30 @@ public class RuleValue
     /// <summary>
     /// Applies the specified gameplay value operation to the global variables.
     /// </summary>
-    public void ApplyToGlobals() => ApplyToGlobals(null);
+    public void ApplyToGlobals() => ApplyToGlobals(null, 1f);
 
     /// <summary>
     /// Applies the operation to the given store. With a null store the default ORS (single-player behaviour) is used.
     /// </summary>
-    public void ApplyToGlobals(IValueStore store)
+    public void ApplyToGlobals(IValueStore store) => ApplyToGlobals(store, 1f);
+
+    /// <summary>
+    /// Applies the operation at the given strength, using the default ORS store.
+    /// </summary>
+    /// <param name="strength">How far the rule moves the value, as a multiple of normal (1 = as the rule says).</param>
+    public void ApplyToGlobals(float strength) => ApplyToGlobals(null, strength);
+
+    /// <summary>
+    /// Applies the operation to the given store at the specified strength.
+    /// </summary>
+    /// <param name="store">The store to update, or null to use the default ORS store.</param>
+    /// <param name="strength">How far the rule moves the value, as a multiple of normal (1 = as the rule says).</param>
+    public void ApplyToGlobals(IValueStore store, float strength)
     {
         var current = store != null ? store.GetValue<object>(TargetGlobal) : ORS.Instance.QuickReceiver<object>(TargetGlobal);
-        var newValue = GameplayValueOperations.Apply(GameplayValue.ConvertObject(current), Value, Operator);
+        var currentValue = GameplayValue.ConvertObject(current);
+        var newValue = GameplayValueOperations.Apply(currentValue, Value, Operator);
+        if (strength != 1f) newValue = StrengthScaler.Scale(currentValue, newValue, strength);
         newValue = ClampResult(newValue);
 
         // Internal write: must not trigger a new analysis while rules are being applied.

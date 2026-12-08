@@ -44,6 +44,65 @@ public enum ProfileReadMode
 
 #endregion
 
+#region Adaptive Learning enums
+
+/// <summary>
+/// Which way a decision pushed the difficulty, judged by the score the rules saw when they fired.
+/// </summary>
+public enum DecisionDirection
+{
+    /// <summary> The score was over the difficult threshold: the rule made the game easier. </summary>
+    Easier,
+    /// <summary> The score was under the easy threshold: the rule made the game harder. </summary>
+    Harder,
+    /// <summary> The score was in the balanced band (only possible for rules that ignore the score filter). </summary>
+    Neutral
+}
+
+/// <summary>
+/// What a decision turned out to cause, once its observation window is over.
+/// </summary>
+public enum DecisionOutcome
+{
+    /// <summary> The situation improved: the score moved towards the balanced band, or the outcome variables got better. </summary>
+    Effective,
+    /// <summary> Nothing changed and nothing needed to: the score is in the balanced band. </summary>
+    Neutral,
+    /// <summary> Nothing changed and the problem is still there: the score is still outside the balanced band. </summary>
+    Ineffective,
+    /// <summary> The situation got worse, or the score crossed over to the opposite side of the balanced band. </summary>
+    Counterproductive
+}
+
+/// <summary>
+/// Which way an outcome variable has to move to count as an improvement.
+/// </summary>
+public enum OutcomeDirection
+{
+    /// <summary> A higher value is better (for example score, time alive). </summary>
+    HigherIsBetter,
+    /// <summary> A lower value is better (for example deaths per minute, retries). </summary>
+    LowerIsBetter
+}
+
+/// <summary>
+/// A change of strategy the learning made for a rule, after a verdict.
+/// </summary>
+public enum StrategyChange
+{
+    None,
+    /// <summary> The rule will act stronger: it was ineffective. </summary>
+    Escalated,
+    /// <summary> The rule will act weaker: it was counterproductive. </summary>
+    Retreated,
+    /// <summary> Trust in the rule went low: it will fire less often, only to check it again now and then. </summary>
+    LowTrust,
+    /// <summary> An effective verdict brought a rule with low trust back to normal. </summary>
+    Recovered
+}
+
+#endregion
+
 #region DDA enums
 
 public enum ComparisonOperator

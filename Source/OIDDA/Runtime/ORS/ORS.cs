@@ -116,6 +116,20 @@ public abstract class ORSAgent
 
     public abstract event Action<PlayerStyle, bool> OnStyleChanged;
     #endregion
+
+    #region Adaptive learning API methods
+    public abstract int DecisionCount { get; }
+
+    public abstract void GetDecisionHistory(List<DecisionRecord> result);
+
+    public abstract int EvaluationCount { get; }
+
+    public abstract void GetEvaluationHistory(List<DecisionEvaluation> result);
+
+    public abstract event Action<DecisionEvaluation> OnDecisionEvaluated;
+
+    public abstract void GetRuleTrust(List<RuleTrust> result);
+    #endregion
 }
 
 /// <summary>
@@ -742,6 +756,73 @@ public class ORS : ORSAgent
         remove
         {
             if (_oiddaManager) _oiddaManager.OnStyleChanged -= value;
+        }
+    }
+
+    #endregion
+
+    #region Adaptive learning API methods
+
+    /// <summary>
+    /// Gets the number of DDA decisions in the log. 0 without a manager or with adaptive learning off.
+    /// </summary>
+    public override int DecisionCount => (_oiddaManager) ? _oiddaManager.DecisionCount : 0;
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the logged DDA decisions, oldest first (one entry for each rule that fired).
+    /// Empty without a manager or with adaptive learning off.
+    /// </summary>
+    public override void GetDecisionHistory(List<DecisionRecord> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetDecisionHistory(result);
+        else result?.Clear();
+    }
+
+    /// <summary>
+    /// Gets the number of verdicts on DDA decisions in the log. 0 without a manager or with adaptive learning off.
+    /// </summary>
+    public override int EvaluationCount => (_oiddaManager) ? _oiddaManager.EvaluationCount : 0;
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the verdicts on the DDA decisions, oldest first: each tells if the decision
+    /// was effective, neutral, ineffective or counterproductive. Empty without a manager or with adaptive learning off.
+    /// </summary>
+    public override void GetEvaluationHistory(List<DecisionEvaluation> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetEvaluationHistory(result);
+        else result?.Clear();
+    }
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with what the learning knows about each situation of each rule that has verdicts:
+    /// how strongly the rule acts now, how long its cooldown is and how much it is trusted. Empty without a manager or unless
+    /// <c>ApplyLearning</c> is on. Read only: the learning is not changed from here.
+    /// </summary>
+    public override void GetRuleTrust(List<RuleTrust> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetRuleTrust(result);
+        else result?.Clear();
+    }
+
+    private static bool _warnedEvaluationEvent;
+
+    /// <summary>
+    /// Raised when a DDA decision has been judged (after its observation window, or sooner when a newer decision cuts it short).
+    /// </summary>
+    /// <remarks>It is the manager's event: subscribe once the scene with the OIDDAManager is loaded, and again after a scene change that replaces the manager.</remarks>
+    public override event Action<DecisionEvaluation> OnDecisionEvaluated
+    {
+        add
+        {
+            if (_oiddaManager) { _oiddaManager.OnDecisionEvaluated += value; return; }
+
+            if (_warnedEvaluationEvent) return;
+            _warnedEvaluationEvent = true;
+            Debug.LogWarning("[OIDDA] ORS.OnDecisionEvaluated: there is no OIDDAManager in the scene yet, so the subscription was ignored. Subscribe after the scene has loaded.");
+        }
+        remove
+        {
+            if (_oiddaManager) _oiddaManager.OnDecisionEvaluated -= value;
         }
     }
 

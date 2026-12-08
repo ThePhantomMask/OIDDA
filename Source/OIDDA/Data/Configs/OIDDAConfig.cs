@@ -49,10 +49,16 @@ public class OIDDAConfig
     public List<ProfileRule> ProfileRules = new();
     [EditorDisplay("Profiling")]
     public PlayerProfilerSettings ProfileSettings = new();
-    
+    /// <summary>
+    /// Turns on adaptive learning. For now it only keeps a log of the DDA decisions (read it with the ORS); it changes nothing in the game.
+    /// Off by default: nothing runs and nothing changes without it.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Learning")]
+    public bool UseAdaptiveLearning = false;
+    [EditorDisplay("Learning")]
+    public LearningSettings LearningSettings = new();
     public static implicit operator bool(OIDDAConfig config)
     {
         return config is not null;
     }
-
 }
