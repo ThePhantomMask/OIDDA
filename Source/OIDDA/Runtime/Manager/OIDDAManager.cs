@@ -561,6 +561,34 @@ public class OIDDAManager : Script
         UpdateGroupLifetimes(deltaTime);
     }
 
+    #region Adaptive Learning
+
+    // These follow the default player. For another player use GetContext(playerId): the same members are on OIDDAContext.
+
+    /// <summary> Number of DDA decisions of the default player in the log (0 with adaptive learning off). </summary>
+    public int DecisionCount => DefaultContext.DecisionCount;
+
+    /// <summary> Replaces the content of <paramref name="result"/> with the logged DDA decisions of the default player, oldest first. </summary>
+    public void GetDecisionHistory(List<DecisionRecord> result) => DefaultContext.GetDecisionHistory(result);
+
+    /// <summary> Number of verdicts on the DDA decisions of the default player in the log (0 with adaptive learning off). </summary>
+    public int EvaluationCount => DefaultContext.EvaluationCount;
+
+    /// <summary> Replaces the content of <paramref name="result"/> with the verdicts on the DDA decisions of the default player, oldest first. </summary>
+    public void GetEvaluationHistory(List<DecisionEvaluation> result) => DefaultContext.GetEvaluationHistory(result);
+
+    /// <summary> Replaces the content of <paramref name="result"/> with what the learning knows about the rules of the default player. </summary>
+    public void GetRuleTrust(List<RuleTrust> result) => DefaultContext.GetRuleTrust(result);
+
+    /// <summary> Raised when a DDA decision of the default player has been judged. </summary>
+    public event System.Action<DecisionEvaluation> OnDecisionEvaluated
+    {
+        add => DefaultContext.OnDecisionEvaluated += value;
+        remove => DefaultContext.OnDecisionEvaluated -= value;
+    }
+
+    #endregion
+
     #region Player Profiling
 
     /// <summary> Score (0-1) of a play style for the default player. Styles are independent: several can be high at once. </summary>

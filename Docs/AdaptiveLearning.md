@@ -128,3 +128,20 @@ ORS.Instance.GetRuleTrust(trust);  // read only; one entry for each situation of
 ```
 
 Each `DecisionRecord` stores the `Strength` the rule acted with, and with `DebugMode` on every change of strategy is written to the log.
+
+## Several players (multiplayer)
+
+Each player has their own log, their own judge and their own learner: what is learned about one player never touches another.
+It all runs where the manager runs (single player, host or server) and uses the same settings of the OIDDA config for every player.
+
+- `ORS.Instance.GetDecisionHistory(list)`, `GetEvaluationHistory(list)`, `GetRuleTrust(list)`, `DecisionCount`, `EvaluationCount` and
+  `OnDecisionEvaluated` follow the **default player**, like the style API.
+- For another player pass the player id first: `ORS.Instance.GetRuleTrust(playerId, list)` (same for the two histories). They return `false`
+  and an empty list if the player is not registered. The same members are on `OIDDAContext` (`ORS.Instance.GetPlayerContext(id)`),
+  which also has the `OnDecisionEvaluated` event of that player.
+- **Remote client:** nothing runs on a client (the state is replicated from the server), so the lists are empty and `OnDecisionEvaluated` never fires.
+  The learning is not replicated.
+- **Clock:** the time of the learning is the age of the player, which only runs while the player is in the game. A player kept aside after
+  leaving (`ReconnectGraceSeconds`) does not age, and comes back with the log and what was learned. It is not saved across sessions
+  (a restored profile does not include it).
+- **Group:** the rules of a group and the group Director are not part of the learning. Only the rules of the config (`Rules`) of each player are.

@@ -129,6 +129,12 @@ public abstract class ORSAgent
     public abstract event Action<DecisionEvaluation> OnDecisionEvaluated;
 
     public abstract void GetRuleTrust(List<RuleTrust> result);
+
+    public abstract bool GetDecisionHistory(uint playerId, List<DecisionRecord> result);
+
+    public abstract bool GetEvaluationHistory(uint playerId, List<DecisionEvaluation> result);
+
+    public abstract bool GetRuleTrust(uint playerId, List<RuleTrust> result);
     #endregion
 }
 
@@ -802,6 +808,45 @@ public class ORS : ORSAgent
     {
         if (_oiddaManager) _oiddaManager.GetRuleTrust(result);
         else result?.Clear();
+    }
+
+    /// <summary>
+    /// Same as <see cref="GetDecisionHistory(List{DecisionRecord})"/> for a registered player.
+    /// </summary>
+    /// <returns><see langword="false"/> (and an empty list) if the player is not registered, or on a remote client: the learning runs where the manager runs.</returns>
+    public override bool GetDecisionHistory(uint playerId, List<DecisionRecord> result)
+    {
+        var context = GetPlayerContext(playerId);
+        if (context == null) { result?.Clear(); return false; }
+
+        context.GetDecisionHistory(result);
+        return true;
+    }
+
+    /// <summary>
+    /// Same as <see cref="GetEvaluationHistory(List{DecisionEvaluation})"/> for a registered player.
+    /// </summary>
+    /// <returns><see langword="false"/> (and an empty list) if the player is not registered, or on a remote client.</returns>
+    public override bool GetEvaluationHistory(uint playerId, List<DecisionEvaluation> result)
+    {
+        var context = GetPlayerContext(playerId);
+        if (context == null) { result?.Clear(); return false; }
+
+        context.GetEvaluationHistory(result);
+        return true;
+    }
+
+    /// <summary>
+    /// Same as <see cref="GetRuleTrust(List{RuleTrust})"/> for a registered player.
+    /// </summary>
+    /// <returns><see langword="false"/> (and an empty list) if the player is not registered, or on a remote client.</returns>
+    public override bool GetRuleTrust(uint playerId, List<RuleTrust> result)
+    {
+        var context = GetPlayerContext(playerId);
+        if (context == null) { result?.Clear(); return false; }
+
+        context.GetRuleTrust(result);
+        return true;
     }
 
     private static bool _warnedEvaluationEvent;

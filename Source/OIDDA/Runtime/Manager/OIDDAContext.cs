@@ -25,8 +25,8 @@ public sealed class OIDDAContext
 
     bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning, _applyLearning, _isAnalyzing;
     float _timeSinceLastUpdate, _timeSinceLastAdjustment, _outcomeTimer;
-    List<string> _outcomeVariableNames = new();
-    List<float> _outcomeVariables = new();
+    string[] _outcomeVariableNames = System.Array.Empty<string>();
+    float[] _outcomeVariables = System.Array.Empty<float>();
 
     // Delay (per variable): last send/receive time, the newest value waiting to be sent, and the last value read.
     readonly Dictionary<string, float> _lastSendTime = new(), _lastReceiveTime = new();
@@ -308,7 +308,6 @@ public sealed class OIDDAContext
         var config = _director.currentConfig;
         var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold, _isUseProfiling ? _profiler : null);
         int rulesApplied = 0;
-        var now = Time.GameTime;
 
         for (int i = 0; i < config.Rules.Count; i++)
         {
@@ -322,15 +321,15 @@ public sealed class OIDDAContext
             var state = _director.CurrentState;
             if (_applyLearning)
             {
-                if (!_learner.CanFire(i, direction, _isUseDirector, state, now, cooldown)) continue;
-                strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
+                if (!_learner.CanFire(i, direction, _isUseDirector, state, Age, cooldown)) continue;
+                strength = _learner.GetStrength(i, direction, _isUseDirector, state, Age);
             }
 
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, config.SmoothingSpeed, _owner.DebugMode,
                     _isUseLearning ? _appliedValues : null, strength))
             {
                 rulesApplied++;
-                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
+                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, Age);
                 if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength);
             }
         }
@@ -338,6 +337,8 @@ public sealed class OIDDAContext
     }
 
     #region Adaptive Learning
+
+    // The clock of the learning is Age, which only runs while this player is in the game: a player kept aside after leaving does not age.
 
     public int DecisionCount => _decisionLog.Count;
 
@@ -371,8 +372,8 @@ public sealed class OIDDAContext
             }
         }
 
-        _outcomeVariableNames = names;
-        _outcomeVariables = new List<float>(names.Count);
+        _outcomeVariableNames = names.ToArray();
+        _outcomeVariables = new float[names.Count];
         _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
             directions.ToArray(), weights.ToArray());
         _evaluations.Clear();
@@ -385,7 +386,7 @@ public sealed class OIDDAContext
 
     void ReadOutcomeVariables(Dictionary<string, object> values)
     {
-        for (int i = 0; i < _outcomeVariableNames.Count; i++)
+        for (int i = 0; i < _outcomeVariableNames.Length; i++)
             _outcomeVariables[i] = values != null && values.TryGetValue(_outcomeVariableNames[i], out var value) && value != null
                 ? MetricBase.ToFloat(value)
                 : float.NaN;
@@ -411,8 +412,8 @@ public sealed class OIDDAContext
         if (!any) return;
 
         ReadOutcomeVariables(values);
-        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables.ToArray());
-        _outcomes.Update(Time.GameTime, _owner.EasyThreshold, _owner.DifficultThreshold);
+        _outcomes.Sample(Age, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables);
+        _outcomes.Update(Age, _owner.EasyThreshold, _owner.DifficultThreshold);
         CollectEvaluations();
     }
 
@@ -454,7 +455,7 @@ public sealed class OIDDAContext
         : adjustedScore < _owner.EasyThreshold ? DecisionDirection.Harder
         : DecisionDirection.Neutral;
 
-    public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Time.GameTime);
+    public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Age);
 
     void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
         DecisionDirection direction, float strength)
@@ -468,13 +469,13 @@ public sealed class OIDDAContext
 
         bool hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
         var record = new DecisionRecord(
-            Time.GameTime, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
+            Age, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
             _isUseDirector, _director.CurrentState, _director.StressLevel, _director.FatigueLevel, _director.EngagementLevel, _director.IsInFlowState,
             hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength);
 
         _decisionLog.Add(record);
         ReadOutcomeVariables(currentValues);
-        _outcomes.Begin(record, _outcomeVariables.ToArray(), _owner.EasyThreshold, _owner.DifficultThreshold);
+        _outcomes.Begin(record, _outcomeVariables, _owner.EasyThreshold, _owner.DifficultThreshold);
         CollectEvaluations();
 
         if (_owner.DebugMode)
