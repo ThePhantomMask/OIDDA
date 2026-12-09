@@ -97,7 +97,7 @@ public class OutcomeEvaluator
     /// <summary>
     /// Stores one reading of the base score and of the outcome variables (NaN for one that is missing; null if there are none).
     /// </summary>
-    public void Sample(float time, float baseScore, float[] variables)
+    public void Sample(float time, float baseScore, IReadOnlyList<float> variables)
     {
         int slot;
         if (_sampleCount < _times.Length)
@@ -114,7 +114,7 @@ public class OutcomeEvaluator
         _times[slot] = time;
         _scores[slot] = baseScore;
         for (int i = 0; i < _varCount; i++)
-            _vars[slot * _varCount + i] = variables != null && i < variables.Length ? variables[i] : float.NaN;
+            _vars[slot * _varCount + i] = variables != null && i < variables.Count ? variables[i] : float.NaN;
     }
 
     /// <summary>
@@ -122,7 +122,7 @@ public class OutcomeEvaluator
     /// (decisions of the same moment do not cut each other).
     /// </summary>
     /// <param name="variablesBefore">The outcome variables at the decision (NaN for a missing one; null if there are none).</param>
-    public void Begin(in DecisionRecord record, float[] variablesBefore, float easyThreshold, float difficultThreshold)
+    public void Begin(in DecisionRecord record, IReadOnlyList<float> variablesBefore, float easyThreshold, float difficultThreshold)
     {
         for (int i = _pending.Count - 1; i >= 0; i--)
         {
@@ -140,7 +140,7 @@ public class OutcomeEvaluator
 
         var before = new float[_varCount];
         for (int i = 0; i < _varCount; i++)
-            before[i] = variablesBefore != null && i < variablesBefore.Length ? variablesBefore[i] : float.NaN;
+            before[i] = variablesBefore != null && i < variablesBefore.Count ? variablesBefore[i] : float.NaN;
 
         _pending.Add(new Pending { Record = record, Start = record.Time, VarsBefore = before });
     }

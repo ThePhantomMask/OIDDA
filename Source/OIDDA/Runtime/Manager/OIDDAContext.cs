@@ -25,8 +25,8 @@ public sealed class OIDDAContext
 
     bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning, _applyLearning, _isAnalyzing;
     float _timeSinceLastUpdate, _timeSinceLastAdjustment, _outcomeTimer;
-    string[] _outcomeVariableNames = System.Array.Empty<string>();
-    float[] _outcomeVariables = System.Array.Empty<float>();
+    readonly List<string> _outcomeVariableNames = new();
+    readonly List<float> _outcomeVariables = new();
 
     // Delay (per variable): last send/receive time, the newest value waiting to be sent, and the last value read.
     readonly Dictionary<string, float> _lastSendTime = new(), _lastReceiveTime = new();
@@ -357,7 +357,8 @@ public sealed class OIDDAContext
 
     void ConfigureOutcomes(LearningSettings settings)
     {
-        var names = new List<string>();
+        var names = _outcomeVariableNames;
+        names.Clear();
         var directions = new List<OutcomeDirection>();
         var weights = new List<float>();
 
@@ -372,8 +373,8 @@ public sealed class OIDDAContext
             }
         }
 
-        _outcomeVariableNames = names.ToArray();
-        _outcomeVariables = new float[names.Count];
+        _outcomeVariables.Clear();
+        for (int i = 0; i < names.Count; i++) _outcomeVariables.Add(float.NaN);
         _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
             directions.ToArray(), weights.ToArray());
         _evaluations.Clear();
