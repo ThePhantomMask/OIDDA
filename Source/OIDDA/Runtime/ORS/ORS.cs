@@ -147,7 +147,7 @@ public class ORS : ORSAgent
 
     public override bool TryReceiverValue<T>(string nameValue, out T result)
     {
-        if (!(_oiddaManager || CanReceiveDynamic())) 
+        if (!_oiddaManager || !CanReceiveDynamic()) 
         {
             result = default; return false; 
         }
@@ -156,7 +156,7 @@ public class ORS : ORSAgent
 
     public override bool TryReceiverValue<T>(out T result)
     {
-        if (!(_oiddaManager || CanReceiveStatic())) 
+        if (!_oiddaManager || !CanReceiveStatic()) 
         {
             result = default; return false; 
         }
@@ -182,14 +182,14 @@ public class ORS : ORSAgent
 
     public override bool TrySenderValue(string nameValue, object senderValue)
     {
-        if (!(_oiddaManager || CanSendDynamic())) return false;
+        if (!_oiddaManager || !CanSendDynamic()) return false;
         _oiddaManager.SetGlobal(nameValue, senderValue);
         return true;
     }
 
     public override bool TrySenderValue(object senderValue)
     {
-        if (!(_oiddaManager || CanSendStatic())) return false;
+        if (!_oiddaManager || !CanSendStatic()) return false;
         _oiddaManager.SetStaticGlobal(ORSName, senderValue);
         return true;
     }
