@@ -315,7 +315,7 @@ public class ORS : ORSAgent
         {
             result = default; return false;
         }
-        if (!(_oiddaManager || CanReceiveDynamic())) 
+        if (!_oiddaManager || !CanReceiveDynamic()) 
         {
             result = default; return false; 
         }
@@ -328,7 +328,7 @@ public class ORS : ORSAgent
         {
             result = default; return false;
         }
-        if (!(_oiddaManager || CanReceiveStatic())) 
+        if (!_oiddaManager || !CanReceiveDynamic())
         {
             result = default; return false; 
         }
@@ -358,7 +358,7 @@ public class ORS : ORSAgent
     public override bool TrySenderValue(string nameValue, object senderValue)
     {
         if (IsRemoteClient) return ForwardMetric(nameValue, senderValue);
-        if (!(_oiddaManager || CanSendDynamic())) return false;
+        if (!_oiddaManager || !CanSendDynamic()) return false;
         _oiddaManager.SetGlobal(nameValue, senderValue);
         return true;
     }
@@ -366,7 +366,7 @@ public class ORS : ORSAgent
     public override bool TrySenderValue(object senderValue)
     {
         if (IsRemoteClient) return ForwardMetric(_oiddaManager.StaticVariable(ORSName), senderValue);
-        if (!(_oiddaManager || CanSendStatic())) return false;
+        if (!_oiddaManager || !CanSendStatic()) return false;
         _oiddaManager.SetStaticGlobal(ORSName, senderValue);
         return true;
     }
