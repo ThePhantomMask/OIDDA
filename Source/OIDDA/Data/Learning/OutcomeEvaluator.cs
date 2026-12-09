@@ -25,9 +25,12 @@ public class OutcomeEvaluator
         public DecisionRecord Record;
         public float Start;
         public float[] VarsBefore;
+        public PreWindow Pre;
     }
 
     float _window = 30f, _minChange = 0.05f, _fullChange = 0.25f;
+    AttributionOptions _attribution;
+    readonly BaselineTracker _baseline = new();
     OutcomeDirection[] _directions = Array.Empty<OutcomeDirection>();
     float[] _weights = Array.Empty<float>();
     int _varCount;
@@ -51,6 +54,12 @@ public class OutcomeEvaluator
     public float WindowSeconds => _window;
 
     /// <summary>
+    /// True when the attribution needs the score all the time, not only while a decision is being watched: the owner then calls
+    /// <see cref="Sample"/> every <see cref="SampleIntervalSeconds"/> whatever <see cref="PendingCount"/> is.
+    /// </summary>
+    public bool ContinuousSampling => _attribution.Enabled;
+
+    /// <summary>
     /// Sets the rules of the judgement and forgets everything that was waiting.
     /// </summary>
     /// <param name="windowSeconds">Seconds a decision is watched (at least 5).</param>
@@ -58,8 +67,13 @@ public class OutcomeEvaluator
     /// <param name="fullChange">Change of the base score that counts as a complete success (never under <paramref name="minChange"/>).</param>
     /// <param name="directions">For each outcome variable, which way is better (null for none).</param>
     /// <param name="weights">For each outcome variable, its weight against the score, which weighs 1 (same length as <paramref name="directions"/>).</param>
-    public void Configure(float windowSeconds, float minChange, float fullChange, OutcomeDirection[] directions = null, float[] weights = null)
+    /// <param name="attribution">How to judge against what the score would have done anyway (default: off).</param>
+    public void Configure(float windowSeconds, float minChange, float fullChange, OutcomeDirection[] directions = null, float[] weights = null,
+        AttributionOptions attribution = default)
     {
+        _attribution = attribution;
+        if (attribution.Enabled) _baseline.Configure(attribution.PreWindowSeconds, attribution.LevelHalfLifeSeconds);
+
         _window = Math.Max(5f, windowSeconds);
         _minChange = Math.Max(0.001f, minChange);
         _fullChange = Math.Max(_minChange, fullChange);
@@ -89,6 +103,7 @@ public class OutcomeEvaluator
     public void Clear()
     {
         _sampleStart = _sampleCount = 0;
+        _baseline.Clear();
         _pending.Clear();
         _results.Clear();
         Discarded = 0;
@@ -97,8 +112,11 @@ public class OutcomeEvaluator
     /// <summary>
     /// Stores one reading of the base score and of the outcome variables (NaN for one that is missing; null if there are none).
     /// </summary>
-    public void Sample(float time, float baseScore, float[] variables)
+    /// <param name="hasDirector">True when the Director is on: <paramref name="state"/> is then valid (used for the typical level of a state).</param>
+    public void Sample(float time, float baseScore, float[] variables, bool hasDirector = false, DirectorState state = default)
     {
+        if (_attribution.Enabled) _baseline.Record(time, baseScore, hasDirector, state);
+
         int slot;
         if (_sampleCount < _times.Length)
         {
@@ -142,7 +160,10 @@ public class OutcomeEvaluator
         for (int i = 0; i < _varCount; i++)
             before[i] = variablesBefore != null && i < variablesBefore.Length ? variablesBefore[i] : float.NaN;
 
-        _pending.Add(new Pending { Record = record, Start = record.Time, VarsBefore = before });
+        // The moment before the decision is measured now, while it is still there to measure.
+        var pre = _attribution.Enabled ? _baseline.GetPreWindow(record.Time, record.HasDirector, record.DirectorState) : default;
+
+        _pending.Add(new Pending { Record = record, Start = record.Time, VarsBefore = before, Pre = pre });
     }
 
     /// <summary>
@@ -219,11 +240,31 @@ public class OutcomeEvaluator
         }
 
         var scoreAfter = scoreSum / scoreCount;
-        var distanceBefore = DistanceFromBand(p.Record.BaseScore, easy, difficult);
+
+        // With a baseline the decision is credited only with what the score did beyond what it was expected to do anyway.
+        var attributed = _attribution.Enabled && p.Pre.HasBaseline;
+        AttributionResult attribution = default;
+        float distanceBefore, effectScore, thresholdScore;
+
+        if (attributed)
+        {
+            attribution = AttributionModel.Estimate(p.Pre, p.Start, scoreAfter, scoreCount, p.Start + elapsed * 0.75f, _attribution, easy, difficult, _fullChange);
+            distanceBefore = DistanceFromBand(attribution.BeforeLevel, easy, difficult);
+            effectScore = attribution.EffectScore;
+            thresholdScore = Math.Max(_minChange, _attribution.NoiseSigma * attribution.Noise);
+        }
+        else
+        {
+            distanceBefore = DistanceFromBand(p.Record.BaseScore, easy, difficult);
+            effectScore = distanceBefore - DistanceFromBand(scoreAfter, easy, difficult);
+            thresholdScore = _minChange;
+        }
+
         var distanceAfter = DistanceFromBand(scoreAfter, easy, difficult);
 
         // The score weighs 1; each outcome variable weighs its own weight.
-        var total = Clamp((distanceBefore - distanceAfter) / _fullChange);
+        var total = Clamp(effectScore / _fullChange);
+        var variablesTotal = 0f;
         var weightSum = 1f;
         int used = 0;
 
@@ -238,26 +279,35 @@ public class OutcomeEvaluator
             if (_directions[v] == OutcomeDirection.LowerIsBetter) change = -change;
 
             total += change * _weights[v];
+            variablesTotal += change * _weights[v];
             weightSum += _weights[v];
             used++;
         }
 
         var effect = Clamp(total / weightSum);
-        var threshold = _minChange / _fullChange;
+        var threshold = thresholdScore / _fullChange;
 
         // Crossing over to the opposite side of the band is an overshoot, unless it is within the noise.
         var crossed = distanceAfter > _minChange &&
                       (p.Record.Direction == DecisionDirection.Easier && scoreAfter < easy ||
                        p.Record.Direction == DecisionDirection.Harder && scoreAfter > difficult);
 
+        // Worse than expected is not harm by itself: the score must really have got worse, or an outcome variable.
+        var harm = !attributed || distanceAfter > distanceBefore + _minChange || variablesTotal < 0f;
+
         DecisionOutcome outcome;
-        if (crossed || effect <= -threshold) outcome = DecisionOutcome.Counterproductive;
+        if (crossed || effect <= -threshold && harm) outcome = DecisionOutcome.Counterproductive;
         else if (effect >= threshold) outcome = DecisionOutcome.Effective;
         else if (distanceAfter > _minChange) outcome = DecisionOutcome.Ineffective;
         else outcome = DecisionOutcome.Neutral;
 
         _results.Add(new DecisionEvaluation(p.Record, outcome, effect, distanceBefore, distanceAfter, scoreAfter, used,
-            partial, partial ? PartialWeight : 1f, end));
+            partial, partial ? PartialWeight : 1f, end,
+            attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore,
+            attributed ? attribution.ExpectedChange : 0f,
+            effectScore,
+            _attribution.Enabled ? (attributed ? attribution.Confidence : 0.3f) : 1f,
+            attributed ? attribution.Source : BaselineSource.None));
     }
 
     static float Clamp(float value) => value < -1f ? -1f : value > 1f ? 1f : value;

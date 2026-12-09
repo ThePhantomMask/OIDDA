@@ -101,6 +101,21 @@ public enum StrategyChange
     Recovered
 }
 
+/// <summary>
+/// What the change expected without a decision was worked out from.
+/// </summary>
+public enum BaselineSource
+{
+    /// <summary> No baseline: the score at the decision was compared with the score after it, as is. </summary>
+    None,
+    /// <summary> The score expected without the decision is the score before it (the line through the window before the decision, taken at the decision). </summary>
+    PreWindowOnly,
+    /// <summary> That, plus the trend the score already had in the moment before the decision, damped. </summary>
+    TrendOnly,
+    /// <summary> That trend, and the score going back towards the typical level of the Director state. </summary>
+    TrendAndLevel
+}
+
 #endregion
 
 #region DDA enums

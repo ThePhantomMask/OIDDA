@@ -57,6 +57,30 @@ public class LearningSettings
     [Range(0f, 7200f)]
     public float HalfLifeSeconds = 600f;
 
+    [Tooltip("Judges a decision against what the score would have done without it (its trend and the typical level of the Director state), " +
+             "not only against the score at the decision. Off: the score before and after, as it was.")]
+    public bool UseAttribution = true;
+
+    [Tooltip("Seconds before a decision that describe the moment before it (mean, slope and noise of the score). Few seconds mean few samples: noisy.")]
+    [Range(2, 120)]
+    public float PreWindowSeconds = 5f;
+
+    [Tooltip("An effect counts only beyond this many standard deviations of its uncertainty (never under the minimum change).")]
+    [Range(0f, 5f)]
+    public float NoiseSigma = 1.5f;
+
+    [Tooltip("About how many seconds the trend the score already had are allowed to continue. 0 (default): the trend is ignored. A bet: a score that was rising when the rule fired may keep rising, or may not.")]
+    [Range(0f, 60f)]
+    public float TrendHorizonSeconds = 0f;
+
+    [Tooltip("Time constant, in seconds, of the score going back to the typical level of the Director state. 0 (default): it is ignored. A bet: it decides how much of a recovery counts as natural, and too short a value hides the effect of rules that work.")]
+    [Range(0f, 600f)]
+    public float ReversionSeconds = 0f;
+
+    [Tooltip("Half-life, in seconds, of the typical level of a Director state.")]
+    [Range(10f, 7200f)]
+    public float LevelHalfLifeSeconds = 600f;
+
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
 }

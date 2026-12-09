@@ -1,8 +1,8 @@
 # Adaptive learning
 
 OIDDA is going to learn from what its own decisions cause: if making the game easier does not improve things, it
-will change its strategy. This is built in small steps. **Step 1** keeps a log of the decisions, **step 2** judges what each one caused and
-**step 3** changes how the rules act from those verdicts. Steps 1 and 2 change nothing in the game, step 3 only
+will change its strategy. This is built in small steps. **Step 1** keeps a log of the decisions, **step 2** judges what each one caused,
+**step 3** changes how the rules act from those verdicts and the **attribution** makes the judging more careful about what a decision really caused. Steps 1 and 2 change nothing in the game, step 3 only
 when `ApplyLearning` is on, and the whole thing is **off by default**.
 
 ## What is a decision
@@ -128,3 +128,58 @@ ORS.Instance.GetRuleTrust(trust);  // read only; one entry for each situation of
 ```
 
 Each `DecisionRecord` stores the `Strength` the rule acted with, and with `DebugMode` on every change of strategy is written to the log.
+
+## Attribution: what did the decision really cause?
+
+Without it, a decision is judged by the score at the moment it fired against the score after it. That credits the rule with things it did not do:
+a rule fires when the score is at a peak, and peaks come down by themselves. With `UseAttribution` on (the default, when adaptive learning is on)
+the verdict compares what was **observed** with what was **expected without the decision**.
+
+- **The moment before.** The score is sampled once a second all the time (the log needs only the decisions, the attribution needs the history).
+  Before a decision, the last `PreWindowSeconds` (5 by default) are described by a line: the score *at the decision* (not the average of a window that
+  may have been rising), its slope and its noise.
+- **Observed.** The mean of the second half of the observation window, as before.
+- **Expected.** By default the score before the decision: nothing else is assumed. Two optional bets can move it (both off by default, see below).
+- **Effect.** How much closer to the balanced band the score ended than expected (`AttributedEffect`, in score units; `ObservedChange` and
+  `ExpectedChange` are in the verdict too).
+- **Significance.** The effect counts only beyond `NoiseSigma` (1.5) times its uncertainty, and never under `OutcomeMinChange`. Uncertainty comes from the noise of the
+  score before, of the mean after, and of the trend if it is used. A short window before the decision is noisy, so it asks for more evidence.
+- **`Confidence`** (0 to 1) says how well the effect could be measured: enough samples before the decision, and noise small against the change that matters.
+  It is 1 when attribution is off (not assessed) and 0.3 when there was no baseline (the old judgement is used).
+- **Worse than expected is not harm by itself.** A verdict is `Counterproductive` only if the score really got worse (or an outcome variable did),
+  or crossed over the band, not just because it did less well than a bet predicted.
+
+`BaselineSource` in the verdict says what the expectation came from: `None` (no baseline), `PreWindowOnly`, `TrendOnly` or `TrendAndLevel`.
+
+### The two bets, and why they are off
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `TrendHorizonSeconds` | 0 | The trend the score had before the decision is allowed to continue for about this long (damped). |
+| `ReversionSeconds` | 0 | The score goes back towards the typical level of the Director state, with this time constant. |
+
+With one window of data a natural recovery and an effect of the rule **look the same**: a score that comes down from a peak may have been brought down by the
+rule or have come down by itself. Both bets answer that question with a guess, and every value is a trade: short reversion times stop crediting rules for recoveries
+that would have happened anyway, but also stop crediting rules that work. We ran synthetic scenarios with a known truth (an inert rule on a peak that fades, a working
+rule on a persistent problem, a harmful rule, a score that keeps rising...) and no setting of the two bets beat the others in all of them, while
+using the score before the decision (the default) was never worse than the old judgement and caught harmful rules better. So they stay off until
+there is data to set them from (periods without a decision to learn the natural recovery from).
+
+### Reading it
+
+```csharp
+ORS.Instance.OnDecisionEvaluated += e =>
+{
+    // e.AttributedEffect, e.ObservedChange, e.ExpectedChange, e.Confidence, e.BaselineSource
+};
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `UseAttribution` | on | Judge against the score before the decision (and the optional bets). Off: the score at the decision against the score after. |
+| `PreWindowSeconds` | 5 | Seconds before a decision that describe the moment before it. More seconds, less noise (and a slower trend). |
+| `NoiseSigma` | 1.5 | An effect counts only beyond this many standard deviations of its uncertainty. |
+| `LevelHalfLifeSeconds` | 600 | Half-life of the typical level of a Director state (only used with `ReversionSeconds`). |
+
+The learning (step 3) is not changed yet: it takes the verdicts as they come. Not in this step: confounders (Director state change, another decision at the same
+time), overlapping windows, the `Inconclusive` verdict, weighting what is learned by `Confidence`, and periods without a decision as controls.

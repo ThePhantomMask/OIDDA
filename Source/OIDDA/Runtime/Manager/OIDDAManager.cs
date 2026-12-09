@@ -323,7 +323,9 @@ public class OIDDAManager : Script
         _outcomeVariableNames = names.ToArray();
         _outcomeVariables = new float[names.Count];
         _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
-            directions.ToArray(), weights.ToArray());
+            directions.ToArray(), weights.ToArray(),
+            new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
+                settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f));
         _evaluations.Clear();
         _outcomeTimer = 0f;
 
@@ -344,7 +346,8 @@ public class OIDDAManager : Script
     // Samples the base score and the outcome variables while a decision is being watched, and judges the ones whose window is over.
     void UpdateOutcomes(float deltaTime)
     {
-        if (_outcomes.PendingCount == 0) return;
+        // The attribution needs the score all the time (the moment before a decision, the typical level of a Director state).
+        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling) return;
 
         _outcomeTimer += deltaTime;
         if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
@@ -365,7 +368,7 @@ public class OIDDAManager : Script
         if (!any) return;
 
         ReadOutcomeVariables(values);
-        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables);
+        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, Director.CurrentState);
         _outcomes.Update(Time.GameTime, EasyThreshold, DifficultThreshold);
         CollectEvaluations();
     }

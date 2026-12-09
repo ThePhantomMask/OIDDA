@@ -133,9 +133,23 @@ public readonly struct DecisionEvaluation
     public readonly float Weight;
     /// <summary> Game time (seconds) when the verdict was made. </summary>
     public readonly float EvaluatedAt;
+    /// <summary> How the base score changed from before the decision to the second half of the window. </summary>
+    public readonly float ObservedChange;
+    /// <summary> How much it was expected to change without the decision (0 without a baseline). </summary>
+    public readonly float ExpectedChange;
+    /// <summary>
+    /// What the decision is credited with, in score units: how much closer to the balanced band the score ended than it was expected to
+    /// (without a baseline: than it was before). Negative when it ended farther.
+    /// </summary>
+    public readonly float AttributedEffect;
+    /// <summary> 0 to 1: how well the attributed effect could be measured. 1 when attribution is off (not assessed). </summary>
+    public readonly float Confidence;
+    /// <summary> What the expected change was worked out from. </summary>
+    public readonly BaselineSource BaselineSource;
 
     public DecisionEvaluation(DecisionRecord decision, DecisionOutcome outcome, float effect, float distanceBefore, float distanceAfter,
-        float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt)
+        float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt, float observedChange = 0f,
+        float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None)
     {
         Decision = decision;
         Outcome = outcome;
@@ -147,6 +161,75 @@ public readonly struct DecisionEvaluation
         IsPartial = isPartial;
         Weight = weight;
         EvaluatedAt = evaluatedAt;
+        ObservedChange = observedChange;
+        ExpectedChange = expectedChange;
+        AttributedEffect = attributedEffect;
+        Confidence = confidence;
+        BaselineSource = baselineSource;
+    }
+}
+
+/// <summary>
+/// Tuning of the attribution (see <see cref="AttributionModel"/>).
+/// </summary>
+public readonly struct AttributionOptions
+{
+    /// <summary> Off: decisions are judged by the score before and after, as they were before the attribution existed. </summary>
+    public readonly bool Enabled;
+    /// <summary> Seconds before a decision that describe the moment before it. </summary>
+    public readonly float PreWindowSeconds;
+    /// <summary> An effect counts only beyond this many standard deviations of its uncertainty. </summary>
+    public readonly float NoiseSigma;
+    /// <summary> About how many seconds the trend the score already had are allowed to continue. 0: the trend is ignored. </summary>
+    public readonly float TrendHorizonSeconds;
+    /// <summary> Time constant, in seconds, of the score going back to the typical level of the Director state. 0: it is ignored. </summary>
+    public readonly float ReversionSeconds;
+    /// <summary> Half-life, in seconds, of the typical level of a Director state. </summary>
+    public readonly float LevelHalfLifeSeconds;
+
+    public AttributionOptions(bool enabled, float preWindowSeconds, float noiseSigma, float trendHorizonSeconds, float reversionSeconds,
+        float levelHalfLifeSeconds)
+    {
+        Enabled = enabled;
+        PreWindowSeconds = preWindowSeconds;
+        NoiseSigma = noiseSigma;
+        TrendHorizonSeconds = trendHorizonSeconds;
+        ReversionSeconds = reversionSeconds;
+        LevelHalfLifeSeconds = levelHalfLifeSeconds;
+    }
+}
+
+/// <summary>
+/// The result of the attribution of one decision.
+/// </summary>
+public readonly struct AttributionResult
+{
+    /// <summary> The score before the decision: the line through the window before it, taken at the decision. </summary>
+    public readonly float BeforeLevel;
+    /// <summary> The score expected after the decision if there had been none. </summary>
+    public readonly float ExpectedLevel;
+    /// <summary> The score observed after the decision. </summary>
+    public readonly float ObservedLevel;
+    public readonly float ObservedChange, ExpectedChange;
+    /// <summary> Distance of the expected score from the balanced band minus the one of the observed score: positive is better than expected. </summary>
+    public readonly float EffectScore;
+    /// <summary> Uncertainty of the effect, in score units (one standard deviation). </summary>
+    public readonly float Noise;
+    public readonly float Confidence;
+    public readonly BaselineSource Source;
+
+    public AttributionResult(float beforeLevel, float expectedLevel, float observedLevel, float observedChange, float expectedChange,
+        float effectScore, float noise, float confidence, BaselineSource source)
+    {
+        BeforeLevel = beforeLevel;
+        ExpectedLevel = expectedLevel;
+        ObservedLevel = observedLevel;
+        ObservedChange = observedChange;
+        ExpectedChange = expectedChange;
+        EffectScore = effectScore;
+        Noise = noise;
+        Confidence = confidence;
+        Source = source;
     }
 }
 
