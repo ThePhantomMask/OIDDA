@@ -120,6 +120,9 @@ public sealed class AdaptiveLearner
     /// <returns>The change of strategy it caused, if any.</returns>
     public StrategyChange Learn(in DecisionEvaluation evaluation)
     {
+        // Too overlapped to tell what it caused: nothing to learn, and no record of it.
+        if (evaluation.Outcome == DecisionOutcome.Inconclusive) return StrategyChange.None;
+
         var d = evaluation.Decision;
         var b = GetOrCreate(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState);
 
@@ -139,7 +142,8 @@ public sealed class AdaptiveLearner
         b.CooldownFactor = 1f + (b.CooldownFactor - 1f) * f;
         b.LastUpdate = now;
 
-        var weight = Math.Max(0f, evaluation.Weight);
+        // How much the verdict counts: a partial window counts less, a doubtful measurement counts less, and rules that fired together share it.
+        var weight = Math.Max(0f, evaluation.Weight) * Math.Clamp(evaluation.Confidence, 0f, 1f) / Math.Max(1, evaluation.SimultaneousCount);
         b.WeightSum += weight;
         b.Seen += weight;
         var value = evaluation.Outcome switch

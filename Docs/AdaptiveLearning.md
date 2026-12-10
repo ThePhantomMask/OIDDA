@@ -181,5 +181,36 @@ ORS.Instance.OnDecisionEvaluated += e =>
 | `NoiseSigma` | 1.5 | An effect counts only beyond this many standard deviations of its uncertainty. |
 | `LevelHalfLifeSeconds` | 600 | Half-life of the typical level of a Director state (only used with `ReversionSeconds`). |
 
-The learning (step 3) is not changed yet: it takes the verdicts as they come. Not in this step: confounders (Director state change, another decision at the same
-time), overlapping windows, the `Inconclusive` verdict, weighting what is learned by `Confidence`, and periods without a decision as controls.
+The learning takes the verdicts as they come, with the weights described below. Not in these steps: periods without a decision as controls.
+
+## Telling decisions apart (step A2)
+
+A verdict says what a decision caused only if nothing else was going on. With attribution on, each verdict also says what else was.
+
+- **Rules of the same cycle.** Rules that fire together cannot be told apart. Each verdict has `SimultaneousCount` and the flag `SimultaneousRules`,
+  and each rule learns with its share (1/n) of the credit.
+- **Earlier decisions still working.** A decision keeps working for about one window (the time its effect takes to build up). `Cleanliness` (0 to 1) is
+  the share of the moment before the decision (`ContaminatedBaseline`) and of the judged half of the window (`OverlappingDecision`) in which no earlier
+  decision was still working, the two multiplied. A later decision still cuts an earlier one short, which is then judged on its clean part, as before.
+- **`Inconclusive`.** Under `MinCleanliness` (0.5) the verdict is `Inconclusive`: it is logged and the event is raised, but nothing is learned from it.
+- **Things that changed on their own.** If the Director changed state, or the style the profiling found changed, during the judged half of the window,
+  the verdict says so (`DirectorStateChanged`, `StyleChanged`). Confidence loses up to 50% for a state change and 30% for a style change, in proportion to the
+  time they lasted. The sign of the verdict does not change.
+- **What the learning does with it.** A verdict counts as its weight (1, or 0.5 if partial) times `Confidence` divided by `SimultaneousCount`. That weight is what
+  `MinSamples` counts and what `Evidence` reports. `Inconclusive` verdicts are ignored. Retreating after a counterproductive verdict is still immediate.
+- With attribution off none of this applies: no cleanliness, no sharing, no confounds, and the learning counts verdicts as before.
+
+`Confounds` in the verdict is a set of flags: `DirectorStateChanged`, `StyleChanged`, `OverlappingDecision`, `ContaminatedBaseline`, `SimultaneousRules`.
+
+### Rules that fire often cannot be judged one by one
+
+If decisions come more often than the window is long, each one starts while the previous one is still working, and almost no decision is clean. Measured
+with a 30 s window and a 5 s moment before (decisions every N seconds, share of verdicts that end `Inconclusive`):
+
+| Decisions every | 10 s | 20 s | 30 s | 35 s | 45 s | 60 s |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Inconclusive` | 99% | 98% | 97% | 0% | 0% | 0% |
+
+`AdjustmentCooldown` is 10 s by default, so a game whose rules fire whenever the cooldown allows will learn almost nothing from verdicts: the strategy stays as it is.
+That is the safe way to fail, not a bug, but it means the learning needs decisions at least `OutcomeWindowSeconds + PreWindowSeconds` apart, or `MinCleanliness` at 0
+(everything is judged, and a decision that is fully overlapped still counts as nothing: its confidence is 0).

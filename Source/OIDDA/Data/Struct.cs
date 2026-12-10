@@ -146,10 +146,20 @@ public readonly struct DecisionEvaluation
     public readonly float Confidence;
     /// <summary> What the expected change was worked out from. </summary>
     public readonly BaselineSource BaselineSource;
+    /// <summary>
+    /// 0 to 1: how free of other decisions the moment before and the second half of the window were. 1 when attribution is off or nothing overlapped.
+    /// Under <c>MinCleanliness</c> the verdict is <see cref="DecisionOutcome.Inconclusive"/>.
+    /// </summary>
+    public readonly float Cleanliness;
+    /// <summary> How many rules fired in the same cycle as this one, itself included (1 when it was alone, and when attribution is off). </summary>
+    public readonly int SimultaneousCount;
+    /// <summary> What else may have moved the score. </summary>
+    public readonly AttributionConfounds Confounds;
 
     public DecisionEvaluation(DecisionRecord decision, DecisionOutcome outcome, float effect, float distanceBefore, float distanceAfter,
         float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt, float observedChange = 0f,
-        float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None)
+        float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None,
+        float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None)
     {
         Decision = decision;
         Outcome = outcome;
@@ -166,6 +176,9 @@ public readonly struct DecisionEvaluation
         AttributedEffect = attributedEffect;
         Confidence = confidence;
         BaselineSource = baselineSource;
+        Cleanliness = cleanliness;
+        SimultaneousCount = simultaneousCount;
+        Confounds = confounds;
     }
 }
 
@@ -186,10 +199,13 @@ public readonly struct AttributionOptions
     public readonly float ReversionSeconds;
     /// <summary> Half-life, in seconds, of the typical level of a Director state. </summary>
     public readonly float LevelHalfLifeSeconds;
+    /// <summary> Under this cleanliness (0 to 1) a decision is <see cref="DecisionOutcome.Inconclusive"/>. 0: never. </summary>
+    public readonly float MinCleanliness;
 
     public AttributionOptions(bool enabled, float preWindowSeconds, float noiseSigma, float trendHorizonSeconds, float reversionSeconds,
-        float levelHalfLifeSeconds)
+        float levelHalfLifeSeconds, float minCleanliness = 0.5f)
     {
+        MinCleanliness = minCleanliness;
         Enabled = enabled;
         PreWindowSeconds = preWindowSeconds;
         NoiseSigma = noiseSigma;

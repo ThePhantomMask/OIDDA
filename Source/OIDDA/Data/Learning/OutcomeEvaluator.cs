@@ -20,6 +20,12 @@ public class OutcomeEvaluator
     const int MaxPending = 32;
     const int ExtraSamples = 8;
 
+    /// <summary> How much the confidence loses if the Director changed state for the whole second half of the window (it loses less for part of it). </summary>
+    public const float StatePenalty = 0.5f;
+
+    /// <summary> Same, for a change of the style found by the profiling. </summary>
+    public const float StylePenalty = 0.3f;
+
     sealed class Pending
     {
         public DecisionRecord Record;
@@ -37,7 +43,12 @@ public class OutcomeEvaluator
 
     // Samples: a ring of (time, base score, outcome variables). A missing variable is NaN.
     float[] _times = new float[1], _scores = new float[1], _vars = Array.Empty<float>();
+    // Director state and style at each sample (0 = none, else enum value + 1), to see what changed while a decision was watched.
+    int[] _stateCodes = new int[1], _styleCodes = new int[1];
     int _sampleStart, _sampleCount;
+
+    // When each recent decision was made, oldest first (one entry for each decision: rules of the same cycle repeat the time).
+    readonly List<float> _decisionTimes = new();
 
     readonly List<Pending> _pending = new();
     readonly List<DecisionEvaluation> _results = new();
@@ -90,6 +101,8 @@ public class OutcomeEvaluator
         var capacity = (int)Math.Ceiling(_window / SampleIntervalSeconds) + ExtraSamples;
         _times = new float[capacity];
         _scores = new float[capacity];
+        _stateCodes = new int[capacity];
+        _styleCodes = new int[capacity];
         _vars = new float[capacity * _varCount];
         _sumVars = new float[_varCount];
         _countVars = new int[_varCount];
@@ -104,6 +117,7 @@ public class OutcomeEvaluator
     {
         _sampleStart = _sampleCount = 0;
         _baseline.Clear();
+        _decisionTimes.Clear();
         _pending.Clear();
         _results.Clear();
         Discarded = 0;
@@ -113,7 +127,9 @@ public class OutcomeEvaluator
     /// Stores one reading of the base score and of the outcome variables (NaN for one that is missing; null if there are none).
     /// </summary>
     /// <param name="hasDirector">True when the Director is on: <paramref name="state"/> is then valid (used for the typical level of a state).</param>
-    public void Sample(float time, float baseScore, float[] variables, bool hasDirector = false, DirectorState state = default)
+    /// <param name="hasStyle">True when profiling is on and a style counts as the player's: <paramref name="style"/> is then valid.</param>
+    public void Sample(float time, float baseScore, float[] variables, bool hasDirector = false, DirectorState state = default,
+        bool hasStyle = false, PlayerStyle style = default)
     {
         if (_attribution.Enabled) _baseline.Record(time, baseScore, hasDirector, state);
 
@@ -131,6 +147,8 @@ public class OutcomeEvaluator
 
         _times[slot] = time;
         _scores[slot] = baseScore;
+        _stateCodes[slot] = hasDirector ? (int)state + 1 : 0;
+        _styleCodes[slot] = hasStyle ? (int)style + 1 : 0;
         for (int i = 0; i < _varCount; i++)
             _vars[slot * _varCount + i] = variables != null && i < variables.Length ? variables[i] : float.NaN;
     }
@@ -159,6 +177,14 @@ public class OutcomeEvaluator
         var before = new float[_varCount];
         for (int i = 0; i < _varCount; i++)
             before[i] = variablesBefore != null && i < variablesBefore.Length ? variablesBefore[i] : float.NaN;
+
+        if (_attribution.Enabled)
+        {
+            _decisionTimes.Add(record.Time);
+            // Older than any window that can still be judged (the longest reach back is a window plus the moment before it).
+            var oldest = record.Time - (2f * _window + _attribution.PreWindowSeconds + 5f);
+            while (_decisionTimes.Count > 0 && _decisionTimes[0] < oldest) _decisionTimes.RemoveAt(0);
+        }
 
         // The moment before the decision is measured now, while it is still there to measure.
         var pre = _attribution.Enabled ? _baseline.GetPreWindow(record.Time, record.HasDirector, record.DirectorState) : default;
@@ -212,6 +238,9 @@ public class OutcomeEvaluator
         var from = p.Start + elapsed * 0.5f;
         float scoreSum = 0f;
         int scoreCount = 0;
+        int stateChanged = 0, styleChanged = 0;
+        var stateAtDecision = p.Record.HasDirector ? (int)p.Record.DirectorState + 1 : 0;
+        var styleAtDecision = p.Record.HasStyle ? (int)p.Record.LeadingStyle + 1 : 0;
         Array.Clear(_sumVars, 0, _varCount);
         Array.Clear(_countVars, 0, _varCount);
 
@@ -223,6 +252,8 @@ public class OutcomeEvaluator
 
             scoreSum += _scores[slot];
             scoreCount++;
+            if (_stateCodes[slot] != stateAtDecision) stateChanged++;
+            if (_styleCodes[slot] != styleAtDecision) styleChanged++;
 
             for (int v = 0; v < _varCount; v++)
             {
@@ -301,13 +332,73 @@ public class OutcomeEvaluator
         else if (distanceAfter > _minChange) outcome = DecisionOutcome.Ineffective;
         else outcome = DecisionOutcome.Neutral;
 
+        // What else could have moved the score. Only with attribution: without it a decision is judged as it always was.
+        float cleanliness = 1f, confidence = 1f;
+        int simultaneous = 1;
+        var confounds = AttributionConfounds.None;
+
+        if (_attribution.Enabled)
+        {
+            confidence = attributed ? attribution.Confidence : 0.3f;
+
+            // Rules that fired in the same cycle cannot be told apart: they share the credit.
+            simultaneous = 0;
+            foreach (var t in _decisionTimes)
+                if (t == p.Start) simultaneous++;
+            simultaneous = Math.Max(1, simultaneous);
+            if (simultaneous > 1) confounds |= AttributionConfounds.SimultaneousRules;
+
+            // Decisions of earlier cycles were still working in the moment before this one, and/or in the half of the window that is judged.
+            var before = Overlap(p.Start - _attribution.PreWindowSeconds, p.Start, p.Start);
+            var during = Overlap(from, end, p.Start);
+            if (before > 0f) confounds |= AttributionConfounds.ContaminatedBaseline;
+            if (during > 0f) confounds |= AttributionConfounds.OverlappingDecision;
+            cleanliness = (1f - before) * (1f - during);
+
+            var stateShare = (float)stateChanged / scoreCount;
+            var styleShare = (float)styleChanged / scoreCount;
+            if (stateChanged > 0) confounds |= AttributionConfounds.DirectorStateChanged;
+            if (styleChanged > 0) confounds |= AttributionConfounds.StyleChanged;
+
+            confidence *= cleanliness * (1f - StatePenalty * stateShare) * (1f - StylePenalty * styleShare);
+
+            if (cleanliness < _attribution.MinCleanliness) outcome = DecisionOutcome.Inconclusive;
+        }
+
         _results.Add(new DecisionEvaluation(p.Record, outcome, effect, distanceBefore, distanceAfter, scoreAfter, used,
             partial, partial ? PartialWeight : 1f, end,
             attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore,
             attributed ? attribution.ExpectedChange : 0f,
             effectScore,
-            _attribution.Enabled ? (attributed ? attribution.Confidence : 0.3f) : 1f,
-            attributed ? attribution.Source : BaselineSource.None));
+            confidence,
+            attributed ? attribution.Source : BaselineSource.None,
+            cleanliness, simultaneous, confounds));
+    }
+
+    // Share (0 to 1) of [from, to] in which a decision made before <start> was still working: each lasts one window.
+    float Overlap(float from, float to, float start)
+    {
+        var length = to - from;
+        if (length <= 0f) return 0f;
+
+        float covered = 0f, runStart = 0f, runEnd = 0f;
+        bool open = false;
+
+        foreach (var t in _decisionTimes) // oldest first
+        {
+            if (t >= start) break;
+
+            var a = Math.Max(t, from);
+            var b = Math.Min(t + _window, to);
+            if (b <= a) continue;
+
+            if (!open) { runStart = a; runEnd = b; open = true; }
+            else if (a <= runEnd) runEnd = Math.Max(runEnd, b);
+            else { covered += runEnd - runStart; runStart = a; runEnd = b; }
+        }
+
+        if (open) covered += runEnd - runStart;
+        return Math.Clamp(covered / length, 0f, 1f);
     }
 
     static float Clamp(float value) => value < -1f ? -1f : value > 1f ? 1f : value;

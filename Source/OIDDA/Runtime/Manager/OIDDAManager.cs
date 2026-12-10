@@ -325,7 +325,8 @@ public class OIDDAManager : Script
         _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
             directions.ToArray(), weights.ToArray(),
             new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
-                settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f));
+                settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f,
+                settings?.MinCleanliness ?? 0.5f));
         _evaluations.Clear();
         _outcomeTimer = 0f;
 
@@ -368,7 +369,9 @@ public class OIDDAManager : Script
         if (!any) return;
 
         ReadOutcomeVariables(values);
-        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, Director.CurrentState);
+        var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
+        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, Director.CurrentState,
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default);
         _outcomes.Update(Time.GameTime, EasyThreshold, DifficultThreshold);
         CollectEvaluations();
     }
@@ -387,7 +390,8 @@ public class OIDDAManager : Script
             {
                 var d = evaluation.Decision;
                 Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
-                          $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}");
+                          $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}, " +
+                          $"confidence {evaluation.Confidence:F2}, cleanliness {evaluation.Cleanliness:F2}, {evaluation.SimultaneousCount} at once, confounds {evaluation.Confounds}");
             }
 
             // Learn first, so the subscribers see the strategy that follows from this verdict.

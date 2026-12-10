@@ -71,7 +71,28 @@ public enum DecisionOutcome
     /// <summary> Nothing changed and the problem is still there: the score is still outside the balanced band. </summary>
     Ineffective,
     /// <summary> The situation got worse, or the score crossed over to the opposite side of the balanced band. </summary>
-    Counterproductive
+    Counterproductive,
+    /// <summary> Other decisions overlap this one too much to tell what it caused: nothing is learned from it. </summary>
+    Inconclusive
+}
+
+/// <summary>
+/// Things other than the decision that may have moved the score, found while it was being watched.
+/// </summary>
+[System.Flags]
+public enum AttributionConfounds
+{
+    None = 0,
+    /// <summary> The Director changed state after the decision. </summary>
+    DirectorStateChanged = 1,
+    /// <summary> The style the profiling found for the player changed after the decision. </summary>
+    StyleChanged = 2,
+    /// <summary> An earlier decision was still working during the second half of the window. </summary>
+    OverlappingDecision = 4,
+    /// <summary> An earlier decision was still working in the moment before this decision, so the baseline is not clean. </summary>
+    ContaminatedBaseline = 8,
+    /// <summary> Other rules fired in the same cycle: their effects cannot be told apart. </summary>
+    SimultaneousRules = 16
 }
 
 /// <summary>

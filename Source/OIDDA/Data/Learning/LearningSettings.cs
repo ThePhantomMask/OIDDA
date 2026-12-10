@@ -81,6 +81,11 @@ public class LearningSettings
     [Range(10f, 7200f)]
     public float LevelHalfLifeSeconds = 600f;
 
+    [Tooltip("Under this cleanliness (0 to 1) a decision is not judged: other decisions were still working in the moment before it or in the second half of its window, " +
+             "so what it caused cannot be told. Nothing is learned from it. 0: always judged, with less confidence. With rules firing more often than the window is long, most decisions overlap.")]
+    [Range(0f, 1f)]
+    public float MinCleanliness = 0.5f;
+
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
 }
