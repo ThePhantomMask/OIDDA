@@ -37,6 +37,8 @@ public class OutcomeEvaluator
     float _window = 30f, _minChange = 0.05f, _fullChange = 0.25f;
     AttributionOptions _attribution;
     readonly BaselineTracker _baseline = new();
+    readonly ControlStore _controls = new();
+    float _lastControlStart = float.NegativeInfinity;
     OutcomeDirection[] _directions = Array.Empty<OutcomeDirection>();
     float[] _weights = Array.Empty<float>();
     int _varCount;
@@ -64,6 +66,9 @@ public class OutcomeEvaluator
     /// <summary> Seconds a decision is watched. </summary>
     public float WindowSeconds => _window;
 
+    /// <summary> Controls collected so far, in all situations (0 unless attribution is on and <c>MinControls</c> is above 0). </summary>
+    public int ControlCount => _controls.Count;
+
     /// <summary>
     /// True when the attribution needs the score all the time, not only while a decision is being watched: the owner then calls
     /// <see cref="Sample"/> every <see cref="SampleIntervalSeconds"/> whatever <see cref="PendingCount"/> is.
@@ -83,11 +88,17 @@ public class OutcomeEvaluator
         AttributionOptions attribution = default)
     {
         _attribution = attribution;
-        if (attribution.Enabled) _baseline.Configure(attribution.PreWindowSeconds, attribution.LevelHalfLifeSeconds);
 
         _window = Math.Max(5f, windowSeconds);
         _minChange = Math.Max(0.001f, minChange);
         _fullChange = Math.Max(_minChange, fullChange);
+
+        if (attribution.Enabled)
+        {
+            // Controls ask for the moment before a stretch of time that started one window ago: the history must reach that far back.
+            _baseline.Configure(attribution.PreWindowSeconds, attribution.LevelHalfLifeSeconds, _window + attribution.PreWindowSeconds);
+            _controls.Configure(attribution.MinControls, attribution.LevelHalfLifeSeconds);
+        }
 
         _varCount = directions?.Length ?? 0;
         _directions = new OutcomeDirection[_varCount];
@@ -117,6 +128,8 @@ public class OutcomeEvaluator
     {
         _sampleStart = _sampleCount = 0;
         _baseline.Clear();
+        _controls.Clear();
+        _lastControlStart = float.NegativeInfinity;
         _decisionTimes.Clear();
         _pending.Clear();
         _results.Clear();
@@ -197,6 +210,8 @@ public class OutcomeEvaluator
     /// </summary>
     public void Update(float now, float easyThreshold, float difficultThreshold)
     {
+        if (_attribution.Enabled && _attribution.MinControls > 0) TryAddControl(now, easyThreshold, difficultThreshold);
+
         for (int i = _pending.Count - 1; i >= 0; i--)
         {
             if (now - _pending[i].Start < _window) continue;
@@ -277,9 +292,21 @@ public class OutcomeEvaluator
         AttributionResult attribution = default;
         float distanceBefore, effectScore, thresholdScore;
 
+        var controls = default(ControlBaseline);
+        if (attributed && _attribution.MinControls > 0)
+        {
+            // What the score did by itself in situations like the one this decision was made in, if there are enough of them.
+            var level = Math.Clamp(p.Pre.ValueAt(p.Start), 0f, 1f);
+            if (level > difficult || level < easy)
+            {
+                var key = ControlStore.GroupKey(p.Record.HasDirector ? (int)p.Record.DirectorState + 1 : 0, level > difficult ? 0 : 1, p.Pre.Slope);
+                _controls.TryGet(key, ControlStore.BucketOf(DistanceFromBand(level, easy, difficult)), end, out controls);
+            }
+        }
+
         if (attributed)
         {
-            attribution = AttributionModel.Estimate(p.Pre, p.Start, scoreAfter, scoreCount, p.Start + elapsed * 0.75f, _attribution, easy, difficult, _fullChange);
+            attribution = AttributionModel.Estimate(p.Pre, p.Start, scoreAfter, scoreCount, p.Start + elapsed * 0.75f, _attribution, easy, difficult, _fullChange, controls, p.Record.Direction);
             distanceBefore = DistanceFromBand(attribution.BeforeLevel, easy, difficult);
             effectScore = attribution.EffectScore;
             thresholdScore = Math.Max(_minChange, _attribution.NoiseSigma * attribution.Noise);
@@ -372,7 +399,56 @@ public class OutcomeEvaluator
             effectScore,
             confidence,
             attributed ? attribution.Source : BaselineSource.None,
-            cleanliness, simultaneous, confounds));
+            cleanliness, simultaneous, confounds, controls.Has ? controls.Count : 0));
+    }
+
+    // Collects a control: the stretch of time that started one window ago, if no decision was working in it or just before it, the score started outside the
+    // balanced band, and the Director state and the style did not change. Like a decision's window, only its second half is compared with where it started.
+    void TryAddControl(float now, float easy, float difficult)
+    {
+        var start = now - _window;
+
+        // At most one control for each window, so that the ones kept do not overlap and count as separate observations.
+        if (start < _lastControlStart + _window) return;
+
+        // No decision since a window before the start: none working at the start, none during it.
+        if (_decisionTimes.Count > 0 && _decisionTimes[_decisionTimes.Count - 1] > start - _window) return;
+
+        // The state and style at the start, and the same all the way to now.
+        int stateAtStart = -1, styleAtStart = -1;
+        float latest = float.NegativeInfinity;
+        for (int s = 0; s < _sampleCount; s++)
+        {
+            var slot = (_sampleStart + s) % _times.Length;
+            var t = _times[slot];
+            if (t <= start && t > latest) { latest = t; stateAtStart = _stateCodes[slot]; styleAtStart = _styleCodes[slot]; }
+        }
+
+        if (stateAtStart < 0 || start - latest > 2f * SampleIntervalSeconds) return;
+
+        var from = start + _window * 0.5f;
+        float sum = 0f;
+        int count = 0;
+        for (int s = 0; s < _sampleCount; s++)
+        {
+            var slot = (_sampleStart + s) % _times.Length;
+            var t = _times[slot];
+            if (t < start || t > now) continue;
+            if (_stateCodes[slot] != stateAtStart || _styleCodes[slot] != styleAtStart) return;
+            if (t >= from) { sum += _scores[slot]; count++; }
+        }
+
+        if (count < 3) return;
+
+        var pre = _baseline.GetPreWindow(start, stateAtStart > 0, stateAtStart > 0 ? (DirectorState)(stateAtStart - 1) : default);
+        if (!pre.HasBaseline) return;
+
+        var before = Math.Clamp(pre.ValueAt(start), 0f, 1f);
+        var distance = DistanceFromBand(before, easy, difficult);
+        if (distance < _minChange) return; // in the band: nothing a decision would have been made for
+
+        _controls.Add(ControlStore.GroupKey(stateAtStart, before > difficult ? 0 : 1, pre.Slope), ControlStore.BucketOf(distance), sum / count - before, start);
+        _lastControlStart = start;
     }
 
     // Share (0 to 1) of [from, to] in which a decision made before <start> was still working: each lasts one window.

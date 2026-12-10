@@ -74,12 +74,13 @@ public sealed class BaselineTracker
     /// <summary>
     /// Sets the size of the window before a decision and the half-life of the typical level of a state. Forgets everything.
     /// </summary>
-    public void Configure(float preWindowSeconds, float levelHalfLifeSeconds)
+    /// <param name="historySeconds">How far back the window before a moment can be asked for (at least the window itself): controls ask for a moment one observation window ago.</param>
+    public void Configure(float preWindowSeconds, float levelHalfLifeSeconds, float historySeconds = 0f)
     {
         _preWindow = Math.Max(2f, preWindowSeconds);
         _halfLife = levelHalfLifeSeconds;
 
-        var capacity = (int)Math.Ceiling(_preWindow / OutcomeEvaluator.SampleIntervalSeconds) + ExtraSamples;
+        var capacity = (int)Math.Ceiling((Math.Max(_preWindow, historySeconds)) / OutcomeEvaluator.SampleIntervalSeconds) + ExtraSamples;
         _times = new float[capacity];
         _scores = new float[capacity];
         Clear();

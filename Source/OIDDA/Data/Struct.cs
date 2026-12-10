@@ -138,8 +138,8 @@ public readonly struct DecisionEvaluation
     /// <summary> How much it was expected to change without the decision (0 without a baseline). </summary>
     public readonly float ExpectedChange;
     /// <summary>
-    /// What the decision is credited with, in score units: how much closer to the balanced band the score ended than it was expected to
-    /// (without a baseline: than it was before). Negative when it ended farther.
+    /// What the decision is credited with, in score units: how far the score ended from where it was expected, in the direction the decision pushed it
+    /// (for a decision made in the band: how much closer to the band than expected; without a baseline: than before). Negative when it went the other way.
     /// </summary>
     public readonly float AttributedEffect;
     /// <summary> 0 to 1: how well the attributed effect could be measured. 1 when attribution is off (not assessed). </summary>
@@ -155,11 +155,13 @@ public readonly struct DecisionEvaluation
     public readonly int SimultaneousCount;
     /// <summary> What else may have moved the score. </summary>
     public readonly AttributionConfounds Confounds;
+    /// <summary> How many controls (stretches of time without a decision, started in the same situation) the expectation comes from. 0 when it does not. </summary>
+    public readonly int ControlCount;
 
     public DecisionEvaluation(DecisionRecord decision, DecisionOutcome outcome, float effect, float distanceBefore, float distanceAfter,
         float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt, float observedChange = 0f,
         float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None,
-        float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None)
+        float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None, int controlCount = 0)
     {
         Decision = decision;
         Outcome = outcome;
@@ -179,6 +181,7 @@ public readonly struct DecisionEvaluation
         Cleanliness = cleanliness;
         SimultaneousCount = simultaneousCount;
         Confounds = confounds;
+        ControlCount = controlCount;
     }
 }
 
@@ -201,17 +204,45 @@ public readonly struct AttributionOptions
     public readonly float LevelHalfLifeSeconds;
     /// <summary> Under this cleanliness (0 to 1) a decision is <see cref="DecisionOutcome.Inconclusive"/>. 0: never. </summary>
     public readonly float MinCleanliness;
+    /// <summary> Controls a situation needs before they replace the other baselines. 0: controls are not collected. </summary>
+    public readonly int MinControls;
 
     public AttributionOptions(bool enabled, float preWindowSeconds, float noiseSigma, float trendHorizonSeconds, float reversionSeconds,
-        float levelHalfLifeSeconds, float minCleanliness = 0.5f)
+        float levelHalfLifeSeconds, float minCleanliness = 0.5f, int minControls = 0)
     {
         MinCleanliness = minCleanliness;
+        MinControls = minControls;
         Enabled = enabled;
         PreWindowSeconds = preWindowSeconds;
         NoiseSigma = noiseSigma;
         TrendHorizonSeconds = trendHorizonSeconds;
         ReversionSeconds = reversionSeconds;
         LevelHalfLifeSeconds = levelHalfLifeSeconds;
+    }
+}
+
+/// <summary>
+/// What the score did by itself in situations like the one of a decision, from the controls (see <see cref="ControlStore"/>).
+/// </summary>
+public readonly struct ControlBaseline
+{
+    public readonly bool Has;
+    /// <summary> Mean change of the score over a stretch of time (second half against the start), in score units. </summary>
+    public readonly float MeanChange;
+    /// <summary> How much that change varies from one control to the next. </summary>
+    public readonly float Spread;
+    /// <summary> How many controls the (aged) weights are worth. </summary>
+    public readonly float EffectiveCount;
+    /// <summary> Controls used. </summary>
+    public readonly int Count;
+
+    public ControlBaseline(bool has, float meanChange, float spread, float effectiveCount, int count)
+    {
+        Has = has;
+        MeanChange = meanChange;
+        Spread = spread;
+        EffectiveCount = effectiveCount;
+        Count = count;
     }
 }
 
@@ -227,7 +258,7 @@ public readonly struct AttributionResult
     /// <summary> The score observed after the decision. </summary>
     public readonly float ObservedLevel;
     public readonly float ObservedChange, ExpectedChange;
-    /// <summary> Distance of the expected score from the balanced band minus the one of the observed score: positive is better than expected. </summary>
+    /// <summary> How far the observed score ended from the expected one, in the direction the decision pushed it: positive is better than expected. </summary>
     public readonly float EffectScore;
     /// <summary> Uncertainty of the effect, in score units (one standard deviation). </summary>
     public readonly float Noise;

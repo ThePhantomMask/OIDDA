@@ -140,8 +140,10 @@ the verdict compares what was **observed** with what was **expected without the 
   may have been rising), its slope and its noise.
 - **Observed.** The mean of the second half of the observation window, as before.
 - **Expected.** By default the score before the decision: nothing else is assumed. Two optional bets can move it (both off by default, see below).
-- **Effect.** How much closer to the balanced band the score ended than expected (`AttributedEffect`, in score units; `ObservedChange` and
-  `ExpectedChange` are in the verdict too).
+- **Effect.** How far the score ended from where it was expected, in the direction the decision pushed it: lower than expected for a decision that made the game
+  easier, higher for one that made it harder (`AttributedEffect`, in score units; `ObservedChange` and `ExpectedChange` are in the verdict too). It is not the distance
+  from the band: that stops at zero as soon as the score is back in it, and would hide how much a rule moved it. For a decision made inside the band there is no
+  direction and the distance from the band is used.
 - **Significance.** The effect counts only beyond `NoiseSigma` (1.5) times its uncertainty, and never under `OutcomeMinChange`. Uncertainty comes from the noise of the
   score before, of the mean after, and of the trend if it is used. A short window before the decision is noisy, so it asks for more evidence.
 - **`Confidence`** (0 to 1) says how well the effect could be measured: enough samples before the decision, and noise small against the change that matters.
@@ -149,7 +151,7 @@ the verdict compares what was **observed** with what was **expected without the 
 - **Worse than expected is not harm by itself.** A verdict is `Counterproductive` only if the score really got worse (or an outcome variable did),
   or crossed over the band, not just because it did less well than a bet predicted.
 
-`BaselineSource` in the verdict says what the expectation came from: `None` (no baseline), `PreWindowOnly`, `TrendOnly` or `TrendAndLevel`.
+`BaselineSource` in the verdict says what the expectation came from: `None` (no baseline), `PreWindowOnly`, `TrendOnly`, `TrendAndLevel` or `Controls`.
 
 ### The two bets, and why they are off
 
@@ -214,3 +216,40 @@ with a 30 s window and a 5 s moment before (decisions every N seconds, share of 
 `AdjustmentCooldown` is 10 s by default, so a game whose rules fire whenever the cooldown allows will learn almost nothing from verdicts: the strategy stays as it is.
 That is the safe way to fail, not a bug, but it means the learning needs decisions at least `OutcomeWindowSeconds + PreWindowSeconds` apart, or `MinCleanliness` at 0
 (everything is judged, and a decision that is fully overlapped still counts as nothing: its confidence is 0).
+
+## What the score does by itself: controls (step A3)
+
+The two bets above are guesses because one window of data cannot say how much of a recovery is natural. **Controls** measure it. A control is a stretch of time, as long
+as the observation window of a decision, that:
+
+- started with the score outside the balanced band (the kind of moment a decision is made in),
+- had no decision working in it or in the window before it,
+- kept the same Director state and the same style all the way.
+
+OIDDA keeps, for each control, how the score changed from where it started (the line through the moment before, as for a decision) to the second half of the stretch.
+Controls are grouped by the situation they started in: **Director state**, **which side of the band** (over the difficult threshold or under the easy one) and
+**whether the score was rising, flat or falling** (±0.005 per second). Within a situation, controls started at a similar distance from the band are preferred.
+
+When a decision is judged and its situation has at least `MinControls` controls (5), the expected change is the (aged) mean change of those controls, in place of the
+bets, and the spread between controls becomes part of the noise. The verdict says `BaselineSource.Controls` and `ControlCount`. With fewer controls the baselines
+of step A1 apply. At most one control is collected for each window, so that the ones kept do not overlap.
+
+In the synthetic runs (a score that rises to a peak and falls back by itself with a recovery time of 15 to 120 s, half of the peaks with a decision) the results were:
+
+| | Rule that does nothing, judged `Effective` | Rule that works, judged `Effective` |
+| --- | --- | --- |
+| Score at the decision against the score after (no attribution) | 0–100% (depends on how fast the score recovers) | 100% |
+| Score before the decision only (step A1) | 0–100% (depends on how fast the score recovers) | 100% |
+| Bets: trend 10 s, reversion 60 s | 21–90% | 100% |
+| **Controls** | **0–1%** | **100%** |
+
+The controls need stretches of time with no decision for **two windows** (60 s with the defaults) in which the score is outside the band. A game whose rules fire whenever the
+cooldown allows has none, and then the baselines of step A1 are used. The controls come from moments where rules were blocked: cooldowns that grow with low trust,
+rules whose conditions were not met, periods when the score was outside the band and nothing matched.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `MinControls` | 5 | Controls a situation needs before they replace the other baselines. 0: controls are not collected. |
+| `LevelHalfLifeSeconds` | 600 | Also the half-life of the controls: older ones count less. |
+
+A verdict with `Confidence` 0 or less is not learned from.

@@ -326,7 +326,7 @@ public class OIDDAManager : Script
             directions.ToArray(), weights.ToArray(),
             new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
                 settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f,
-                settings?.MinCleanliness ?? 0.5f));
+                settings?.MinCleanliness ?? 0.5f, settings?.MinControls ?? 5));
         _evaluations.Clear();
         _outcomeTimer = 0f;
 

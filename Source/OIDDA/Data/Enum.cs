@@ -134,7 +134,9 @@ public enum BaselineSource
     /// <summary> That, plus the trend the score already had in the moment before the decision, damped. </summary>
     TrendOnly,
     /// <summary> That trend, and the score going back towards the typical level of the Director state. </summary>
-    TrendAndLevel
+    TrendAndLevel,
+    /// <summary> What the score did by itself over stretches of time that started like this one but had no decision (controls). </summary>
+    Controls
 }
 
 #endregion

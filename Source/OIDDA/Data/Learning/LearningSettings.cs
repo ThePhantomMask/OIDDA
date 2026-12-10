@@ -77,7 +77,7 @@ public class LearningSettings
     [Range(0f, 600f)]
     public float ReversionSeconds = 0f;
 
-    [Tooltip("Half-life, in seconds, of the typical level of a Director state.")]
+    [Tooltip("Half-life, in seconds, of what the baseline remembers: the typical level of a Director state and the controls.")]
     [Range(10f, 7200f)]
     public float LevelHalfLifeSeconds = 600f;
 
@@ -85,6 +85,12 @@ public class LearningSettings
              "so what it caused cannot be told. Nothing is learned from it. 0: always judged, with less confidence. With rules firing more often than the window is long, most decisions overlap.")]
     [Range(0f, 1f)]
     public float MinCleanliness = 0.5f;
+
+    [Tooltip("Controls: stretches of time with no decision, started in a situation like the one of a decision (same Director state, same side of the band, " +
+             "score rising, flat or falling), show what the score does by itself. A decision is then judged against them once there are this many. " +
+             "0: controls are not used. They need stretches with no decision for twice the window, so rules that fire often have none.")]
+    [Range(0, 50)]
+    public int MinControls = 5;
 
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
