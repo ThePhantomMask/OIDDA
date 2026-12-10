@@ -123,6 +123,8 @@ public sealed class AdaptiveLearner
         // Too overlapped to tell what it caused: nothing to learn, and no record of it.
         if (evaluation.Outcome == DecisionOutcome.Inconclusive) return StrategyChange.None;
 
+        if (evaluation.Confidence <= 0) return StrategyChange.None;
+
         var d = evaluation.Decision;
         var b = GetOrCreate(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState);
 
