@@ -1,9 +1,20 @@
-﻿namespace OIDDA.Data;
+﻿using System;
+
+namespace OIDDA.Data;
 
 public enum GlobalType
 {
     Single,
     Multiple
+}
+
+[Flags]
+public enum RuleType
+{
+    None = 0,
+    DDA = 1 << 0,
+    Director = 1 << 1,
+    All = DDA | Director
 }
 
 #region Profiling enums
