@@ -253,3 +253,60 @@ rules whose conditions were not met, periods when the score was outside the band
 | `LevelHalfLifeSeconds` | 600 | Also the half-life of the controls: older ones count less. |
 
 A verdict with `Confidence` 0 or less is not learned from.
+
+## Episodes: rules that fire often (step E1)
+
+When decisions come closer than a window, no decision can be judged alone (step A2). With `UseEpisodes` on (it is **off** by default) decisions of the same direction that come
+close together are judged as **one intervention**, an episode.
+
+- **What an episode is.** Consecutive decisions in the same direction (all easier, or all harder) with at most `EpisodeGapSeconds` (0: one window) between one and the next. A change
+  of direction closes the episode: it is judged on the time it had (partial) and a new episode starts. Needs `UseAttribution`.
+- **When it is judged.** One window after its last decision, as a decision on its own is. An episode of one decision is judged exactly as before.
+- **Before and after.** Before: the line through the moment before the *first* decision. After: the second half of the window after the *last* one. The same attribution as for a decision
+  (baseline, noise, confidence) and the same cleanliness (A2), applied between distinct episodes. Changes of the Director state or of the style are looked for over the whole episode; the
+  state and the style at the start are the reference.
+- **One verdict for each rule.** The episode counts as **one observation**, however many rules fired. Each rule gets a share of it, in proportion to how many times it fired
+  (`ActivationCount`, `CreditShare`; the shares add up to 1, and the weight of the verdict is the share). The rule is described by all its activations: its strength is the mean of the
+  strengths it fired with, not the last one. The learner's policy is the same: it only receives the verdicts already divided. Inside an episode there are no verdicts for single decisions.
+- **Several rules in the same cycle** are an episode of length 0: equal shares, as before.
+- **Maximum length.** `MaxEpisodeSeconds` (0: three windows). An episode that reaches it is judged (on the last half window) and a decision that goes on from it starts a **continuation**: it keeps
+  `ContinuationOf`, the id of the episode it goes on from, and it is **only described** (outcome `Inconclusive`, flag `ContinuedEpisode`): the earlier part has already worked on the score, so its
+  baseline is not clean and no independent causal verdict is given for it.
+- **`HorizonMismatch`.** A control is one window long. An episode that lasted more than half a window, or was cut at its maximum, is longer than anything the score can be compared with, so what the score would
+  have done by itself over that time is not known. Such a verdict does not use controls, has half the confidence, carries the flag `HorizonMismatch`, and **cannot be `Effective`**: an improvement that
+  might be a natural recovery is reported (`ObservedChange`, `AttributedEffect`) but not credited to the rules. It can still be `Ineffective` or `Counterproductive`: a recovery by itself could only have made
+  the rules look better.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `UseEpisodes` | off | Judge decisions that come close together as episodes. |
+| `EpisodeGapSeconds` | 0 | Seconds between two decisions of an episode at most (0: one window). |
+| `MaxEpisodeSeconds` | 0 | Longest episode before it is judged and a continuation starts (0: three windows). |
+
+### What it does and does not do (synthetic closed loop)
+
+14 scenarios, 40 peaks each, 6 runs each: rules of different strength, rules that fire together, a slow-acting rule, a harmful rule, an overshoot with a change of direction,
+a problem that does not go away (cap and continuations), Director state and style changes, episodes close together, low and high noise, a score that gets worse by itself, a score that improves by itself, and isolated decisions. The
+learner was in the loop (rules were strengthened, weakened or put on low trust as it learned). Percentages are weighted by observations.
+
+| | No attribution | Step A3 | **Episodes** |
+| --- | --- | --- | --- |
+| Rules that do nothing or harm, judged `Effective` | 15.2% | 2.0% | 11.9% |
+| Rules that work or do nothing, judged `Counterproductive` | 7.5% | 5.6% | 9.7% |
+| Harmful rule caught as `Counterproductive` | 49.5% | 49.4% | **0%** |
+| Rule that works, judged `Effective` | 27.6% | 15.0% | 41.5% |
+| `Inconclusive` share of the verdicts | 0% | 79.4% | 61.8% |
+| Conclusive observations | 7974 | 1570 | **1288** |
+| Rule that works is kept (not weakened or dropped) | 90.5% | 92.9% | 97.6% |
+| Strategy changes per rule in the second half (stability) | 5.4 | 4.6 | 1.8 |
+| Inert or weak rule noticed by the learner | 0% | 0% | 0% |
+
+What the numbers say:
+
+- Episodes **do not give the learner more conclusive observations** than step A3: they give one per episode instead of many that were overlapped, and the rules `HorizonMismatch` and continuation turn the rest into `Inconclusive`.
+  They make what is learned **steadier** (fewer changes of strategy, a rule that works is wrongly dropped 2.4% of the time instead of 7.1%).
+- **Credit shared by activations cannot tell rules apart.** When a rule that works and one that does nothing fire in the same episodes, the one that does nothing gets the same verdict
+  (in the scenarios with rules in rotation or firing together, 84–100% of the verdicts of the inert rule were `Effective`). A harmful rule that fires together with a good one is hidden by it (0% caught). This is not a defect
+  of the code: with these data the effects of rules that always fire together cannot be separated. What would separate them is a rule firing without the others, which is what holdouts (E3, not built) would create.
+- The block on `Effective` for a long episode is what keeps false credit low: without it (tried only in the simulation) 50.3% of the verdicts on rules that do nothing or harm would have been `Effective`, against 11.9%.
+- Results depend on how the simulated world works (effects that last about 90 s after a rule fires, rules in rotation every 10 s, natural recoveries of 15 to 120 s). Treat them as a comparison between methods, not as a forecast.

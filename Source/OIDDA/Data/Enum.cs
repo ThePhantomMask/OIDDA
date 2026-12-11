@@ -92,7 +92,14 @@ public enum AttributionConfounds
     /// <summary> An earlier decision was still working in the moment before this decision, so the baseline is not clean. </summary>
     ContaminatedBaseline = 8,
     /// <summary> Other rules fired in the same cycle: their effects cannot be told apart. </summary>
-    SimultaneousRules = 16
+    SimultaneousRules = 16,
+    /// <summary>
+    /// The episode lasted longer than the controls (which are one window long), or was cut at its maximum: what the score would have done by itself over
+    /// that time is not known, so a recovery cannot be told from an effect. Such a verdict can say the rules did not help or made things worse, never that they worked.
+    /// </summary>
+    HorizonMismatch = 32,
+    /// <summary> The episode goes on from one that reached its maximum length: the earlier part already worked on the score, so it is described and not judged. </summary>
+    ContinuedEpisode = 64
 }
 
 /// <summary>

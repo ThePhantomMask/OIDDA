@@ -32,6 +32,14 @@ public class OutcomeEvaluator
         public float Start;
         public float[] VarsBefore;
         public PreWindow Pre;
+
+        // Episodes only (Decisions is null for a decision judged on its own): all the decisions of the episode, when the last one was made,
+        // how it ended and what it goes on from.
+        public List<DecisionRecord> Decisions;
+        public float LastTime;
+        public int EpisodeId = -1;
+        public int ContinuationOf = -1;
+        public bool Capped;
     }
 
     float _window = 30f, _minChange = 0.05f, _fullChange = 0.25f;
@@ -39,6 +47,20 @@ public class OutcomeEvaluator
     readonly BaselineTracker _baseline = new();
     readonly ControlStore _controls = new();
     float _lastControlStart = float.NegativeInfinity;
+
+    // Episodes: at most one is open (a change of direction closes it).
+    bool _useEpisodes;
+    float _gap, _maxEpisode;
+    Pending _open;
+    int _nextEpisodeId;
+    // The last episode that reached its maximum length: a decision that goes on from it starts a continuation.
+    int _capId = -1;
+    DecisionDirection _capDirection;
+    float _capLastTime = float.NegativeInfinity;
+    readonly List<int> _ruleIndexes = new();
+    readonly List<int> _ruleCounts = new();
+    readonly List<float> _ruleStrengths = new();
+    readonly List<int> _ruleFirst = new();
     OutcomeDirection[] _directions = Array.Empty<OutcomeDirection>();
     float[] _weights = Array.Empty<float>();
     int _varCount;
@@ -60,8 +82,8 @@ public class OutcomeEvaluator
     /// <summary> Decisions that could not be judged (no sample in their window, or too many waiting). </summary>
     public int Discarded { get; private set; }
 
-    /// <summary> Decisions still being watched. </summary>
-    public int PendingCount => _pending.Count;
+    /// <summary> Decisions (or episodes) still being watched. </summary>
+    public int PendingCount => _pending.Count + (_open != null ? 1 : 0);
 
     /// <summary> Seconds a decision is watched. </summary>
     public float WindowSeconds => _window;
@@ -84,14 +106,19 @@ public class OutcomeEvaluator
     /// <param name="directions">For each outcome variable, which way is better (null for none).</param>
     /// <param name="weights">For each outcome variable, its weight against the score, which weighs 1 (same length as <paramref name="directions"/>).</param>
     /// <param name="attribution">How to judge against what the score would have done anyway (default: off).</param>
+    /// <param name="episodes">Judge decisions that come close together as one episode (default: off; needs attribution).</param>
     public void Configure(float windowSeconds, float minChange, float fullChange, OutcomeDirection[] directions = null, float[] weights = null,
-        AttributionOptions attribution = default)
+        AttributionOptions attribution = default, EpisodeOptions episodes = default)
     {
         _attribution = attribution;
 
         _window = Math.Max(5f, windowSeconds);
         _minChange = Math.Max(0.001f, minChange);
         _fullChange = Math.Max(_minChange, fullChange);
+
+        _useEpisodes = episodes.Enabled && attribution.Enabled;
+        _gap = episodes.GapSeconds > 0f ? episodes.GapSeconds : _window;
+        _maxEpisode = Math.Max(_window, episodes.MaxSeconds > 0f ? episodes.MaxSeconds : 3f * _window);
 
         if (attribution.Enabled)
         {
@@ -109,7 +136,8 @@ public class OutcomeEvaluator
             _weights[i] = weights != null && i < weights.Length ? Math.Max(0f, weights[i]) : 0.5f;
         }
 
-        var capacity = (int)Math.Ceiling(_window / SampleIntervalSeconds) + ExtraSamples;
+        // An episode is judged from its first decision to the end of the window after its last: the samples must reach back that far.
+        var capacity = (int)Math.Ceiling((_window + (_useEpisodes ? _maxEpisode : 0f)) / SampleIntervalSeconds) + ExtraSamples;
         _times = new float[capacity];
         _scores = new float[capacity];
         _stateCodes = new int[capacity];
@@ -130,6 +158,10 @@ public class OutcomeEvaluator
         _baseline.Clear();
         _controls.Clear();
         _lastControlStart = float.NegativeInfinity;
+        _open = null;
+        _nextEpisodeId = 0;
+        _capId = -1;
+        _capLastTime = float.NegativeInfinity;
         _decisionTimes.Clear();
         _pending.Clear();
         _results.Clear();
@@ -195,14 +227,58 @@ public class OutcomeEvaluator
         {
             _decisionTimes.Add(record.Time);
             // Older than any window that can still be judged (the longest reach back is a window plus the moment before it).
-            var oldest = record.Time - (2f * _window + _attribution.PreWindowSeconds + 5f);
+            var oldest = record.Time - (2f * _window + _attribution.PreWindowSeconds + 5f + (_useEpisodes ? _maxEpisode : 0f));
             while (_decisionTimes.Count > 0 && _decisionTimes[0] < oldest) _decisionTimes.RemoveAt(0);
         }
 
         // The moment before the decision is measured now, while it is still there to measure.
         var pre = _attribution.Enabled ? _baseline.GetPreWindow(record.Time, record.HasDirector, record.DirectorState) : default;
 
-        _pending.Add(new Pending { Record = record, Start = record.Time, VarsBefore = before, Pre = pre });
+        if (_useEpisodes)
+        {
+            BeginEpisodeDecision(record, before, pre, easyThreshold, difficultThreshold);
+            return;
+        }
+
+        _pending.Add(new Pending { Record = record, Start = record.Time, LastTime = record.Time, VarsBefore = before, Pre = pre });
+    }
+
+    // A decision joins the open episode if it goes the same way, comes within the gap of the last one, and the episode has not reached its maximum length.
+    // Otherwise the open episode is judged now, on the time it had, and this decision starts a new one.
+    void BeginEpisodeDecision(in DecisionRecord record, float[] before, PreWindow pre, float easy, float difficult)
+    {
+        if (_open != null)
+        {
+            var o = _open;
+            var sameWay = record.Direction == o.Record.Direction && record.Time - o.LastTime <= _gap;
+            if (sameWay && record.Time - o.Start < _maxEpisode)
+            {
+                o.Decisions.Add(record);
+                o.LastTime = record.Time;
+                return;
+            }
+
+            // It would have joined, but the episode is at its maximum length: it is judged as it is and this decision goes on from it.
+            if (sameWay)
+            {
+                o.Capped = true;
+                _capId = o.EpisodeId;
+                _capDirection = o.Record.Direction;
+                _capLastTime = o.LastTime;
+            }
+
+            Evaluate(o, record.Time, !sameWay && record.Time < o.LastTime + _window, easy, difficult);
+            _open = null;
+        }
+
+        var continuation = _capId >= 0 && record.Direction == _capDirection && record.Time - _capLastTime <= _gap ? _capId : -1;
+        _capId = -1;
+
+        _open = new Pending
+        {
+            Record = record, Start = record.Time, LastTime = record.Time, VarsBefore = before, Pre = pre,
+            Decisions = new List<DecisionRecord> { record }, EpisodeId = _nextEpisodeId++, ContinuationOf = continuation
+        };
     }
 
     /// <summary>
@@ -218,6 +294,25 @@ public class OutcomeEvaluator
 
             Evaluate(_pending[i], now, false, easyThreshold, difficultThreshold);
             _pending.RemoveAt(i);
+        }
+
+        if (_open == null) return;
+
+        if (now - _open.LastTime >= _window)
+        {
+            // Nothing for a whole window after the last decision: the episode is over, and its effect has had time to build up.
+            Evaluate(_open, now, false, easyThreshold, difficultThreshold);
+            _open = null;
+        }
+        else if (now - _open.Start >= _maxEpisode)
+        {
+            // Still being acted on: judged on what happened until now. A decision that goes on from here starts a continuation.
+            _open.Capped = true;
+            _capId = _open.EpisodeId;
+            _capDirection = _open.Record.Direction;
+            _capLastTime = _open.LastTime;
+            Evaluate(_open, now, false, easyThreshold, difficultThreshold);
+            _open = null;
         }
     }
 
@@ -242,7 +337,10 @@ public class OutcomeEvaluator
 
     void Evaluate(Pending p, float end, bool partial, float easy, float difficult)
     {
-        var elapsed = end - p.Start;
+        var episode = p.Decisions != null;
+
+        // The time watched runs from the last decision (the only one, for a decision judged on its own) to the end.
+        var elapsed = end - p.LastTime;
         if (elapsed <= 0f)
         {
             Discarded++;
@@ -250,10 +348,11 @@ public class OutcomeEvaluator
         }
 
         // Only the second half of the time watched counts: the first half is the effect still building up (smoothing).
-        var from = p.Start + elapsed * 0.5f;
+        // An episode cut at its maximum length is still being acted on, so the last half window counts.
+        var from = p.Capped ? Math.Max(p.Start, end - _window * 0.5f) : p.LastTime + elapsed * 0.5f;
         float scoreSum = 0f;
         int scoreCount = 0;
-        int stateChanged = 0, styleChanged = 0;
+        int stateChanged = 0, styleChanged = 0, confCount = 0;
         var stateAtDecision = p.Record.HasDirector ? (int)p.Record.DirectorState + 1 : 0;
         var styleAtDecision = p.Record.HasStyle ? (int)p.Record.LeadingStyle + 1 : 0;
         Array.Clear(_sumVars, 0, _varCount);
@@ -267,8 +366,6 @@ public class OutcomeEvaluator
 
             scoreSum += _scores[slot];
             scoreCount++;
-            if (_stateCodes[slot] != stateAtDecision) stateChanged++;
-            if (_styleCodes[slot] != styleAtDecision) styleChanged++;
 
             for (int v = 0; v < _varCount; v++)
             {
@@ -287,13 +384,29 @@ public class OutcomeEvaluator
 
         var scoreAfter = scoreSum / scoreCount;
 
+        // Changes of the Director state or of the style: during the judged half for a decision, during the whole episode for an episode.
+        var confFrom = episode ? p.Start : from;
+        for (int s = 0; s < _sampleCount; s++)
+        {
+            var slot = (_sampleStart + s) % _times.Length;
+            var t = _times[slot];
+            if (t < confFrom || t > end) continue;
+
+            confCount++;
+            if (_stateCodes[slot] != stateAtDecision) stateChanged++;
+            if (_styleCodes[slot] != styleAtDecision) styleChanged++;
+        }
+
+        // An episode longer than a control (one window) was not compared with what the score does by itself over that long: no controls for it.
+        var mismatch = episode && (p.Capped || p.LastTime - p.Start > _window * 0.5f);
+
         // With a baseline the decision is credited only with what the score did beyond what it was expected to do anyway.
         var attributed = _attribution.Enabled && p.Pre.HasBaseline;
         AttributionResult attribution = default;
         float distanceBefore, effectScore, thresholdScore;
 
         var controls = default(ControlBaseline);
-        if (attributed && _attribution.MinControls > 0)
+        if (attributed && _attribution.MinControls > 0 && !mismatch)
         {
             // What the score did by itself in situations like the one this decision was made in, if there are enough of them.
             var level = Math.Clamp(p.Pre.ValueAt(p.Start), 0f, 1f);
@@ -306,7 +419,8 @@ public class OutcomeEvaluator
 
         if (attributed)
         {
-            attribution = AttributionModel.Estimate(p.Pre, p.Start, scoreAfter, scoreCount, p.Start + elapsed * 0.75f, _attribution, easy, difficult, _fullChange, controls, p.Record.Direction);
+            var center = episode ? (from + end) * 0.5f : p.Start + (end - p.Start) * 0.75f;
+            attribution = AttributionModel.Estimate(p.Pre, p.Start, scoreAfter, scoreCount, center, _attribution, easy, difficult, _fullChange, controls, p.Record.Direction);
             distanceBefore = DistanceFromBand(attribution.BeforeLevel, easy, difficult);
             effectScore = attribution.EffectScore;
             thresholdScore = Math.Max(_minChange, _attribution.NoiseSigma * attribution.Noise);
@@ -368,12 +482,15 @@ public class OutcomeEvaluator
         {
             confidence = attributed ? attribution.Confidence : 0.3f;
 
-            // Rules that fired in the same cycle cannot be told apart: they share the credit.
-            simultaneous = 0;
-            foreach (var t in _decisionTimes)
-                if (t == p.Start) simultaneous++;
-            simultaneous = Math.Max(1, simultaneous);
-            if (simultaneous > 1) confounds |= AttributionConfounds.SimultaneousRules;
+            // Rules that fired in the same cycle cannot be told apart: they share the credit. (An episode shares it by activations, below.)
+            if (!episode)
+            {
+                simultaneous = 0;
+                foreach (var t in _decisionTimes)
+                    if (t == p.Start) simultaneous++;
+                simultaneous = Math.Max(1, simultaneous);
+                if (simultaneous > 1) confounds |= AttributionConfounds.SimultaneousRules;
+            }
 
             // Decisions of earlier cycles were still working in the moment before this one, and/or in the half of the window that is judged.
             var before = Overlap(p.Start - _attribution.PreWindowSeconds, p.Start, p.Start);
@@ -382,24 +499,84 @@ public class OutcomeEvaluator
             if (during > 0f) confounds |= AttributionConfounds.OverlappingDecision;
             cleanliness = (1f - before) * (1f - during);
 
-            var stateShare = (float)stateChanged / scoreCount;
-            var styleShare = (float)styleChanged / scoreCount;
+            var stateShare = confCount > 0 ? (float)stateChanged / confCount : 0f;
+            var styleShare = confCount > 0 ? (float)styleChanged / confCount : 0f;
             if (stateChanged > 0) confounds |= AttributionConfounds.DirectorStateChanged;
             if (styleChanged > 0) confounds |= AttributionConfounds.StyleChanged;
 
             confidence *= cleanliness * (1f - StatePenalty * stateShare) * (1f - StylePenalty * styleShare);
 
             if (cleanliness < _attribution.MinCleanliness) outcome = DecisionOutcome.Inconclusive;
+
+            if (mismatch)
+            {
+                // Over that long, a recovery cannot be told from an effect: it is not credited to the rules. That the rules did not help, or made things worse, still stands:
+                // a recovery by itself could only have made them look better.
+                confounds |= AttributionConfounds.HorizonMismatch;
+                confidence *= 0.5f;
+                if (outcome == DecisionOutcome.Effective) outcome = DecisionOutcome.Inconclusive;
+            }
+
+            if (p.ContinuationOf >= 0)
+            {
+                // The earlier part of this intervention already worked on the score and its effect may still be there: this part is described, not judged.
+                confounds |= AttributionConfounds.ContinuedEpisode;
+                confidence *= 0.5f;
+                outcome = DecisionOutcome.Inconclusive;
+            }
         }
 
-        _results.Add(new DecisionEvaluation(p.Record, outcome, effect, distanceBefore, distanceAfter, scoreAfter, used,
-            partial, partial ? PartialWeight : 1f, end,
-            attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore,
-            attributed ? attribution.ExpectedChange : 0f,
-            effectScore,
-            confidence,
-            attributed ? attribution.Source : BaselineSource.None,
-            cleanliness, simultaneous, confounds, controls.Has ? controls.Count : 0));
+        var observedChange = attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore;
+        var expectedChange = attributed ? attribution.ExpectedChange : 0f;
+        var source = attributed ? attribution.Source : BaselineSource.None;
+        var controlCount = controls.Has ? controls.Count : 0;
+
+        if (!episode)
+        {
+            _results.Add(new DecisionEvaluation(p.Record, outcome, effect, distanceBefore, distanceAfter, scoreAfter, used,
+                partial, partial ? PartialWeight : 1f, end, observedChange, expectedChange, effectScore, confidence, source,
+                cleanliness, simultaneous, confounds, controlCount));
+            return;
+        }
+
+        // One verdict for each rule of the episode. The episode counts as one observation however many rules fired: each rule gets its share of it,
+        // in proportion to how many times it fired, and the shares add up to 1. The rule is described by all its activations: the strength is their mean.
+        _ruleIndexes.Clear();
+        _ruleCounts.Clear();
+        _ruleStrengths.Clear();
+        _ruleFirst.Clear();
+        for (int d = 0; d < p.Decisions.Count; d++)
+        {
+            var r = p.Decisions[d];
+            var k = _ruleIndexes.IndexOf(r.RuleIndex);
+            if (k < 0)
+            {
+                _ruleIndexes.Add(r.RuleIndex);
+                _ruleCounts.Add(0);
+                _ruleStrengths.Add(0f);
+                _ruleFirst.Add(d);
+                k = _ruleIndexes.Count - 1;
+            }
+            _ruleCounts[k]++;
+            _ruleStrengths[k] += r.Strength;
+        }
+
+        var total2 = p.Decisions.Count;
+        var first = p.Record;
+        for (int k = 0; k < _ruleIndexes.Count; k++)
+        {
+            var own = p.Decisions[_ruleFirst[k]];
+            var share = (float)_ruleCounts[k] / total2;
+
+            // The situation is the one the episode started in (Director state, style): what changed later is in the confounds.
+            var record = new DecisionRecord(p.Start, own.RuleIndex, own.RuleName, first.Direction, first.BaseScore, first.AdjustedScore,
+                first.HasDirector, first.DirectorState, first.Stress, first.Fatigue, first.Engagement, first.IsInFlowState,
+                first.HasStyle, first.LeadingStyle, own.Changes, _ruleStrengths[k] / _ruleCounts[k]);
+
+            _results.Add(new DecisionEvaluation(record, outcome, effect, distanceBefore, distanceAfter, scoreAfter, used,
+                partial, (partial ? PartialWeight : 1f) * share, end, observedChange, expectedChange, effectScore, confidence, source,
+                cleanliness, 1, confounds, controlCount, p.EpisodeId, total2, p.LastTime - p.Start, p.ContinuationOf, _ruleCounts[k], share));
+        }
     }
 
     // Collects a control: the stretch of time that started one window ago, if no decision was working in it or just before it, the score started outside the

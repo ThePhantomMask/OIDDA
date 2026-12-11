@@ -92,6 +92,18 @@ public class LearningSettings
     [Range(0, 50)]
     public int MinControls = 5;
 
+    [Tooltip("Judges decisions of the same direction that come close together as one episode, one intervention, and shares its verdict between the rules that fired in it " +
+             "(in proportion to how many times each fired). Needs UseAttribution. Off: every decision is judged on its own, and rules that fire more often than the window is long are mostly not judged at all.")]
+    public bool UseEpisodes = false;
+
+    [Tooltip("Seconds between two decisions of the same episode at most. 0: one observation window.")]
+    [Range(0f, 300f)]
+    public float EpisodeGapSeconds = 0f;
+
+    [Tooltip("Seconds an episode can last before it is judged and a continuation starts. A continuation is only described, never learned from. 0: three observation windows.")]
+    [Range(0f, 900f)]
+    public float MaxEpisodeSeconds = 0f;
+
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
 }

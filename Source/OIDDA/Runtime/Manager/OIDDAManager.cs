@@ -326,7 +326,8 @@ public class OIDDAManager : Script
             directions.ToArray(), weights.ToArray(),
             new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
                 settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f,
-                settings?.MinCleanliness ?? 0.5f, settings?.MinControls ?? 5));
+                settings?.MinCleanliness ?? 0.5f, settings?.MinControls ?? 5),
+            new EpisodeOptions(settings?.UseEpisodes ?? false, settings?.EpisodeGapSeconds ?? 0f, settings?.MaxEpisodeSeconds ?? 0f));
         _evaluations.Clear();
         _outcomeTimer = 0f;
 
@@ -391,7 +392,8 @@ public class OIDDAManager : Script
                 var d = evaluation.Decision;
                 Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
                           $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}, " +
-                          $"confidence {evaluation.Confidence:F2}, cleanliness {evaluation.Cleanliness:F2}, {evaluation.SimultaneousCount} at once, confounds {evaluation.Confounds}");
+                          $"confidence {evaluation.Confidence:F2}, cleanliness {evaluation.Cleanliness:F2}, {evaluation.SimultaneousCount} at once, confounds {evaluation.Confounds}" +
+                          (evaluation.EpisodeId >= 0 ? $", episode {evaluation.EpisodeId} ({evaluation.EpisodeDecisionCount} decisions in {evaluation.EpisodeSeconds:F0} s, share {evaluation.CreditShare:F2})" : ""));
             }
 
             // Learn first, so the subscribers see the strategy that follows from this verdict.

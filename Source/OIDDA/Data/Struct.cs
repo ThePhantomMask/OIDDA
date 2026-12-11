@@ -157,11 +157,30 @@ public readonly struct DecisionEvaluation
     public readonly AttributionConfounds Confounds;
     /// <summary> How many controls (stretches of time without a decision, started in the same situation) the expectation comes from. 0 when it does not. </summary>
     public readonly int ControlCount;
+    /// <summary> The episode this verdict is about (decisions of the same direction closer than the gap), or -1 when episodes are off. </summary>
+    public readonly int EpisodeId;
+    /// <summary> How many decisions the episode had, all rules together. 1 when episodes are off or the episode was a single decision. </summary>
+    public readonly int EpisodeDecisionCount;
+    /// <summary> Seconds from the first to the last decision of the episode. </summary>
+    public readonly float EpisodeSeconds;
+    /// <summary> The episode this one goes on from (it reached its maximum length), or -1. </summary>
+    public readonly int ContinuationOf;
+    /// <summary> How many times this rule fired in the episode. </summary>
+    public readonly int ActivationCount;
+    /// <summary> This rule's share of the episode's credit: its activations over all of them. The shares of an episode add up to 1. 1 when episodes are off. </summary>
+    public readonly float CreditShare;
+
+    /// <summary> See <see cref="AttributionConfounds.HorizonMismatch"/>. </summary>
+    public bool HorizonMismatch => (Confounds & AttributionConfounds.HorizonMismatch) != 0;
+
+    /// <summary> This verdict is about a continuation: it describes what happened and teaches nothing. </summary>
+    public bool IsContinuation => ContinuationOf >= 0;
 
     public DecisionEvaluation(DecisionRecord decision, DecisionOutcome outcome, float effect, float distanceBefore, float distanceAfter,
         float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt, float observedChange = 0f,
         float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None,
-        float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None, int controlCount = 0)
+        float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None, int controlCount = 0,
+        int episodeId = -1, int episodeDecisionCount = 1, float episodeSeconds = 0f, int continuationOf = -1, int activationCount = 1, float creditShare = 1f)
     {
         Decision = decision;
         Outcome = outcome;
@@ -182,6 +201,12 @@ public readonly struct DecisionEvaluation
         SimultaneousCount = simultaneousCount;
         Confounds = confounds;
         ControlCount = controlCount;
+        EpisodeId = episodeId;
+        EpisodeDecisionCount = episodeDecisionCount;
+        EpisodeSeconds = episodeSeconds;
+        ContinuationOf = continuationOf;
+        ActivationCount = activationCount;
+        CreditShare = creditShare;
     }
 }
 
@@ -218,6 +243,26 @@ public readonly struct AttributionOptions
         TrendHorizonSeconds = trendHorizonSeconds;
         ReversionSeconds = reversionSeconds;
         LevelHalfLifeSeconds = levelHalfLifeSeconds;
+    }
+}
+
+/// <summary>
+/// Tuning of the episodes: decisions of the same direction that come closer than a gap are judged together, as one intervention.
+/// </summary>
+public readonly struct EpisodeOptions
+{
+    /// <summary> Off: every decision is judged on its own. Needs attribution. </summary>
+    public readonly bool Enabled;
+    /// <summary> Seconds between two decisions of the same episode at most. 0: one observation window. </summary>
+    public readonly float GapSeconds;
+    /// <summary> Seconds an episode can last before it is judged and a continuation starts. 0: three observation windows. </summary>
+    public readonly float MaxSeconds;
+
+    public EpisodeOptions(bool enabled, float gapSeconds = 0f, float maxSeconds = 0f)
+    {
+        Enabled = enabled;
+        GapSeconds = gapSeconds;
+        MaxSeconds = maxSeconds;
     }
 }
 
