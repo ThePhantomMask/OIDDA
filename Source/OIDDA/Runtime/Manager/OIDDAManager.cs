@@ -123,9 +123,11 @@ public class OIDDAManager : Script
         Director.ResetSmoothing();
         _profiler.Reset();
         _decisionLog.Clear();
-        _outcomes.Clear();
-        _learner.Clear();
+        // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
+        _outcomes.Clear();
+        CollectEvaluations();
+        _learner.Clear();
         _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
@@ -322,14 +324,22 @@ public class OIDDAManager : Script
 
         _outcomeVariableNames = names.ToArray();
         _outcomeVariables = new float[names.Count];
-        _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
-            directions.ToArray(), weights.ToArray());
         _evaluations.Clear();
+        _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
+            directions.ToArray(), weights.ToArray(),
+            new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
+                settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f,
+                settings?.MinCleanliness ?? 0.5f, settings?.MinControls ?? 5),
+            new EpisodeOptions(settings?.UseEpisodes ?? false, settings?.EpisodeGapSeconds ?? 0f, settings?.MaxEpisodeSeconds ?? 0f));
+
+        // An episode that was open when the configuration was applied again comes out as an interrupted verdict.
+        CollectEvaluations();
         _outcomeTimer = 0f;
 
         _applyLearning = _isUseLearning && settings != null && settings.ApplyLearning;
         _learner.Configure(settings?.MinSamples ?? 3, settings?.MinStrength ?? 0.25f, settings?.MaxStrength ?? 2f,
-            settings?.EscalationFactor ?? 1.5f, settings?.RetreatFactor ?? 0.5f, settings?.MaxCooldownFactor ?? 4f, settings?.HalfLifeSeconds ?? 600f);
+            settings?.EscalationFactor ?? 1.5f, settings?.RetreatFactor ?? 0.5f, settings?.MaxCooldownFactor ?? 4f, settings?.HalfLifeSeconds ?? 600f,
+            settings?.CounterproductivePolicy ?? CounterproductivePolicy.Standard, settings?.ExceptionConfidence ?? AdaptiveLearner.DefaultExceptionConfidence);
     }
 
     // Missing variables are NaN: they are left out of the judgement.
@@ -344,7 +354,8 @@ public class OIDDAManager : Script
     // Samples the base score and the outcome variables while a decision is being watched, and judges the ones whose window is over.
     void UpdateOutcomes(float deltaTime)
     {
-        if (_outcomes.PendingCount == 0) return;
+        // The attribution needs the score all the time (the moment before a decision, the typical level of a Director state).
+        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling) return;
 
         _outcomeTimer += deltaTime;
         if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
@@ -365,7 +376,9 @@ public class OIDDAManager : Script
         if (!any) return;
 
         ReadOutcomeVariables(values);
-        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables);
+        var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
+        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, Director.CurrentState,
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default);
         _outcomes.Update(Time.GameTime, EasyThreshold, DifficultThreshold);
         CollectEvaluations();
     }
@@ -383,8 +396,15 @@ public class OIDDAManager : Script
             if (DebugMode)
             {
                 var d = evaluation.Decision;
+                var diagnostic = evaluation.DiagnosticOutcome != evaluation.Outcome ? "; diagnostic outcome " + evaluation.DiagnosticOutcome : "";
+                var actionability = evaluation.IsActionable ? ", actionable" : ", not actionable (" + evaluation.NotActionable + diagnostic + ")";
                 Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
-                          $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}");
+                          (evaluation.IsMeasured
+                              ? $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}, "
+                              : $"not measured ({evaluation.Measurement}: {evaluation.JudgedSamples} of {evaluation.ExpectedSamples:F0} samples), distance from the band {evaluation.DistanceBefore:F2} before, ") +
+                          $"confidence {evaluation.Confidence:F2}, cleanliness {evaluation.Cleanliness:F2}, {evaluation.SimultaneousCount} at once, confounds {evaluation.Confounds}" +
+                          actionability +
+                          (evaluation.EpisodeId >= 0 ? $", episode {evaluation.EpisodeId} (chain {evaluation.EpisodeRootId}, segment {evaluation.SegmentIndex}; {evaluation.EpisodeDecisionCount} decisions, {evaluation.DistinctRuleCount} rule(s), in {evaluation.EpisodeSeconds:F0} s, share {evaluation.CreditShare:F2})" : ""));
             }
 
             // Learn first, so the subscribers see the strategy that follows from this verdict.
@@ -395,7 +415,8 @@ public class OIDDAManager : Script
                 {
                     var d = evaluation.Decision;
                     var now = evaluation.EvaluatedAt;
-                    Debug.Log($"[OIDDA] Learning: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) {change}: strength {_learner.GetStrength(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}, " +
+                    var basis = _learner.LastChangeWasException ? "alone" : "confirmed";
+                    Debug.Log($"[OIDDA] Learning: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) {change} ({basis}): strength {_learner.GetStrength(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}, " +
                               $"cooldown x{_learner.GetCooldownFactor(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}");
                 }
             }

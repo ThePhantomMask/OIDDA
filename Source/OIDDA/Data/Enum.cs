@@ -82,7 +82,89 @@ public enum DecisionOutcome
     /// <summary> Nothing changed and the problem is still there: the score is still outside the balanced band. </summary>
     Ineffective,
     /// <summary> The situation got worse, or the score crossed over to the opposite side of the balanced band. </summary>
-    Counterproductive
+    Counterproductive,
+    /// <summary> Other decisions overlap this one too much to tell what it caused: nothing is learned from it. </summary>
+    Inconclusive
+}
+
+/// <summary>
+/// Why a verdict is not <see cref="DecisionEvaluation.IsActionable"/>: it may be reported and logged, but it cannot change a strategy.
+/// A verdict can have several reasons.
+/// </summary>
+[System.Flags]
+public enum NotActionableReason
+{
+    None = 0,
+    /// <summary> No measurement of what the score did (see <see cref="MeasurementStatus"/>). </summary>
+    NotMeasured = 1,
+    /// <summary> The outcome is <see cref="DecisionOutcome.Inconclusive"/>. </summary>
+    Inconclusive = 2,
+    /// <summary> An episode too long to be compared with what the score does by itself (<see cref="AttributionConfounds.HorizonMismatch"/>). </summary>
+    HorizonMismatch = 4,
+    /// <summary> A continuation of an episode that reached its maximum length: it describes, it does not judge. </summary>
+    Continuation = 8,
+    /// <summary> Decisions of earlier cycles were still working in the moment before this one (the baseline is not clean). </summary>
+    ContaminatedBaseline = 16,
+    /// <summary> Cleanliness under the minimum of the attribution options. </summary>
+    LowCleanliness = 32,
+    /// <summary> Fewer than <c>MinBaselineSamples</c> samples before the decision. </summary>
+    ThinBaseline = 64,
+    /// <summary> Confidence under <c>MinActionableConfidence</c>. </summary>
+    LowConfidence = 128,
+    /// <summary> The rule's share of the episode's credit is under <c>MinActionableShare</c>. </summary>
+    LowShare = 256,
+    /// <summary> The rule's activations in the episode were not all in the Director state of its first one. </summary>
+    MixedState = 512,
+    /// <summary> It would be Effective, but the expectation did not come from controls: what the score does by itself was guessed, not observed. </summary>
+    NoControls = 1024
+}
+
+/// <summary>
+/// Whether a verdict holds a measurement of what the score did.
+/// </summary>
+public enum MeasurementStatus
+{
+    /// <summary> Enough of the window was seen: the numbers describing what the score did are measurements. </summary>
+    Valid,
+    /// <summary> Some samples were seen, too few or too sparse to measure anything. What they said is only in the <c>Diagnostic*</c> fields. </summary>
+    Insufficient,
+    /// <summary> Nothing was seen (no sample in the window, or the observation was interrupted). There are no numbers. </summary>
+    None
+}
+
+/// <summary>
+/// Things other than the decision that may have moved the score, found while it was being watched.
+/// </summary>
+[System.Flags]
+public enum AttributionConfounds
+{
+    None = 0,
+    /// <summary> The Director changed state after the decision. </summary>
+    DirectorStateChanged = 1,
+    /// <summary> The style the profiling found for the player changed after the decision. </summary>
+    StyleChanged = 2,
+    /// <summary> An earlier decision was still working during the second half of the window. </summary>
+    OverlappingDecision = 4,
+    /// <summary> An earlier decision was still working in the moment before this decision, so the baseline is not clean. </summary>
+    ContaminatedBaseline = 8,
+    /// <summary> Other rules fired in the same cycle: their effects cannot be told apart. </summary>
+    SimultaneousRules = 16,
+    /// <summary>
+    /// The episode lasted longer than the controls (which are one window long), or was cut at its maximum: what the score would have done by itself over
+    /// that time is not known, so a recovery cannot be told from an effect. Such a verdict can say the rules did not help or made things worse, never that they worked.
+    /// </summary>
+    HorizonMismatch = 32,
+    /// <summary> The episode goes on from one that reached its maximum length: the earlier part already worked on the score, so it is described and not judged. </summary>
+    ContinuedEpisode = 64,
+    /// <summary>
+    /// Too few samples of the score where the verdict needed them (fewer than three, or under half of those expected in the time judged), or a verdict cut short that
+    /// watched less than the minimum: nothing is concluded from it.
+    /// </summary>
+    InsufficientData = 128,
+    /// <summary> The configuration was applied again, or the learning was reset, while the episode (or decision) was being watched: nothing was judged. </summary>
+    Interrupted = 256,
+    /// <summary> Fewer than three samples describe the moment before the decision: the baseline is too thin to rest a verdict on. </summary>
+    ThinBaseline = 512
 }
 
 /// <summary>
@@ -110,6 +192,49 @@ public enum StrategyChange
     LowTrust,
     /// <summary> An effective verdict brought a rule with low trust back to normal. </summary>
     Recovered
+}
+
+/// <summary>
+/// When a single counterproductive verdict may change the strategy of a rule without a second, independent one (step S3).
+/// Every mode keeps the other rules of the learning: only actionable verdicts count, 60 seconds between changes, late verdicts are ignored.
+/// A verdict that is not measured or not actionable is never strong, whatever the mode.
+/// </summary>
+public enum CounterproductivePolicy
+{
+    /// <summary>
+    /// The default, and exactly what step S3 delivered: a verdict with confidence of at least 0.8, cleanliness 1 and at least half of the credit changes the strategy alone.
+    /// The value of <see cref="LearningSettings.ExceptionConfidence"/> is not used.
+    /// </summary>
+    Standard = 0,
+    /// <summary> No exception: a counterproductive verdict needs a second independent verdict, like every other. More prudent, but it reacts later than <see cref="Standard"/>. </summary>
+    Conservative = 1,
+    /// <summary>
+    /// As <see cref="Standard"/> (confidence 0.8, cleanliness 1, half of the credit), but only when the baseline of the verdict comes from controls.
+    /// Without controls (attribution off, <c>MinControls</c> 0, rules that never stop firing) it acts as <see cref="Conservative"/>.
+    /// </summary>
+    ControlsRequired = 2,
+    /// <summary>
+    /// As <see cref="Standard"/>, but with the confidence of <see cref="LearningSettings.ExceptionConfidence"/> (0.9 by default) instead of 0.8.
+    /// With the value 0.8 it is the same as <see cref="Standard"/>; below 0.8 it reacts to less evidence than <see cref="Standard"/> does.
+    /// </summary>
+    HighConfidenceException = 3
+}
+
+/// <summary>
+/// What the change expected without a decision was worked out from.
+/// </summary>
+public enum BaselineSource
+{
+    /// <summary> No baseline: the score at the decision was compared with the score after it, as is. </summary>
+    None,
+    /// <summary> The score expected without the decision is the score before it (the line through the window before the decision, taken at the decision). </summary>
+    PreWindowOnly,
+    /// <summary> That, plus the trend the score already had in the moment before the decision, damped. </summary>
+    TrendOnly,
+    /// <summary> That trend, and the score going back towards the typical level of the Director state. </summary>
+    TrendAndLevel,
+    /// <summary> What the score did by itself over stretches of time that started like this one but had no decision (controls). </summary>
+    Controls
 }
 
 #endregion
