@@ -310,3 +310,29 @@ What the numbers say:
   of the code: with these data the effects of rules that always fire together cannot be separated. What would separate them is a rule firing without the others, which is what holdouts (E3, not built) would create.
 - The block on `Effective` for a long episode is what keeps false credit low: without it (tried only in the simulation) 50.3% of the verdicts on rules that do nothing or harm would have been `Effective`, against 11.9%.
 - Results depend on how the simulated world works (effects that last about 90 s after a rule fires, rules in rotation every 10 s, natural recoveries of 15 to 120 s). Treat them as a comparison between methods, not as a forecast.
+
+## Stabilising episodes (step S1)
+
+Fixes found in the review of step E1. They do not change what the learner does with a verdict: they make sure a verdict is only made from data that is really there, and that
+the identity of an episode can be followed.
+
+- **Enough data.** A verdict needs, in the time it judges (the second half of the window, or the last half window for an episode cut at its maximum length), **at least three samples
+  and at least half of those expected there** (one every second). Three samples taken over a long time do not count: the time judged is the interval, however long it is.
+  Without them the verdict is `Inconclusive` with the flag `InsufficientData`, confidence 0, and nothing reported as measured. This applies when attribution is on; without it a window with
+  no samples is dropped, as it always was. (In the review an episode left open while updates stopped for 500 s was judged on samples taken 500 s later, as `Effective` with confidence 1.)
+- **Cut verdicts need time.** A verdict cut short by a newer decision (a change of direction, or another decision) must have watched at least 10 s after the last decision
+  (`MinPartialObservationSeconds`), else it is `Inconclusive` with `InsufficientData`. 10 s is a floor against verdicts made from one or two samples. Raising it does not help the learning: a cut that comes
+  20 to 30 s after the last decision is usually a real overshoot (the rules pushed the score through the band and the opposite rule had to fire), and that is evidence worth keeping.
+- **Interrupted episodes.** If the configuration is applied again or the learning is reset while an episode (or a decision) is being watched, it is no longer dropped in silence. It comes out as a
+  verdict, one for each rule, `Inconclusive` with the flag `Interrupted` and confidence 0, through the same event (`OnDecisionEvaluated`) and the log, and `InterruptedCount` counts it. The learner ignores it.
+- **Identity of an episode.** `EpisodeId` never repeats over the life of the evaluator (it is not reset by a new configuration or a reset). `EpisodeRootId` is the first episode of the chain and `SegmentIndex`
+  the position in it (0 for the original, 1 for the first continuation...); `ContinuationOf` still names the segment before. A chain is not continued across an interruption: the next decision starts a new chain.
+- **Several rules.** An episode with two or more different rules has the flag `SimultaneousRules` and `DistinctRuleCount`. `SimultaneousCount` stays 1: the credit is already shared by activations, and
+  dividing it again would count it twice. `DistinctRuleCount` tells how many rules share the observation, not how many observations there are (always one).
+- **Thin baseline.** With fewer than three samples before the first decision the verdict has the flag `ThinBaseline` and `BaselineSamples` says how many there were. (From the next step on, such a verdict
+  cannot change a strategy.)
+- **Memory.** An episode keeps, for each rule, how many times it fired, the sum of its strengths and its first decision, not all its decisions. The verdicts are the same as before, whatever the length of the episode
+  (checked on 300 random sequences, 2263 verdicts, identical in counts, shares, strengths, outcomes, weights, confidence and observed and expected change).
+
+In the synthetic runs, an intervention during which updates stop for 90 s and then resume (`Effective` for 91 to 99% of the verdicts, also for the rule that does nothing, because they were made from stale samples) now gives
+`Inconclusive` for all of them. Rapid changes of direction were already `Inconclusive` through the contamination between episodes.

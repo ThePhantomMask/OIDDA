@@ -99,7 +99,16 @@ public enum AttributionConfounds
     /// </summary>
     HorizonMismatch = 32,
     /// <summary> The episode goes on from one that reached its maximum length: the earlier part already worked on the score, so it is described and not judged. </summary>
-    ContinuedEpisode = 64
+    ContinuedEpisode = 64,
+    /// <summary>
+    /// Too few samples of the score where the verdict needed them (fewer than three, or under half of those expected in the time judged), or a verdict cut short that
+    /// watched less than the minimum: nothing is concluded from it.
+    /// </summary>
+    InsufficientData = 128,
+    /// <summary> The configuration was applied again, or the learning was reset, while the episode (or decision) was being watched: nothing was judged. </summary>
+    Interrupted = 256,
+    /// <summary> Fewer than three samples describe the moment before the decision: the baseline is too thin to rest a verdict on. </summary>
+    ThinBaseline = 512
 }
 
 /// <summary>

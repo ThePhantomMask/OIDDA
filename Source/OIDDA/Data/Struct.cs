@@ -169,6 +169,14 @@ public readonly struct DecisionEvaluation
     public readonly int ActivationCount;
     /// <summary> This rule's share of the episode's credit: its activations over all of them. The shares of an episode add up to 1. 1 when episodes are off. </summary>
     public readonly float CreditShare;
+    /// <summary> The first episode of the chain this one belongs to (its own id when it is not a continuation), or -1 when episodes are off. </summary>
+    public readonly int EpisodeRootId;
+    /// <summary> Position in the chain: 0 for the original episode, 1 for the first continuation, and so on. </summary>
+    public readonly int SegmentIndex;
+    /// <summary> How many different rules fired in the episode. It tells how many rules share the observation, not how many observations there are (always one). </summary>
+    public readonly int DistinctRuleCount;
+    /// <summary> Samples of the score in the moment before the decision. </summary>
+    public readonly int BaselineSamples;
 
     /// <summary> See <see cref="AttributionConfounds.HorizonMismatch"/>. </summary>
     public bool HorizonMismatch => (Confounds & AttributionConfounds.HorizonMismatch) != 0;
@@ -180,7 +188,8 @@ public readonly struct DecisionEvaluation
         float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt, float observedChange = 0f,
         float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None,
         float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None, int controlCount = 0,
-        int episodeId = -1, int episodeDecisionCount = 1, float episodeSeconds = 0f, int continuationOf = -1, int activationCount = 1, float creditShare = 1f)
+        int episodeId = -1, int episodeDecisionCount = 1, float episodeSeconds = 0f, int continuationOf = -1, int activationCount = 1, float creditShare = 1f,
+        int episodeRootId = -1, int segmentIndex = 0, int distinctRuleCount = 1, int baselineSamples = 0)
     {
         Decision = decision;
         Outcome = outcome;
@@ -207,6 +216,10 @@ public readonly struct DecisionEvaluation
         ContinuationOf = continuationOf;
         ActivationCount = activationCount;
         CreditShare = creditShare;
+        EpisodeRootId = episodeRootId;
+        SegmentIndex = segmentIndex;
+        DistinctRuleCount = distinctRuleCount;
+        BaselineSamples = baselineSamples;
     }
 }
 

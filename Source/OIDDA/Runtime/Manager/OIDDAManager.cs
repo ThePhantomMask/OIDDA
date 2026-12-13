@@ -123,9 +123,11 @@ public class OIDDAManager : Script
         Director.ResetSmoothing();
         _profiler.Reset();
         _decisionLog.Clear();
-        _outcomes.Clear();
-        _learner.Clear();
+        // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
+        _outcomes.Clear();
+        CollectEvaluations();
+        _learner.Clear();
         _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
@@ -322,13 +324,16 @@ public class OIDDAManager : Script
 
         _outcomeVariableNames = names.ToArray();
         _outcomeVariables = new float[names.Count];
+        _evaluations.Clear();
         _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
             directions.ToArray(), weights.ToArray(),
             new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
                 settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f,
                 settings?.MinCleanliness ?? 0.5f, settings?.MinControls ?? 5),
             new EpisodeOptions(settings?.UseEpisodes ?? false, settings?.EpisodeGapSeconds ?? 0f, settings?.MaxEpisodeSeconds ?? 0f));
-        _evaluations.Clear();
+
+        // An episode that was open when the configuration was applied again comes out as an interrupted verdict.
+        CollectEvaluations();
         _outcomeTimer = 0f;
 
         _applyLearning = _isUseLearning && settings != null && settings.ApplyLearning;
@@ -393,7 +398,7 @@ public class OIDDAManager : Script
                 Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
                           $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}, " +
                           $"confidence {evaluation.Confidence:F2}, cleanliness {evaluation.Cleanliness:F2}, {evaluation.SimultaneousCount} at once, confounds {evaluation.Confounds}" +
-                          (evaluation.EpisodeId >= 0 ? $", episode {evaluation.EpisodeId} ({evaluation.EpisodeDecisionCount} decisions in {evaluation.EpisodeSeconds:F0} s, share {evaluation.CreditShare:F2})" : ""));
+                          (evaluation.EpisodeId >= 0 ? $", episode {evaluation.EpisodeId} (chain {evaluation.EpisodeRootId}, segment {evaluation.SegmentIndex}; {evaluation.EpisodeDecisionCount} decisions, {evaluation.DistinctRuleCount} rule(s), in {evaluation.EpisodeSeconds:F0} s, share {evaluation.CreditShare:F2})" : ""));
             }
 
             // Learn first, so the subscribers see the strategy that follows from this verdict.
