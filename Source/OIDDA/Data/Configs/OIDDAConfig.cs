@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
+using System.Runtime.Serialization;
 using FlaxEngine;
+using OIDDA.Data;
 
 namespace OIDDA;
 
@@ -10,15 +12,16 @@ namespace OIDDA;
 public class OIDDAConfig
 {
     public List<Metrics> Metrics = new();
-    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("DDA")]
+    /// <summary>
+    /// Every rule of the config, DDA and Director alike: the <see cref="Rule.Type"/> of each rule says which systems run it.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Rules")]
     public List<Rule> Rules = new();
     /// <summary>
     /// Gets or sets a value indicating whether DDA smoothing is enabled.
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("DDA")]
     public bool UseDDASmoothing = true;
-    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director")]
-    public List<DirectorRule> DirectorRules = new();
     /// <summary>
     /// When off (default) the Director follows <see cref="UseDDASmoothing"/>, as it always did.
     /// Turn it on to give the Director its own smoothing setting.
@@ -57,4 +60,17 @@ public class OIDDAConfig
     public bool UseAdaptiveLearning = false;
     [EditorDisplay("Learning")]
     public LearningSettings LearningSettings = new();
+
+    /// <summary>
+    /// True when at least one rule runs in <paramref name="system"/>.
+    /// </summary>
+    public bool HasRulesFor(RuleType system)
+    {
+        if (Rules == null) return false;
+
+        foreach (var rule in Rules)
+            if (rule != null && rule.RunsIn(system)) return true;
+
+        return false;
+    }
 }

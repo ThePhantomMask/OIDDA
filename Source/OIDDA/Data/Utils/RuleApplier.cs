@@ -17,8 +17,8 @@ internal static class RuleApplier
     /// <param name="applied">When not null, receives every rule value that was applied (it is not cleared first).</param>
     /// <param name="strength">How far the rule moves each value, as a multiple of normal (1 = as the rule says).</param>
     /// <returns><see langword="true"/> if the rule produced at least one value.</returns>
-    public static bool ApplyRule<TCondition, TException>(
-        RuleBase<TCondition, TException> rule,
+    public static bool ApplyRule(
+        Rule rule,
         Dictionary<string, object> currentValues,
         in DifficultyContext ctx,
         bool useSmoothing,
@@ -27,8 +27,6 @@ internal static class RuleApplier
         bool debug,
         List<RuleValue> applied = null,
         float strength = 1f)
-        where TCondition : ConditionBase
-        where TException : RuleBase<TCondition, TException>
     {
         var anyApplied = false;
 

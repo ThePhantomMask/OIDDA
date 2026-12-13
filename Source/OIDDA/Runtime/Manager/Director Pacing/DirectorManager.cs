@@ -329,7 +329,7 @@ public class DirectorManager
     protected float CalculateScoreByData(Dictionary<string,object> values, float deltatime)
     {
         var score = MetricsAggregator.CalculateOverallScore(currentConfig.Metrics, values);
-        if (currentConfig.DirectorRules != null && currentConfig.DirectorRules.Count > 0)
+        if (currentConfig.HasRulesFor(RuleType.Director))
             ApplyRules(values, score, deltatime);
         return score;
     }
@@ -340,9 +340,9 @@ public class DirectorManager
         var difficult = Mathf.Max(stressRate, fatigueRate);
 
         int rulesApplied = 0;
-        foreach (var rule in currentConfig.DirectorRules)
+        foreach (var rule in currentConfig.Rules)
         {
-            if (rule == null) continue;
+            if (rule == null || !rule.RunsIn(RuleType.Director)) continue;
 
             var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult, Profile);
@@ -360,7 +360,7 @@ public class DirectorManager
     /// </summary>
     const float EmotionReferenceStep = 1f / 60f;
 
-    float CalculateScoreByEmotion(DirectorRule rule)
+    float CalculateScoreByEmotion(Rule rule)
     {
         const float step = EmotionReferenceStep;
         return rule.Emotion switch

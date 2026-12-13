@@ -12,7 +12,7 @@ Every time the DDA fires a rule (one entry for each rule that fired in a cycle),
 | Field | Meaning |
 | --- | --- |
 | `Time` | Game time of the decision |
-| `RuleIndex`, `RuleName` | Which rule in `OIDDAConfig.Rules` |
+| `RuleIndex`, `RuleName` | Which rule in `OIDDAConfig.Rules` (only rules whose `Type` includes `DDA` make decisions) |
 | `Direction` | `Easier` (score over the difficult threshold), `Harder` (under the easy threshold) or `Neutral` (balanced band, only for rules that ignore the score filter) |
 | `BaseScore` | Overall score of the metrics before the Director influence |
 | `AdjustedScore` | Score after the Director influence: the one the rules saw, and the one `Direction` is judged on |
@@ -109,7 +109,7 @@ and the Director state. A rule can work in one situation and not in another.
   after being harmful at the minimum it is tried at the minimum.
 - A verdict whose window was cut short (`IsPartial`) can keep or lower the strength, but never makes a rule act stronger or lose trust.
 - What was learned fades: after `HalfLifeSeconds` it counts half, so the strategy follows a player who changes.
-- The learning only changes the strength and the cooldown of the rules in `Rules`. Thresholds, the Director and the rules of the Director are not touched.
+- The learning only changes the strength and the cooldown of the rules in `Rules` when the DDA runs them (`Type` with `DDA`). Thresholds, the Director and what the Director does with a rule (`Type` with `Director`) are not touched.
 - It lives in the session: it is cleared when the manager is disabled.
 
 | Field | Default | Meaning |

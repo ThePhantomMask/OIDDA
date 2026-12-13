@@ -150,8 +150,8 @@ public class OIDDAManager : Script
     void AnalyzeAndApplyInternal()
     {
         var config = Director.currentConfig;
-        if (config == null || config.Rules == null || config.Metrics == null ||
-            config.Rules.Count == 0 || config.Metrics.Count == 0) return;
+        if (config == null || config.Metrics == null || config.Metrics.Count == 0 ||
+            !config.HasRulesFor(RuleType.DDA)) return;
 
         // Cheap early exit: nothing below can use a cooldown shorter than the smallest multiplier.
         if (_timeSinceLastAdjustment < AdjustmentCooldown * MinCooldownFactor) return;
@@ -252,7 +252,7 @@ public class OIDDAManager : Script
         for (int i = 0; i < config.Rules.Count; i++)
         {
             var rule = config.Rules[i];
-            if (rule == null) continue;
+            if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
 
             if (_isUseLearning) _appliedValues.Clear();
 
@@ -550,30 +550,16 @@ public class OIDDAManager : Script
 
     static bool ConfigUsesStyleClauses(OIDDAConfig config)
     {
-        if (config.Rules != null)
+        if (config.Rules == null) return false;
+
+        foreach (var rule in config.Rules)
         {
-            foreach (var rule in config.Rules)
-            {
-                if (rule == null) continue;
-                if (HasStyleClauses(rule.Condition)) return true;
-                if (rule.RuleExceptions == null) continue;
+            if (rule == null || rule.Type == RuleType.None) continue;
+            if (HasStyleClauses(rule.Condition)) return true;
+            if (rule.RuleExceptions == null) continue;
 
-                foreach (var exception in rule.RuleExceptions)
-                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
-            }
-        }
-
-        if (config.DirectorRules != null)
-        {
-            foreach (var rule in config.DirectorRules)
-            {
-                if (rule == null) continue;
-                if (HasStyleClauses(rule.Condition)) return true;
-                if (rule.RuleExceptions == null) continue;
-
-                foreach (var exception in rule.RuleExceptions)
-                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
-            }
+            foreach (var exception in rule.RuleExceptions)
+                if (exception != null && HasStyleClauses(exception.Condition)) return true;
         }
 
         return false;
