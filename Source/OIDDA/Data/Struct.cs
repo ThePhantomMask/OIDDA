@@ -198,6 +198,25 @@ public readonly struct DecisionEvaluation
     /// <summary> The numbers describing what the score did are measurements (not NaN, not for diagnosis only). </summary>
     public bool IsMeasured => Measurement == MeasurementStatus.Valid;
 
+    /// <summary>
+    /// What the judgement concluded before a verdict was made inconclusive for a reason other than missing data (a long episode that looked Effective, a
+    /// continuation, a decision with too little cleanliness). The same as <see cref="Outcome"/> otherwise. For diagnosis: nothing acts on it.
+    /// </summary>
+    public readonly DecisionOutcome DiagnosticOutcome;
+    /// <summary>
+    /// The verdict may change a strategy. A verdict that is not actionable is still reported and logged, with its outcome and confounds, but the learner ignores it:
+    /// <see cref="NotActionable"/> says why. True when attribution is off (judged as it always was).
+    /// </summary>
+    public readonly bool IsActionable;
+    /// <summary> Why the verdict is not actionable (<see cref="NotActionableReason.None"/> when it is). </summary>
+    public readonly NotActionableReason NotActionable;
+    /// <summary> How many of this rule's activations in the episode were in the Director state of its first one (the one the verdict is about). 1 for a decision on its own. </summary>
+    public readonly int ActivationsInReferenceState;
+    /// <summary>
+    /// For an episode: how many times this rule fired in each Director state, indexed by <c>(int)state + 1</c> (index 0: Director off). Null when episodes are off.
+    /// </summary>
+    public readonly int[] ActivationsByDirectorState;
+
     /// <summary> See <see cref="AttributionConfounds.HorizonMismatch"/>. </summary>
     public bool HorizonMismatch => (Confounds & AttributionConfounds.HorizonMismatch) != 0;
 
@@ -211,7 +230,9 @@ public readonly struct DecisionEvaluation
         int episodeId = -1, int episodeDecisionCount = 1, float episodeSeconds = 0f, int continuationOf = -1, int activationCount = 1, float creditShare = 1f,
         int episodeRootId = -1, int segmentIndex = 0, int distinctRuleCount = 1, int baselineSamples = 0,
         MeasurementStatus measurement = MeasurementStatus.Valid, int judgedSamples = 0, float expectedSamples = 0f,
-        float diagnosticScoreAfter = float.NaN, float diagnosticObservedChange = float.NaN, float diagnosticEffect = float.NaN, float diagnosticAttributedEffect = float.NaN)
+        float diagnosticScoreAfter = float.NaN, float diagnosticObservedChange = float.NaN, float diagnosticEffect = float.NaN, float diagnosticAttributedEffect = float.NaN,
+        DecisionOutcome? diagnosticOutcome = null, bool isActionable = true, NotActionableReason notActionable = NotActionableReason.None,
+        int activationsInReferenceState = -1, int[] activationsByDirectorState = null)
     {
         Decision = decision;
         Outcome = outcome;
@@ -249,6 +270,11 @@ public readonly struct DecisionEvaluation
         DiagnosticObservedChange = diagnosticObservedChange;
         DiagnosticEffect = diagnosticEffect;
         DiagnosticAttributedEffect = diagnosticAttributedEffect;
+        DiagnosticOutcome = diagnosticOutcome ?? outcome;
+        IsActionable = isActionable;
+        NotActionable = notActionable;
+        ActivationsInReferenceState = activationsInReferenceState < 0 ? activationCount : activationsInReferenceState;
+        ActivationsByDirectorState = activationsByDirectorState;
     }
 }
 

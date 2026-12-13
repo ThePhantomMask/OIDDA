@@ -128,6 +128,9 @@ public sealed class AdaptiveLearner
         // Not a measurement: whatever the outcome says, there is nothing it was made from. (Such a verdict is Inconclusive with confidence 0; this keeps it so for good.)
         if (!evaluation.IsMeasured) return StrategyChange.None;
 
+        // Reported and logged, but not something a strategy may rest on (see NotActionableReason).
+        if (!evaluation.IsActionable) return StrategyChange.None;
+
         var d = evaluation.Decision;
         var b = GetOrCreate(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState);
 

@@ -53,6 +53,9 @@ public class OutcomeEvaluator
         public int Count;
         public float StrengthSum;
         public DecisionRecord First;
+        // How many times it fired in each Director state, and the state of the first activation (the one the verdict is about).
+        public int[] States = new int[StateCodes];
+        public int ReferenceCode;
     }
 
     // Everything a verdict says, to build it in one place whether it is a decision on its own, a rule of an episode or an interruption.
@@ -66,6 +69,8 @@ public class OutcomeEvaluator
         public bool Partial;
         public BaselineSource Source;
         public AttributionConfounds Confounds;
+        public DecisionOutcome RawOutcome;
+        public NotActionableReason Blocks;
     }
 
     float _window = 30f, _minChange = 0.05f, _fullChange = 0.25f;
@@ -123,6 +128,18 @@ public class OutcomeEvaluator
 
     /// <summary> Samples before the decision under which the baseline is flagged as thin. </summary>
     public const int MinBaselineSamples = 3;
+
+    /// <summary> Confidence under which a verdict is not actionable. </summary>
+    public const float MinActionableConfidence = 0.5f;
+
+    /// <summary> Share of an episode's credit under which a rule's verdict is not actionable. </summary>
+    public const float MinActionableShare = 0.25f;
+
+    /// <summary> The most confidence an Effective verdict can have when the expectation did not come from controls (it is not actionable either). </summary>
+    public const float EffectiveWithoutControlsMaxConfidence = 0.6f;
+
+    // Director states plus one: the index of a state in the distribution of activations is (int)state + 1, 0 is no Director.
+    static readonly int StateCodes = Enum.GetValues(typeof(DirectorState)).Length + 1;
 
     /// <summary> Decisions (or episodes) still being watched. </summary>
     public int PendingCount => _pending.Count + (_open != null ? 1 : 0);
@@ -333,7 +350,9 @@ public class OutcomeEvaluator
         _capLastTime = o.LastTime;
     }
 
-    // One more activation: counted for its rule, with its strength. The decision itself is not kept.
+    static int StateCode(in DecisionRecord record) => record.HasDirector ? Math.Min((int)record.DirectorState + 1, StateCodes - 1) : 0;
+
+    // One more activation: counted for its rule, with its strength and the Director state it was in. The decision itself is not kept.
     static void AddActivation(Pending p, in DecisionRecord record)
     {
         p.DecisionCount++;
@@ -343,10 +362,13 @@ public class OutcomeEvaluator
             if (a.RuleIndex != record.RuleIndex) continue;
             a.Count++;
             a.StrengthSum += record.Strength;
+            a.States[StateCode(record)]++;
             return;
         }
 
-        p.Rules.Add(new RuleAgg { RuleIndex = record.RuleIndex, Count = 1, StrengthSum = record.Strength, First = record });
+        var agg = new RuleAgg { RuleIndex = record.RuleIndex, Count = 1, StrengthSum = record.Strength, First = record, ReferenceCode = StateCode(record) };
+        agg.States[agg.ReferenceCode]++;
+        p.Rules.Add(agg);
     }
 
     /// <summary>
@@ -551,6 +573,10 @@ public class OutcomeEvaluator
         var rawObserved = scoreCount == 0 ? 0f : attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore;
         var rawExpected = scoreCount == 0 || !attributed ? 0f : attribution.ExpectedChange;
 
+        // What the judgement concluded, before a verdict is made inconclusive for any reason: kept for diagnosis. Why it cannot act is in <blocks>.
+        var rawOutcome = outcome;
+        var blocks = NotActionableReason.None;
+
         // What else could have moved the score. Only with attribution: without it a decision is judged as it always was.
         float cleanliness = 1f, confidence = 1f;
         int simultaneous = 1;
@@ -610,8 +636,13 @@ public class OutcomeEvaluator
                 outcome = DecisionOutcome.Inconclusive;
             }
 
+            // Effective without controls: what the score does by itself was guessed, not observed. It is reported with limited confidence and cannot act.
+            if (outcome == DecisionOutcome.Effective && !(attributed && attribution.Source == BaselineSource.Controls))
+                confidence = Math.Min(confidence, EffectiveWithoutControlsMaxConfidence);
+
             if (insufficient)
             {
+                rawOutcome = DecisionOutcome.Inconclusive;
                 confounds |= AttributionConfounds.InsufficientData;
                 InsufficientCount++;
                 confidence = 0f;
@@ -635,6 +666,17 @@ public class OutcomeEvaluator
                 rawExpected = float.NaN;
                 used = 0;
             }
+
+            // Why this verdict could not change a strategy, whatever it says. (The share of an episode and the Director states of a rule are added for each rule.)
+            if (insufficient) blocks |= NotActionableReason.NotMeasured;
+            if (outcome == DecisionOutcome.Inconclusive) blocks |= NotActionableReason.Inconclusive;
+            if (mismatch) blocks |= NotActionableReason.HorizonMismatch;
+            if (p.ContinuationOf >= 0) blocks |= NotActionableReason.Continuation;
+            if (before > 0f) blocks |= NotActionableReason.ContaminatedBaseline;
+            if (cleanliness < _attribution.MinCleanliness) blocks |= NotActionableReason.LowCleanliness;
+            if (p.Pre.Count < MinBaselineSamples) blocks |= NotActionableReason.ThinBaseline;
+            if (!insufficient && confidence < MinActionableConfidence) blocks |= NotActionableReason.LowConfidence;
+            if (rawOutcome == DecisionOutcome.Effective && !(attributed && attribution.Source == BaselineSource.Controls)) blocks |= NotActionableReason.NoControls;
         }
 
         Emit(p, new Verdict
@@ -644,7 +686,8 @@ public class OutcomeEvaluator
             EffectScore = effectScore, Confidence = confidence, Source = attributed ? attribution.Source : BaselineSource.None,
             Cleanliness = cleanliness, Simultaneous = simultaneous, Confounds = confounds, ControlCount = controls.Has ? controls.Count : 0,
             BaselineSamples = p.Pre.Count, JudgedSamples = scoreCount, ExpectedSamples = expectedSamples, Measurement = measurement,
-            DiagScoreAfter = diagScoreAfter, DiagObserved = diagObserved, DiagEffect = diagEffect, DiagAttributed = diagAttributed
+            DiagScoreAfter = diagScoreAfter, DiagObserved = diagObserved, DiagEffect = diagEffect, DiagAttributed = diagAttributed,
+            RawOutcome = rawOutcome, Blocks = blocks
         });
     }
 
@@ -661,7 +704,8 @@ public class OutcomeEvaluator
                 v.Cleanliness, v.Simultaneous, v.Confounds, v.ControlCount, baselineSamples: v.BaselineSamples,
                 measurement: v.Measurement, judgedSamples: v.JudgedSamples, expectedSamples: v.ExpectedSamples,
                 diagnosticScoreAfter: Diag(v, v.DiagScoreAfter), diagnosticObservedChange: Diag(v, v.DiagObserved), diagnosticEffect: Diag(v, v.DiagEffect),
-                diagnosticAttributedEffect: Diag(v, v.DiagAttributed)));
+                diagnosticAttributedEffect: Diag(v, v.DiagAttributed),
+                diagnosticOutcome: v.RawOutcome, isActionable: v.Blocks == NotActionableReason.None, notActionable: v.Blocks));
             return;
         }
 
@@ -672,16 +716,23 @@ public class OutcomeEvaluator
         {
             var share = (float)a.Count / p.DecisionCount;
 
+            // What keeps this rule's verdict from acting: the verdict's own reasons, a small share of the episode, activations in other Director states than the first.
+            var reasons = v.Blocks;
+            if (share < MinActionableShare) reasons |= NotActionableReason.LowShare;
+            var inReference = a.States[a.ReferenceCode];
+            if (inReference < a.Count) reasons |= NotActionableReason.MixedState;
+
             // The situation is the one the episode started in (Director state, style): what changed later is in the confounds.
             var record = new DecisionRecord(p.Start, a.RuleIndex, a.First.RuleName, first.Direction, first.BaseScore, first.AdjustedScore,
-                first.HasDirector, first.DirectorState, first.Stress, first.Fatigue, first.Engagement, first.IsInFlowState,
+                a.First.HasDirector, a.First.DirectorState, first.Stress, first.Fatigue, first.Engagement, first.IsInFlowState,
                 first.HasStyle, first.LeadingStyle, a.First.Changes, a.StrengthSum / a.Count);
 
             _results.Add(new DecisionEvaluation(record, v.Outcome, v.Effect, v.DistanceBefore, v.DistanceAfter, v.ScoreAfter, v.Used,
                 v.Partial, (v.Partial ? PartialWeight : 1f) * share, v.End, v.Observed, v.Expected, v.EffectScore, v.Confidence, v.Source,
                 v.Cleanliness, 1, v.Confounds, v.ControlCount, p.EpisodeId, p.DecisionCount, p.LastTime - p.Start, p.ContinuationOf, a.Count, share,
                 p.RootId, p.Segment, p.Rules.Count, v.BaselineSamples,
-                v.Measurement, v.JudgedSamples, v.ExpectedSamples, Diag(v, v.DiagScoreAfter), Diag(v, v.DiagObserved), Diag(v, v.DiagEffect), Diag(v, v.DiagAttributed)));
+                v.Measurement, v.JudgedSamples, v.ExpectedSamples, Diag(v, v.DiagScoreAfter), Diag(v, v.DiagObserved), Diag(v, v.DiagEffect), Diag(v, v.DiagAttributed),
+                v.RawOutcome, reasons == NotActionableReason.None, reasons, inReference, a.States));
         }
     }
 
@@ -705,6 +756,7 @@ public class OutcomeEvaluator
         {
             Outcome = DecisionOutcome.Inconclusive, End = Math.Max(p.LastTime, _lastSampleTime), Confidence = 0f, Cleanliness = 1f, Simultaneous = 1,
             Confounds = AttributionConfounds.Interrupted, Source = BaselineSource.None, BaselineSamples = p.Pre.Count, Measurement = MeasurementStatus.None,
+            RawOutcome = DecisionOutcome.Inconclusive, Blocks = NotActionableReason.NotMeasured | NotActionableReason.Inconclusive,
             // Nothing was judged: no number about what the score did.
             Effect = float.NaN, DistanceAfter = float.NaN, ScoreAfter = float.NaN, Observed = float.NaN, Expected = float.NaN, EffectScore = float.NaN
         });

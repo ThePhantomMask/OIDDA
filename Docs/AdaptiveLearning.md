@@ -345,3 +345,35 @@ the identity of an episode can be followed.
 
 In the synthetic runs, an intervention during which updates stop for 90 s and then resume (`Effective` for 91 to 99% of the verdicts, also for the rule that does nothing, because they were made from stale samples) now gives
 `Inconclusive` for all of them. Rapid changes of direction were already `Inconclusive` through the contamination between episodes.
+
+## Actionable verdicts (step S2)
+
+A verdict says what happened. Whether a strategy may rest on it is a separate question, answered by `IsActionable`. A verdict that is not actionable is **not deleted and not turned into another outcome**:
+it stays in the log and in the event with its outcome, its confounds and its numbers, and `NotActionable` says why. The learner ignores it: it cannot change a strength, the trust, a cooldown or the low-trust state.
+(Attribution off: every verdict is actionable, judged as it always was.)
+
+A verdict is actionable only if **all** of these hold. Each one that fails is a flag of `NotActionableReason`, and a verdict can have several:
+
+| Condition | Flag when it fails |
+| --- | --- |
+| It is a measurement (`Measurement` is `Valid`; this includes enough of the time judged was seen) | `NotMeasured` |
+| The outcome is not `Inconclusive` | `Inconclusive` |
+| The episode is not too long to be compared with what the score does by itself | `HorizonMismatch` |
+| It is not the continuation of an episode that reached its maximum length | `Continuation` |
+| No earlier decision was still working in the moment before it | `ContaminatedBaseline` |
+| Cleanliness reaches `MinCleanliness` | `LowCleanliness` |
+| At least 3 samples before the decision (`MinBaselineSamples`) | `ThinBaseline` |
+| Confidence is at least 0.5 (`MinActionableConfidence`) | `LowConfidence` |
+| The rule's share of the episode's credit is at least 0.25 (`MinActionableShare`) | `LowShare` |
+| All the rule's activations in the episode were in the Director state of its first one | `MixedState` |
+| An `Effective` verdict has its expectation from controls | `NoControls` |
+
+- **Diagnostic outcome.** `DiagnosticOutcome` is what the judgement concluded before the verdict was made `Inconclusive` for a reason other than missing data (a long episode that looked `Effective`, a continuation, too little cleanliness).
+  It is the same as `Outcome` in every other case. S2 itself changes no outcome: a long episode whose rules made things worse is still `Counterproductive`, only not actionable.
+- **Effective without controls.** The expectation was guessed (trend, level), not observed. The verdict is still reported, but its confidence is at most 0.6 (`EffectiveWithoutControlsMaxConfidence`) and it is not actionable: it cannot, for example, take a rule out of low trust.
+  A harmful or useless verdict does not need controls to be believed, and can be actionable.
+- **Director state of a rule.** In an episode the reference state of a rule is the one of **its own first activation** (not the episode's first decision), and it is what the verdict's `Decision.DirectorState` says. `ActivationsInReferenceState`
+  says how many of its activations were there, and `ActivationsByDirectorState` keeps the whole distribution (index `(int)state + 1`, index 0 is Director off; null when episodes are off).
+- With `DebugMode` the log of each verdict says whether it is actionable and why not.
+
+What this changes for the learner, in the synthetic runs (see the report of the step): verdicts the learner can act on are a minority, and almost none without controls. That is on purpose: the system learns less, from fewer verdicts, and the ones it rejects stay visible.

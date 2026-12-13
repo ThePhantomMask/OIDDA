@@ -77,6 +77,38 @@ public enum DecisionOutcome
 }
 
 /// <summary>
+/// Why a verdict is not <see cref="DecisionEvaluation.IsActionable"/>: it may be reported and logged, but it cannot change a strategy.
+/// A verdict can have several reasons.
+/// </summary>
+[System.Flags]
+public enum NotActionableReason
+{
+    None = 0,
+    /// <summary> No measurement of what the score did (see <see cref="MeasurementStatus"/>). </summary>
+    NotMeasured = 1,
+    /// <summary> The outcome is <see cref="DecisionOutcome.Inconclusive"/>. </summary>
+    Inconclusive = 2,
+    /// <summary> An episode too long to be compared with what the score does by itself (<see cref="AttributionConfounds.HorizonMismatch"/>). </summary>
+    HorizonMismatch = 4,
+    /// <summary> A continuation of an episode that reached its maximum length: it describes, it does not judge. </summary>
+    Continuation = 8,
+    /// <summary> Decisions of earlier cycles were still working in the moment before this one (the baseline is not clean). </summary>
+    ContaminatedBaseline = 16,
+    /// <summary> Cleanliness under the minimum of the attribution options. </summary>
+    LowCleanliness = 32,
+    /// <summary> Fewer than <c>MinBaselineSamples</c> samples before the decision. </summary>
+    ThinBaseline = 64,
+    /// <summary> Confidence under <c>MinActionableConfidence</c>. </summary>
+    LowConfidence = 128,
+    /// <summary> The rule's share of the episode's credit is under <c>MinActionableShare</c>. </summary>
+    LowShare = 256,
+    /// <summary> The rule's activations in the episode were not all in the Director state of its first one. </summary>
+    MixedState = 512,
+    /// <summary> It would be Effective, but the expectation did not come from controls: what the score does by itself was guessed, not observed. </summary>
+    NoControls = 1024
+}
+
+/// <summary>
 /// Whether a verdict holds a measurement of what the score did.
 /// </summary>
 public enum MeasurementStatus
