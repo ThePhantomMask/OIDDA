@@ -100,6 +100,10 @@ public class OIDDAPlugin : GamePlugin
             return;
         }
 
+        // One OIDDAManager for each scene: with more, the plugin uses only the one found first and the others would never be connected.
+        if (Level.GetScripts<OIDDAManager>(currentscene).Length > 1)
+            Debug.LogWarning($"[OIDDA] Scene '{currentscene.Name}' has more than one OIDDAManager. Only one is used: remove the others.");
+
         int currentIndex = FindIndex(currentscene);
         if (currentIndex < 0) return;
 
