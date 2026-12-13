@@ -177,6 +177,26 @@ public readonly struct DecisionEvaluation
     public readonly int DistinctRuleCount;
     /// <summary> Samples of the score in the moment before the decision. </summary>
     public readonly int BaselineSamples;
+    /// <summary>
+    /// Whether <see cref="Effect"/>, <see cref="DistanceAfter"/>, <see cref="BaseScoreAfter"/>, <see cref="ObservedChange"/> and <see cref="AttributedEffect"/> are
+    /// measurements. When it is not <see cref="MeasurementStatus.Valid"/> they are NaN, never a number that looks like one.
+    /// </summary>
+    public readonly MeasurementStatus Measurement;
+    /// <summary> Samples of the score in the judged part of the window. </summary>
+    public readonly int JudgedSamples;
+    /// <summary> How many samples that part should have had (one every sample interval). </summary>
+    public readonly float ExpectedSamples;
+    /// <summary> What <see cref="BaseScoreAfter"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticScoreAfter;
+    /// <summary> What <see cref="ObservedChange"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticObservedChange;
+    /// <summary> What <see cref="Effect"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticEffect;
+    /// <summary> What <see cref="AttributedEffect"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticAttributedEffect;
+
+    /// <summary> The numbers describing what the score did are measurements (not NaN, not for diagnosis only). </summary>
+    public bool IsMeasured => Measurement == MeasurementStatus.Valid;
 
     /// <summary> See <see cref="AttributionConfounds.HorizonMismatch"/>. </summary>
     public bool HorizonMismatch => (Confounds & AttributionConfounds.HorizonMismatch) != 0;
@@ -189,7 +209,9 @@ public readonly struct DecisionEvaluation
         float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None,
         float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None, int controlCount = 0,
         int episodeId = -1, int episodeDecisionCount = 1, float episodeSeconds = 0f, int continuationOf = -1, int activationCount = 1, float creditShare = 1f,
-        int episodeRootId = -1, int segmentIndex = 0, int distinctRuleCount = 1, int baselineSamples = 0)
+        int episodeRootId = -1, int segmentIndex = 0, int distinctRuleCount = 1, int baselineSamples = 0,
+        MeasurementStatus measurement = MeasurementStatus.Valid, int judgedSamples = 0, float expectedSamples = 0f,
+        float diagnosticScoreAfter = float.NaN, float diagnosticObservedChange = float.NaN, float diagnosticEffect = float.NaN, float diagnosticAttributedEffect = float.NaN)
     {
         Decision = decision;
         Outcome = outcome;
@@ -220,6 +242,13 @@ public readonly struct DecisionEvaluation
         SegmentIndex = segmentIndex;
         DistinctRuleCount = distinctRuleCount;
         BaselineSamples = baselineSamples;
+        Measurement = measurement;
+        JudgedSamples = judgedSamples;
+        ExpectedSamples = expectedSamples;
+        DiagnosticScoreAfter = diagnosticScoreAfter;
+        DiagnosticObservedChange = diagnosticObservedChange;
+        DiagnosticEffect = diagnosticEffect;
+        DiagnosticAttributedEffect = diagnosticAttributedEffect;
     }
 }
 

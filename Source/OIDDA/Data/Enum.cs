@@ -77,6 +77,19 @@ public enum DecisionOutcome
 }
 
 /// <summary>
+/// Whether a verdict holds a measurement of what the score did.
+/// </summary>
+public enum MeasurementStatus
+{
+    /// <summary> Enough of the window was seen: the numbers describing what the score did are measurements. </summary>
+    Valid,
+    /// <summary> Some samples were seen, too few or too sparse to measure anything. What they said is only in the <c>Diagnostic*</c> fields. </summary>
+    Insufficient,
+    /// <summary> Nothing was seen (no sample in the window, or the observation was interrupted). There are no numbers. </summary>
+    None
+}
+
+/// <summary>
 /// Things other than the decision that may have moved the score, found while it was being watched.
 /// </summary>
 [System.Flags]

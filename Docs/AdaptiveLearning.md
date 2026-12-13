@@ -318,8 +318,13 @@ the identity of an episode can be followed.
 
 - **Enough data.** A verdict needs, in the time it judges (the second half of the window, or the last half window for an episode cut at its maximum length), **at least three samples
   and at least half of those expected there** (one every second). Three samples taken over a long time do not count: the time judged is the interval, however long it is.
-  Without them the verdict is `Inconclusive` with the flag `InsufficientData`, confidence 0, and nothing reported as measured. This applies when attribution is on; without it a window with
+  Without them the verdict is `Inconclusive` with the flag `InsufficientData`, confidence 0, and **not a measurement** (see below). This applies when attribution is on; without it a window with
   no samples is dropped, as it always was. (In the review an episode left open while updates stopped for 500 s was judged on samples taken 500 s later, as `Effective` with confidence 1.)
+- **A verdict that is not a measurement.** `DecisionEvaluation.Measurement` says whether the numbers describing what the score did can be trusted: `Valid`; `Insufficient` (some samples were seen, too few or too sparse,
+  or a cut verdict that watched too little); `None` (no sample in the window, or the observation was interrupted). When it is not `Valid`, `Effect`, `ObservedChange`, `ExpectedChange`, `AttributedEffect`, `BaseScoreAfter` and
+  `DistanceAfter` are **NaN**, not a number that looks like one, and `VariablesUsed` is 0. `IsMeasured` is the shortcut. What the few samples said is kept for diagnosis only, in `DiagnosticScoreAfter`,
+  `DiagnosticObservedChange`, `DiagnosticEffect` and `DiagnosticAttributedEffect` (NaN unless `Measurement` is `Insufficient`). `JudgedSamples` and `ExpectedSamples` say how many samples there were and how many there should
+  have been. `DistanceBefore` (the situation the decision was made in) is still reported. The learner already ignores an `Inconclusive` verdict; a consumer that reads the numbers must check `IsMeasured` first.
 - **Cut verdicts need time.** A verdict cut short by a newer decision (a change of direction, or another decision) must have watched at least 10 s after the last decision
   (`MinPartialObservationSeconds`), else it is `Inconclusive` with `InsufficientData`. 10 s is a floor against verdicts made from one or two samples. Raising it does not help the learning: a cut that comes
   20 to 30 s after the last decision is usually a real overshoot (the rules pushed the score through the band and the opposite rule had to fire), and that is evidence worth keeping.

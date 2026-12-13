@@ -60,7 +60,9 @@ public class OutcomeEvaluator
     {
         public DecisionOutcome Outcome;
         public float Effect, DistanceBefore, DistanceAfter, ScoreAfter, End, Observed, Expected, EffectScore, Confidence, Cleanliness;
-        public int Used, Simultaneous, ControlCount, BaselineSamples;
+        public int Used, Simultaneous, ControlCount, BaselineSamples, JudgedSamples;
+        public float ExpectedSamples, DiagScoreAfter, DiagObserved, DiagEffect, DiagAttributed; // only read when Measurement is Insufficient
+        public MeasurementStatus Measurement;
         public bool Partial;
         public BaselineSource Source;
         public AttributionConfounds Confounds;
@@ -543,6 +545,12 @@ public class OutcomeEvaluator
         else if (distanceAfter > _minChange) outcome = DecisionOutcome.Ineffective;
         else outcome = DecisionOutcome.Neutral;
 
+        // What the score did, as a measurement. An insufficient verdict replaces these with NaN (see below).
+        var measurement = MeasurementStatus.Valid;
+        float diagScoreAfter = float.NaN, diagObserved = float.NaN, diagEffect = float.NaN, diagAttributed = float.NaN;
+        var rawObserved = scoreCount == 0 ? 0f : attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore;
+        var rawExpected = scoreCount == 0 || !attributed ? 0f : attribution.ExpectedChange;
+
         // What else could have moved the score. Only with attribution: without it a decision is judged as it always was.
         float cleanliness = 1f, confidence = 1f;
         int simultaneous = 1;
@@ -608,29 +616,40 @@ public class OutcomeEvaluator
                 InsufficientCount++;
                 confidence = 0f;
                 outcome = DecisionOutcome.Inconclusive;
-                if (scoreCount == 0)
+
+                // Not a measurement: what the samples said stays only in the diagnostic fields, and the fields a consumer reads are NaN.
+                measurement = scoreCount > 0 ? MeasurementStatus.Insufficient : MeasurementStatus.None;
+                if (scoreCount > 0)
                 {
-                    // There is nothing to say about what the score did: what is reported is not a measurement.
-                    effect = 0f;
-                    effectScore = 0f;
-                    distanceAfter = distanceBefore;
-                    scoreAfter = p.Pre.HasBaseline ? attribution.BeforeLevel : p.Record.BaseScore;
+                    diagScoreAfter = scoreAfter;
+                    diagObserved = rawObserved;
+                    diagEffect = effect;
+                    diagAttributed = effectScore;
                 }
+
+                effect = float.NaN;
+                effectScore = float.NaN;
+                distanceAfter = float.NaN;
+                scoreAfter = float.NaN;
+                rawObserved = float.NaN;
+                rawExpected = float.NaN;
+                used = 0;
             }
         }
 
-        var measured = scoreCount > 0;
         Emit(p, new Verdict
         {
             Outcome = outcome, Effect = effect, DistanceBefore = distanceBefore, DistanceAfter = distanceAfter, ScoreAfter = scoreAfter, Used = used,
-            Partial = partial, End = end,
-            Observed = !measured ? 0f : attributed ? attribution.ObservedChange : scoreAfter - p.Record.BaseScore,
-            Expected = !measured || !attributed ? 0f : attribution.ExpectedChange,
+            Partial = partial, End = end, Observed = rawObserved, Expected = rawExpected,
             EffectScore = effectScore, Confidence = confidence, Source = attributed ? attribution.Source : BaselineSource.None,
             Cleanliness = cleanliness, Simultaneous = simultaneous, Confounds = confounds, ControlCount = controls.Has ? controls.Count : 0,
-            BaselineSamples = p.Pre.Count
+            BaselineSamples = p.Pre.Count, JudgedSamples = scoreCount, ExpectedSamples = expectedSamples, Measurement = measurement,
+            DiagScoreAfter = diagScoreAfter, DiagObserved = diagObserved, DiagEffect = diagEffect, DiagAttributed = diagAttributed
         });
     }
+
+    // The raw numbers of an insufficient verdict are kept for diagnosis; any other verdict has none.
+    static float Diag(in Verdict v, float value) => v.Measurement == MeasurementStatus.Insufficient ? value : float.NaN;
 
     // Builds the verdicts of a decision on its own (one) or of an episode (one for each rule).
     void Emit(Pending p, in Verdict v)
@@ -639,7 +658,10 @@ public class OutcomeEvaluator
         {
             _results.Add(new DecisionEvaluation(p.Record, v.Outcome, v.Effect, v.DistanceBefore, v.DistanceAfter, v.ScoreAfter, v.Used,
                 v.Partial, v.Partial ? PartialWeight : 1f, v.End, v.Observed, v.Expected, v.EffectScore, v.Confidence, v.Source,
-                v.Cleanliness, v.Simultaneous, v.Confounds, v.ControlCount, baselineSamples: v.BaselineSamples));
+                v.Cleanliness, v.Simultaneous, v.Confounds, v.ControlCount, baselineSamples: v.BaselineSamples,
+                measurement: v.Measurement, judgedSamples: v.JudgedSamples, expectedSamples: v.ExpectedSamples,
+                diagnosticScoreAfter: Diag(v, v.DiagScoreAfter), diagnosticObservedChange: Diag(v, v.DiagObserved), diagnosticEffect: Diag(v, v.DiagEffect),
+                diagnosticAttributedEffect: Diag(v, v.DiagAttributed)));
             return;
         }
 
@@ -658,7 +680,8 @@ public class OutcomeEvaluator
             _results.Add(new DecisionEvaluation(record, v.Outcome, v.Effect, v.DistanceBefore, v.DistanceAfter, v.ScoreAfter, v.Used,
                 v.Partial, (v.Partial ? PartialWeight : 1f) * share, v.End, v.Observed, v.Expected, v.EffectScore, v.Confidence, v.Source,
                 v.Cleanliness, 1, v.Confounds, v.ControlCount, p.EpisodeId, p.DecisionCount, p.LastTime - p.Start, p.ContinuationOf, a.Count, share,
-                p.RootId, p.Segment, p.Rules.Count, v.BaselineSamples));
+                p.RootId, p.Segment, p.Rules.Count, v.BaselineSamples,
+                v.Measurement, v.JudgedSamples, v.ExpectedSamples, Diag(v, v.DiagScoreAfter), Diag(v, v.DiagObserved), Diag(v, v.DiagEffect), Diag(v, v.DiagAttributed)));
         }
     }
 
@@ -681,7 +704,9 @@ public class OutcomeEvaluator
         Emit(p, new Verdict
         {
             Outcome = DecisionOutcome.Inconclusive, End = Math.Max(p.LastTime, _lastSampleTime), Confidence = 0f, Cleanliness = 1f, Simultaneous = 1,
-            Confounds = AttributionConfounds.Interrupted, ScoreAfter = p.Record.BaseScore, Source = BaselineSource.None, BaselineSamples = p.Pre.Count
+            Confounds = AttributionConfounds.Interrupted, Source = BaselineSource.None, BaselineSamples = p.Pre.Count, Measurement = MeasurementStatus.None,
+            // Nothing was judged: no number about what the score did.
+            Effect = float.NaN, DistanceAfter = float.NaN, ScoreAfter = float.NaN, Observed = float.NaN, Expected = float.NaN, EffectScore = float.NaN
         });
     }
 
