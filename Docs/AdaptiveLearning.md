@@ -81,7 +81,7 @@ change, and `OutcomeFullChange` is the change that counts as a complete success.
 var verdicts = new List<DecisionEvaluation>();
 ORS.Instance.GetEvaluationHistory(verdicts);   // oldest first
 int count = ORS.Instance.EvaluationCount;
-ORS.Instance.OnDecisionEvaluated += e => { /* e.Outcome, e.Decision.RuleName, e.Effect... */ };
+ORS.Instance.OnDecisionEvaluated += e => { /* e.Outcome, e.Decision.RuleName, and e.Effect only if e.IsMeasured (else NaN) */ };
 ```
 
 The verdicts share the size of the decision log (`DecisionLogSize`). With `DebugMode` on, each verdict is written to the log.
@@ -172,6 +172,7 @@ there is data to set them from (periods without a decision to learn the natural 
 ```csharp
 ORS.Instance.OnDecisionEvaluated += e =>
 {
+    if (!e.IsMeasured) return;   // not a measurement: the numbers below are NaN (see "Stabilising episodes")
     // e.AttributedEffect, e.ObservedChange, e.ExpectedChange, e.Confidence, e.BaselineSource
 };
 ```
@@ -325,6 +326,9 @@ the identity of an episode can be followed.
   `DistanceAfter` are **NaN**, not a number that looks like one, and `VariablesUsed` is 0. `IsMeasured` is the shortcut. What the few samples said is kept for diagnosis only, in `DiagnosticScoreAfter`,
   `DiagnosticObservedChange`, `DiagnosticEffect` and `DiagnosticAttributedEffect` (NaN unless `Measurement` is `Insufficient`). `JudgedSamples` and `ExpectedSamples` say how many samples there were and how many there should
   have been. `DistanceBefore` (the situation the decision was made in) is still reported. The learner already ignores an `Inconclusive` verdict; a consumer that reads the numbers must check `IsMeasured` first.
+  What a consumer can rely on: a verdict that is not measured is always `Inconclusive` with confidence 0 and a flag that says why (`InsufficientData` or `Interrupted`), so a filter on the outcome or on the
+  confidence is enough; `Confidence`, `Weight`, `Cleanliness`, `DistanceBefore` and `EvaluatedAt` are never NaN. An average, a sum or a chart of `Effect` that does not skip them becomes NaN with the first one.
+  The learner checks `IsMeasured` itself and learns nothing from such a verdict.
 - **Cut verdicts need time.** A verdict cut short by a newer decision (a change of direction, or another decision) must have watched at least 10 s after the last decision
   (`MinPartialObservationSeconds`), else it is `Inconclusive` with `InsufficientData`. 10 s is a floor against verdicts made from one or two samples. Raising it does not help the learning: a cut that comes
   20 to 30 s after the last decision is usually a real overshoot (the rules pushed the score through the band and the opposite rule had to fire), and that is evidence worth keeping.
