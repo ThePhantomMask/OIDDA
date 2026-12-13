@@ -184,6 +184,32 @@ public enum StrategyChange
 }
 
 /// <summary>
+/// When a single counterproductive verdict may change the strategy of a rule without a second, independent one (step S3).
+/// Every mode keeps the other rules of the learning: only actionable verdicts count, 60 seconds between changes, late verdicts are ignored.
+/// A verdict that is not measured or not actionable is never strong, whatever the mode.
+/// </summary>
+public enum CounterproductivePolicy
+{
+    /// <summary>
+    /// The default, and exactly what step S3 delivered: a verdict with confidence of at least 0.8, cleanliness 1 and at least half of the credit changes the strategy alone.
+    /// The value of <see cref="LearningSettings.ExceptionConfidence"/> is not used.
+    /// </summary>
+    Standard = 0,
+    /// <summary> No exception: a counterproductive verdict needs a second independent verdict, like every other. More prudent, but it reacts later than <see cref="Standard"/>. </summary>
+    Conservative = 1,
+    /// <summary>
+    /// As <see cref="Standard"/> (confidence 0.8, cleanliness 1, half of the credit), but only when the baseline of the verdict comes from controls.
+    /// Without controls (attribution off, <c>MinControls</c> 0, rules that never stop firing) it acts as <see cref="Conservative"/>.
+    /// </summary>
+    ControlsRequired = 2,
+    /// <summary>
+    /// As <see cref="Standard"/>, but with the confidence of <see cref="LearningSettings.ExceptionConfidence"/> (0.9 by default) instead of 0.8.
+    /// With the value 0.8 it is the same as <see cref="Standard"/>; below 0.8 it reacts to less evidence than <see cref="Standard"/> does.
+    /// </summary>
+    HighConfidenceException = 3
+}
+
+/// <summary>
 /// What the change expected without a decision was worked out from.
 /// </summary>
 public enum BaselineSource

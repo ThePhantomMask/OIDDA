@@ -51,6 +51,11 @@ public sealed class AdaptiveLearner
 
     const float Epsilon = 1e-4f;
 
+    /// <summary> Lowest confidence an exception can ask for: a verdict below it is not actionable anyway. </summary>
+    public const float MinExceptionConfidence = 0.5f;
+    /// <summary> Confidence <see cref="CounterproductivePolicy.HighConfidenceException"/> asks for unless it is set otherwise. </summary>
+    public const float DefaultExceptionConfidence = 0.9f;
+
     // Step S3: a strategy changes only with evidence that the change comes from the decision itself.
     /// <summary> A verdict judges the strength in force only if the strength it was made with is this close (as a fraction) to the one in force now. </summary>
     const float LateTolerance = 0.1f;
@@ -63,7 +68,28 @@ public sealed class AdaptiveLearner
 
     float _minEvidence = 3f, _minStrength = 0.25f, _maxStrength = 2f, _escalation = 1.5f, _retreat = 0.5f, _maxCooldownFactor = 4f, _halfLife = 600f;
 
+    CounterproductivePolicy _policy = CounterproductivePolicy.Standard;
+    float _exceptionConfidence = DefaultExceptionConfidence;
+    int _exceptionChanges;
+    bool _lastWasException;
+
     readonly Dictionary<long, Bucket> _buckets = new();
+
+    /// <summary>
+    /// Strategy changes made since the last <see cref="Clear"/> by a single strong counterproductive verdict, without a second one.
+    /// It only counts when the exception really changed the strength, the cooldown or the trust of a rule.
+    /// </summary>
+    public int ExceptionChanges => _exceptionChanges;
+
+    /// <summary> True when the last call of <see cref="Learn"/> changed the strategy by the exception ("alone"), false when it was confirmed by a second verdict or changed nothing. </summary>
+    public bool LastChangeWasException => _lastWasException;
+
+    /// <summary> The confidence <see cref="CounterproductivePolicy.HighConfidenceException"/> works with, after the limits: the one value every caller gets. </summary>
+    public float ExceptionConfidence => _exceptionConfidence;
+
+    /// <summary> Puts a confidence for the exception in its limits (0.5 to 1; anything that is not a number is the default). </summary>
+    public static float NormalizeExceptionConfidence(float confidence) =>
+        float.IsNaN(confidence) ? DefaultExceptionConfidence : Math.Clamp(confidence, MinExceptionConfidence, 1f);
 
     /// <summary> Number of situations that have a record. </summary>
     public int BucketCount => _buckets.Count;
@@ -78,8 +104,11 @@ public sealed class AdaptiveLearner
     /// <param name="retreatFactor">Multiplier of the strength after a counterproductive verdict (under 1).</param>
     /// <param name="maxCooldownFactor">Longest cooldown of a rule that has low trust, as a multiple of the normal one (1 or more).</param>
     /// <param name="halfLifeSeconds">Seconds after which what was learned counts half. 0 or less: it never fades.</param>
+    /// <param name="policy">When one counterproductive verdict may change the strategy alone. A value that is not in the enum is <see cref="CounterproductivePolicy.Standard"/>.</param>
+    /// <param name="exceptionConfidence">Confidence <see cref="CounterproductivePolicy.HighConfidenceException"/> asks for (limited to 0.5 to 1). The other policies do not use it.</param>
     public void Configure(int minSamples = 3, float minStrength = 0.25f, float maxStrength = 2f, float escalationFactor = 1.5f,
-        float retreatFactor = 0.5f, float maxCooldownFactor = 4f, float halfLifeSeconds = 600f)
+        float retreatFactor = 0.5f, float maxCooldownFactor = 4f, float halfLifeSeconds = 600f,
+        CounterproductivePolicy policy = CounterproductivePolicy.Standard, float exceptionConfidence = DefaultExceptionConfidence)
     {
         _minEvidence = Math.Max(0, minSamples);
         _minStrength = Math.Clamp(minStrength, 0.01f, 1f);
@@ -88,11 +117,18 @@ public sealed class AdaptiveLearner
         _retreat = Math.Clamp(retreatFactor, 0.01f, 0.99f);
         _maxCooldownFactor = Math.Max(1f, maxCooldownFactor);
         _halfLife = halfLifeSeconds;
+        _policy = Enum.IsDefined(typeof(CounterproductivePolicy), policy) ? policy : CounterproductivePolicy.Standard;
+        _exceptionConfidence = NormalizeExceptionConfidence(exceptionConfidence);
         Clear();
     }
 
-    /// <summary> Forgets everything that was learned. </summary>
-    public void Clear() => _buckets.Clear();
+    /// <summary> Forgets everything that was learned, and the count of <see cref="ExceptionChanges"/>. </summary>
+    public void Clear()
+    {
+        _buckets.Clear();
+        _exceptionChanges = 0;
+        _lastWasException = false;
+    }
 
     /// <summary>
     /// How strongly the rule should act now, as a multiple of its normal strength: 1 when nothing was learned.
@@ -138,6 +174,8 @@ public sealed class AdaptiveLearner
     /// <returns>The change of strategy it caused, if any.</returns>
     public StrategyChange Learn(in DecisionEvaluation evaluation)
     {
+        _lastWasException = false;
+
         // Too overlapped to tell what it caused: nothing to learn, and no record of it.
         if (evaluation.Outcome == DecisionOutcome.Inconclusive) return StrategyChange.None;
 
@@ -213,7 +251,7 @@ public sealed class AdaptiveLearner
             {
                 b.Ineffective++;
                 if (evaluation.IsPartial || b.Seen < _minEvidence) return StrategyChange.None;
-                if (!Confirmed(b, evaluation)) return StrategyChange.None;
+                if (!Confirmed(b, evaluation, out _)) return StrategyChange.None;
 
                 if (b.LowTrust)
                 {
@@ -237,26 +275,41 @@ public sealed class AdaptiveLearner
             default:
             {
                 b.Counterproductive++;
-                if (!Confirmed(b, evaluation)) return StrategyChange.None;
+                if (!Confirmed(b, evaluation, out var alone)) return StrategyChange.None;
 
+                var strength0 = b.Strength;
+                var cooldown0 = b.CooldownFactor;
+                var low0 = b.LowTrust;
                 b.LastChange = now;
+                StrategyChange result;
+
                 if (b.LowTrust)
                 {
                     b.CooldownFactor = Math.Min(_maxCooldownFactor, b.CooldownFactor * 2f);
                     b.Strength = _minStrength;
-                    return StrategyChange.None;
+                    result = StrategyChange.None;
                 }
-
-                // Harm needs no minimum of evidence, and a partial window is enough: but it must be confirmed (see Confirmed).
-                if (applied > _minStrength + Epsilon)
+                else if (applied > _minStrength + Epsilon)
                 {
+                    // Harm needs no minimum of evidence, and a partial window is enough: but it must be confirmed (see Confirmed).
                     b.Strength = Math.Max(_minStrength, applied * _retreat);
-                    return StrategyChange.Retreated;
+                    result = StrategyChange.Retreated;
+                }
+                else
+                {
+                    // Harmful even at the minimum strength: try it now and then, and cautiously.
+                    EnterLowTrust(b, _minStrength);
+                    result = StrategyChange.LowTrust;
                 }
 
-                // Harmful even at the minimum strength: try it now and then, and cautiously.
-                EnterLowTrust(b, _minStrength);
-                return StrategyChange.LowTrust;
+                // Counted only when the exception really changed something, not when a strong verdict was merely recognised.
+                if (alone && (result != StrategyChange.None || b.Strength != strength0 || b.CooldownFactor != cooldown0 || b.LowTrust != low0))
+                {
+                    _exceptionChanges++;
+                    _lastWasException = true;
+                }
+
+                return result;
             }
         }
     }
@@ -290,6 +343,34 @@ public sealed class AdaptiveLearner
         });
     }
 
+    /// <summary>
+    /// Tells if this verdict is strong enough, under the policy, to change the strategy without a second one. Nothing here looks at or changes the diagnostic outcome:
+    /// it only decides what the learner does with a verdict the evaluator already made.
+    /// </summary>
+    bool AllowsException(in DecisionEvaluation e)
+    {
+        // Only a measured, actionable Counterproductive verdict can be strong. Checked here again, on the fields themselves, so that an evaluation put together
+        // by hand with fields that disagree (actionable, but with reasons; or not measured) is never taken as strong.
+        if (e.Outcome != DecisionOutcome.Counterproductive) return false;
+        if (e.Measurement != MeasurementStatus.Valid || !e.IsActionable || e.NotActionable != NotActionableReason.None) return false;
+
+        switch (_policy)
+        {
+            case CounterproductivePolicy.Conservative:
+                return false;
+            case CounterproductivePolicy.ControlsRequired:
+                // Controls: the evaluator only uses them when there are at least MinControls of the same situation, as long as the window; ControlCount > 0 says it again.
+                return e.BaselineSource == BaselineSource.Controls && e.ControlCount > 0 && IsStrong(e, StrongConfidence);
+            case CounterproductivePolicy.HighConfidenceException:
+                return IsStrong(e, _exceptionConfidence);
+            default:
+                return IsStrong(e, StrongConfidence);
+        }
+    }
+
+    static bool IsStrong(in DecisionEvaluation e, float confidence) =>
+        e.Confidence >= confidence && e.Cleanliness >= StrongCleanliness - Epsilon && e.CreditShare >= StrongShare;
+
     static bool NearStrength(float applied, float current) => Math.Abs(applied - current) <= LateTolerance * Math.Max(current, Epsilon) + Epsilon;
 
     /// <summary>
@@ -298,16 +379,16 @@ public sealed class AdaptiveLearner
     /// (its decision came after the window of the first one was judged, and the first is not older than the half-life), or a strong Counterproductive verdict alone.
     /// The first verdict, when it does not suffice, waits as evidence.
     /// </summary>
-    bool Confirmed(Bucket b, in DecisionEvaluation e)
+    bool Confirmed(Bucket b, in DecisionEvaluation e, out bool alone)
     {
+        alone = false;
         var now = e.EvaluatedAt;
         if (now - b.LastChange < MinChangeInterval) return false;
 
-        var strong = e.Outcome == DecisionOutcome.Counterproductive && e.Confidence >= StrongConfidence
-            && e.Cleanliness >= StrongCleanliness - Epsilon && e.CreditShare >= StrongShare;
-        if (strong)
+        if (AllowsException(e))
         {
             b.PendingKind = DecisionOutcome.Inconclusive;
+            alone = true;
             return true;
         }
 

@@ -120,6 +120,8 @@ and the Director state. A rule can work in one situation and not in another.
 | `EscalationFactor` / `RetreatFactor` | 1.5 / 0.5 | Change of strength after an ineffective / counterproductive verdict. |
 | `MaxCooldownFactor` | 4 | Longest cooldown of a rule with low trust (1: never fires less often). |
 | `HalfLifeSeconds` | 600 | Seconds after which what was learned counts half (0: never fades). |
+| `CounterproductivePolicy` | `Standard` | When one counterproductive verdict may change a strategy alone (step S3, see below). |
+| `ExceptionConfidence` | 0.9 | Confidence `HighConfidenceException` asks for (0.5 to 1). Only that mode reads it. |
 
 ```csharp
 var trust = new List<RuleTrust>();
@@ -393,7 +395,7 @@ The rules below apply to every verdict that changes strength, cooldown or trust.
 | Only actionable verdicts | As in S2: a verdict that is not actionable is not counted at all. |
 | No late verdicts | A verdict counts only if the strength its decision was made with is within 10% of the strength the situation had when the decision was made, with the fading worked out to that moment. If the strategy was changed after the decision, the verdict judges a strength that is no longer in force: it is ignored (not counted, no change). |
 | Two verdicts | A change of strength, a longer cooldown in low trust, or entering low trust needs a second verdict of the **same kind** (Ineffective with Ineffective, Counterproductive with Counterproductive) from an **independent observation**: its decision was made after the window of the first had been judged, so the two do not share the same data. An `Effective` verdict between them clears the first. A waiting verdict older than `HalfLifeSeconds` is forgotten. A verdict that overlaps the one that waits does not replace it. |
-| Strong harm alone | A Counterproductive verdict with confidence of at least 0.8, cleanliness 1 and at least half of the credit (`CreditShare` 0.5) is enough alone, even if partial. Ineffective has no such exception. |
+| Strong harm alone | A Counterproductive verdict with confidence of at least 0.8, cleanliness 1 and at least half of the credit (`CreditShare` 0.5) is enough alone, even if partial. Ineffective has no such exception. This is the `Standard` policy; see `CounterproductivePolicy` below. |
 | 60 seconds | At least 60 s from the last change in the same situation, also for the strong verdict. A verdict inside the interval still counts as evidence, it only does not change anything. |
 | Low trust expires | Low trust ends when what was learned has faded below 5% (about 2,600 s with the default half-life). With no fading (`HalfLifeSeconds` 0) it never ends. |
 
@@ -403,3 +405,24 @@ Effects to know:
 - The first Counterproductive verdict of a weak confidence no longer weakens a rule at once. With attribution off every verdict has confidence 1, cleanliness 1 and the whole credit, so a Counterproductive verdict is always strong and still acts alone; what changes there is the 60 s, the late verdicts, and that Ineffective needs two verdicts.
 - With attribution on, the strong exception is the usual path of a Counterproductive verdict in `A3` (episodes off); with episodes (`E1`) strong verdicts are rare and the rule needs two.
 - Effective verdicts still need controls to be actionable (S2). S3 does not change that.
+
+### Counterproductive policy (`CounterproductivePolicy`)
+
+The exception for a strong Counterproductive verdict is a choice of the learning, not of the evaluation: it never changes the verdict, its `DiagnosticOutcome` or whether it is actionable.
+It only applies to a verdict that is measured (`Measurement` is `Valid`), actionable and has no reason in `NotActionable`; this is checked again in the learner on those fields, so an evaluation
+put together by hand with fields that disagree is never taken as strong. Every mode keeps the 60 seconds, the late verdicts and the rest of S3.
+
+| Mode | Alone when | Reacts |
+| --- | --- | --- |
+| `Standard` (default, value 0) | confidence >= 0.8, cleanliness 1, credit share >= 0.5. Exactly step S3 as delivered. `ExceptionConfidence` is not used | as before |
+| `Conservative` | never: a Counterproductive verdict needs a second independent one, like every other | later, with fewer false retreats |
+| `ControlsRequired` | as `Standard`, and the baseline of the verdict comes from controls (`BaselineSource.Controls`, with `ControlCount` above 0) | like `Conservative` where there are no controls: attribution off, `MinControls` 0, rules that keep firing |
+| `HighConfidenceException` | as `Standard`, with confidence >= `ExceptionConfidence` (0.9 by default, kept between 0.5 and 1) | with 0.8 it is `Standard`; below 0.8 it accepts less evidence than `Standard` |
+
+- `Conservative`, `ControlsRequired` and `HighConfidenceException` with 0.8 or more are never more permissive than `Standard`.
+- **`Conservative` is more prudent but is a change of behaviour**: where `Standard` retreats a rule with one strong verdict, `Conservative` waits for a second one. In the synthetic runs a harmful rule was weakened after a median of about 10 s with `Standard` and about 486 s with `Conservative`.
+- Controls: `BaselineSource.Controls` means that at least `MinControls` controls of the same situation (Director state, side of the band, score rising, flat or falling) exist, each as long as the observation window.
+  Their age only weighs them (they fade with the half-life); they are not dropped. When fewer than `MinControls` come from the same distance from the band, those of the whole situation are used.
+- With attribution off, confidence, cleanliness and credit share are always 1: `Standard` and `HighConfidenceException` act on every Counterproductive verdict, `Conservative` and `ControlsRequired` do not.
+- `AdaptiveLearner.ExceptionChanges` counts the changes of strategy made by the exception, only when it really changed a strength, a cooldown or the trust of a rule (not when a strong verdict was only recognised, or came in the 60 seconds).
+  `Clear()` resets it. `LastChangeWasException` tells about the last `Learn`. With `DebugMode` each logged change says `alone` or `confirmed`.

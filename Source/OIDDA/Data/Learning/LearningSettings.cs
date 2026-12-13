@@ -57,6 +57,18 @@ public class LearningSettings
     [Range(0f, 7200f)]
     public float HalfLifeSeconds = 600f;
 
+    [Tooltip("When one counterproductive verdict may change the strategy of a rule alone, without a second independent verdict. " +
+             "Standard (default): confidence of at least 0.8, cleanliness 1 and at least half of the credit. " +
+             "Conservative: never alone (more prudent, reacts later: a harmful rule can take minutes longer to be weakened). " +
+             "ControlsRequired: as Standard but only when the baseline comes from controls (same as Conservative where there are none, for instance with attribution off). " +
+             "HighConfidenceException: as Standard with the confidence of ExceptionConfidence.")]
+    public CounterproductivePolicy CounterproductivePolicy = CounterproductivePolicy.Standard;
+
+    [Tooltip("Confidence a counterproductive verdict needs to change the strategy alone with HighConfidenceException (cleanliness 1 and half of the credit are still needed). " +
+             "Only HighConfidenceException uses it. 0.8 is the same as Standard; lower values accept less evidence. Kept between 0.5 and 1.")]
+    [Range(AdaptiveLearner.MinExceptionConfidence, 1f)]
+    public float ExceptionConfidence = AdaptiveLearner.DefaultExceptionConfidence;
+
     [Tooltip("Judges a decision against what the score would have done without it (its trend and the typical level of the Director state), " +
              "not only against the score at the decision. Off: the score before and after, as it was.")]
     public bool UseAttribution = true;
