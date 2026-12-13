@@ -210,6 +210,11 @@ public readonly struct DecisionEvaluation
     public readonly bool IsActionable;
     /// <summary> Why the verdict is not actionable (<see cref="NotActionableReason.None"/> when it is). </summary>
     public readonly NotActionableReason NotActionable;
+    /// <summary>
+    /// <see cref="Confidence"/> before the limit on an Effective verdict without controls. The same as <see cref="Confidence"/> otherwise (0 when nothing was measured).
+    /// It keeps what the confounds took off (Director state, style, cleanliness) visible where the limit would flatten it.
+    /// </summary>
+    public readonly float ConfidenceBeforeCap;
     /// <summary> How many of this rule's activations in the episode were in the Director state of its first one (the one the verdict is about). 1 for a decision on its own. </summary>
     public readonly int ActivationsInReferenceState;
     /// <summary>
@@ -232,7 +237,7 @@ public readonly struct DecisionEvaluation
         MeasurementStatus measurement = MeasurementStatus.Valid, int judgedSamples = 0, float expectedSamples = 0f,
         float diagnosticScoreAfter = float.NaN, float diagnosticObservedChange = float.NaN, float diagnosticEffect = float.NaN, float diagnosticAttributedEffect = float.NaN,
         DecisionOutcome? diagnosticOutcome = null, bool isActionable = true, NotActionableReason notActionable = NotActionableReason.None,
-        int activationsInReferenceState = -1, int[] activationsByDirectorState = null)
+        int activationsInReferenceState = -1, int[] activationsByDirectorState = null, float? confidenceBeforeCap = null)
     {
         Decision = decision;
         Outcome = outcome;
@@ -275,6 +280,7 @@ public readonly struct DecisionEvaluation
         NotActionable = notActionable;
         ActivationsInReferenceState = activationsInReferenceState < 0 ? activationCount : activationsInReferenceState;
         ActivationsByDirectorState = activationsByDirectorState;
+        ConfidenceBeforeCap = confidenceBeforeCap ?? confidence;
     }
 }
 

@@ -71,6 +71,7 @@ public class OutcomeEvaluator
         public AttributionConfounds Confounds;
         public DecisionOutcome RawOutcome;
         public NotActionableReason Blocks;
+        public float ConfBeforeCap;
     }
 
     float _window = 30f, _minChange = 0.05f, _fullChange = 0.25f;
@@ -576,6 +577,7 @@ public class OutcomeEvaluator
         // What the judgement concluded, before a verdict is made inconclusive for any reason: kept for diagnosis. Why it cannot act is in <blocks>.
         var rawOutcome = outcome;
         var blocks = NotActionableReason.None;
+        var confidenceBeforeCap = float.NaN; // set where it is limited; the confidence itself when nothing limits it
 
         // What else could have moved the score. Only with attribution: without it a decision is judged as it always was.
         float cleanliness = 1f, confidence = 1f;
@@ -637,12 +639,14 @@ public class OutcomeEvaluator
             }
 
             // Effective without controls: what the score does by itself was guessed, not observed. It is reported with limited confidence and cannot act.
+            confidenceBeforeCap = confidence;
             if (outcome == DecisionOutcome.Effective && !(attributed && attribution.Source == BaselineSource.Controls))
                 confidence = Math.Min(confidence, EffectiveWithoutControlsMaxConfidence);
 
             if (insufficient)
             {
                 rawOutcome = DecisionOutcome.Inconclusive;
+                confidenceBeforeCap = 0f;
                 confounds |= AttributionConfounds.InsufficientData;
                 InsufficientCount++;
                 confidence = 0f;
@@ -687,7 +691,7 @@ public class OutcomeEvaluator
             Cleanliness = cleanliness, Simultaneous = simultaneous, Confounds = confounds, ControlCount = controls.Has ? controls.Count : 0,
             BaselineSamples = p.Pre.Count, JudgedSamples = scoreCount, ExpectedSamples = expectedSamples, Measurement = measurement,
             DiagScoreAfter = diagScoreAfter, DiagObserved = diagObserved, DiagEffect = diagEffect, DiagAttributed = diagAttributed,
-            RawOutcome = rawOutcome, Blocks = blocks
+            RawOutcome = rawOutcome, Blocks = blocks, ConfBeforeCap = float.IsNaN(confidenceBeforeCap) ? confidence : confidenceBeforeCap
         });
     }
 
@@ -705,7 +709,7 @@ public class OutcomeEvaluator
                 measurement: v.Measurement, judgedSamples: v.JudgedSamples, expectedSamples: v.ExpectedSamples,
                 diagnosticScoreAfter: Diag(v, v.DiagScoreAfter), diagnosticObservedChange: Diag(v, v.DiagObserved), diagnosticEffect: Diag(v, v.DiagEffect),
                 diagnosticAttributedEffect: Diag(v, v.DiagAttributed),
-                diagnosticOutcome: v.RawOutcome, isActionable: v.Blocks == NotActionableReason.None, notActionable: v.Blocks));
+                diagnosticOutcome: v.RawOutcome, isActionable: v.Blocks == NotActionableReason.None, notActionable: v.Blocks, confidenceBeforeCap: v.ConfBeforeCap));
             return;
         }
 
@@ -732,7 +736,7 @@ public class OutcomeEvaluator
                 v.Cleanliness, 1, v.Confounds, v.ControlCount, p.EpisodeId, p.DecisionCount, p.LastTime - p.Start, p.ContinuationOf, a.Count, share,
                 p.RootId, p.Segment, p.Rules.Count, v.BaselineSamples,
                 v.Measurement, v.JudgedSamples, v.ExpectedSamples, Diag(v, v.DiagScoreAfter), Diag(v, v.DiagObserved), Diag(v, v.DiagEffect), Diag(v, v.DiagAttributed),
-                v.RawOutcome, reasons == NotActionableReason.None, reasons, inReference, a.States));
+                v.RawOutcome, reasons == NotActionableReason.None, reasons, inReference, a.States, v.ConfBeforeCap));
         }
     }
 

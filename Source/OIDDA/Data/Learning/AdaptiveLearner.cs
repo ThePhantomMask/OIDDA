@@ -19,6 +19,9 @@ namespace OIDDA;
 /// <item>Low trust: the rule fires less often (longer cooldown) and so is only tried now and then; one effective verdict brings it back.</item>
 /// </list>
 /// A verdict whose window was cut short never makes a rule act stronger or lose trust: it can only keep or lower the strength.
+/// Step S3: only actionable verdicts count; a verdict made with a strength no longer in force (more than 10% from the current one) is ignored;
+/// a change of strength, of cooldown or of trust needs two verdicts of the same kind from independent observations (a strong Counterproductive verdict is enough alone)
+/// and 60 seconds since the last change in that situation; low trust ends when what was learned has faded below 5%.
 /// What was learned fades with time (half-life), so the strategy follows a player that changes.
 /// </remarks>
 public sealed class AdaptiveLearner
@@ -38,10 +41,25 @@ public sealed class AdaptiveLearner
         public float LastFired = float.NegativeInfinity;
         public int Effective, Neutral, Ineffective, Counterproductive;
 
+        // S3: a change of strategy waits for a second, independent verdict of the same kind (see Confirmed).
+        public DecisionOutcome PendingKind = DecisionOutcome.Inconclusive; // Inconclusive = nothing waits
+        public float PendingDecisionTime, PendingEvaluatedAt;
+        public float LastChange = float.NegativeInfinity;
+
         public float Trust => WeightSum > 0f ? 0.5f + 0.5f * Math.Clamp(ValueSum / WeightSum, -1f, 1f) : 0.5f;
     }
 
     const float Epsilon = 1e-4f;
+
+    // Step S3: a strategy changes only with evidence that the change comes from the decision itself.
+    /// <summary> A verdict judges the strength in force only if the strength it was made with is this close (as a fraction) to the one in force now. </summary>
+    const float LateTolerance = 0.1f;
+    /// <summary> Seconds between two changes of strategy in one situation. </summary>
+    const float MinChangeInterval = 60f;
+    /// <summary> Counterproductive verdicts that may change the strategy alone: confidence, cleanliness and share of the credit at least this high. </summary>
+    const float StrongConfidence = 0.8f, StrongCleanliness = 1f, StrongShare = 0.5f;
+    /// <summary> Low trust ends when what was learned has faded below this fraction. </summary>
+    const float LowTrustExpiry = 0.05f;
 
     float _minEvidence = 3f, _minStrength = 0.25f, _maxStrength = 2f, _escalation = 1.5f, _retreat = 0.5f, _maxCooldownFactor = 4f, _halfLife = 600f;
 
@@ -143,12 +161,24 @@ public sealed class AdaptiveLearner
         // What was learned so far fades before the new verdict is added.
         var now = evaluation.EvaluatedAt;
         var f = Decay(b, now);
+        var inForce = 1f + (b.Strength - 1f) * Decay(b, d.Time); // the strength the rule was acting with when the decision was made, unless it was changed since
+
+        // Low trust is a way to check a rule now and then, not a verdict for ever: once what it rests on has faded, it ends.
+        if (b.LowTrust && _halfLife > 0f && f < LowTrustExpiry)
+        {
+            b.LowTrust = false;
+            b.PendingKind = DecisionOutcome.Inconclusive;
+        }
         b.ValueSum *= f;
         b.WeightSum *= f;
         if (f < 0.5f) b.Seen *= f; // only a long silence makes the old verdicts count less for the gate
         b.Strength = 1f + (b.Strength - 1f) * f;
         b.CooldownFactor = 1f + (b.CooldownFactor - 1f) * f;
         b.LastUpdate = now;
+
+        // A late verdict: the decision was made with a strength that is no longer the one in force, so what it shows is not about the strategy of now.
+        if (!NearStrength(d.Strength > 0f ? Math.Clamp(d.Strength, _minStrength, _maxStrength) : 1f, inForce))
+            return StrategyChange.None;
 
         // How much the verdict counts: a partial window counts less, a doubtful measurement counts less, and rules that fired together share it.
         var weight = Math.Max(0f, evaluation.Weight) * Math.Clamp(evaluation.Confidence, 0f, 1f) / Math.Max(1, evaluation.SimultaneousCount);
@@ -169,24 +199,30 @@ public sealed class AdaptiveLearner
             case DecisionOutcome.Effective:
             {
                 b.Effective++;
+                b.PendingKind = DecisionOutcome.Inconclusive;
                 var recovered = b.LowTrust;
                 b.LowTrust = false;
                 b.CooldownFactor = 1f;
                 b.Strength = applied; // keep the strength that worked
-                return recovered ? StrategyChange.Recovered : StrategyChange.None;
+                if (!recovered) return StrategyChange.None;
+                b.LastChange = now;
+                return StrategyChange.Recovered;
             }
 
             case DecisionOutcome.Ineffective:
             {
                 b.Ineffective++;
                 if (evaluation.IsPartial || b.Seen < _minEvidence) return StrategyChange.None;
+                if (!Confirmed(b, evaluation)) return StrategyChange.None;
 
                 if (b.LowTrust)
                 {
                     b.CooldownFactor = Math.Min(_maxCooldownFactor, b.CooldownFactor * 2f);
+                    b.LastChange = now;
                     return StrategyChange.None;
                 }
 
+                b.LastChange = now;
                 if (applied < _maxStrength - Epsilon)
                 {
                     b.Strength = Math.Min(_maxStrength, applied * _escalation);
@@ -201,7 +237,9 @@ public sealed class AdaptiveLearner
             default:
             {
                 b.Counterproductive++;
+                if (!Confirmed(b, evaluation)) return StrategyChange.None;
 
+                b.LastChange = now;
                 if (b.LowTrust)
                 {
                     b.CooldownFactor = Math.Min(_maxCooldownFactor, b.CooldownFactor * 2f);
@@ -209,7 +247,7 @@ public sealed class AdaptiveLearner
                     return StrategyChange.None;
                 }
 
-                // Harm is not waited out: no evidence needed, and a partial window is enough.
+                // Harm needs no minimum of evidence, and a partial window is enough: but it must be confirmed (see Confirmed).
                 if (applied > _minStrength + Epsilon)
                 {
                     b.Strength = Math.Max(_minStrength, applied * _retreat);
@@ -236,8 +274,9 @@ public sealed class AdaptiveLearner
             if (b.Effective + b.Neutral + b.Ineffective + b.Counterproductive == 0) continue;
 
             var f = Decay(b, now);
+            var low = b.LowTrust && !(_halfLife > 0f && f < LowTrustExpiry);
             result.Add(new RuleTrust(b.Rule, b.Direction, b.HasDirector, b.State,
-                1f + (b.Strength - 1f) * f, 1f + (b.CooldownFactor - 1f) * f, b.Trust, b.WeightSum * f, b.LowTrust,
+                1f + (b.Strength - 1f) * f, 1f + (b.CooldownFactor - 1f) * f, b.Trust, b.WeightSum * f, low,
                 b.Effective, b.Neutral, b.Ineffective, b.Counterproductive));
         }
 
@@ -249,6 +288,44 @@ public sealed class AdaptiveLearner
             if (r != 0) return r;
             return Code(a.HasDirector, a.DirectorState).CompareTo(Code(c.HasDirector, c.DirectorState));
         });
+    }
+
+    static bool NearStrength(float applied, float current) => Math.Abs(applied - current) <= LateTolerance * Math.Max(current, Epsilon) + Epsilon;
+
+    /// <summary>
+    /// Tells if the change of strategy that this Ineffective or Counterproductive verdict asks for may happen now.
+    /// It needs 60 seconds since the last change in the situation, and either a second verdict of the same kind from an independent observation
+    /// (its decision came after the window of the first one was judged, and the first is not older than the half-life), or a strong Counterproductive verdict alone.
+    /// The first verdict, when it does not suffice, waits as evidence.
+    /// </summary>
+    bool Confirmed(Bucket b, in DecisionEvaluation e)
+    {
+        var now = e.EvaluatedAt;
+        if (now - b.LastChange < MinChangeInterval) return false;
+
+        var strong = e.Outcome == DecisionOutcome.Counterproductive && e.Confidence >= StrongConfidence
+            && e.Cleanliness >= StrongCleanliness - Epsilon && e.CreditShare >= StrongShare;
+        if (strong)
+        {
+            b.PendingKind = DecisionOutcome.Inconclusive;
+            return true;
+        }
+
+        var waiting = b.PendingKind == e.Outcome && (_halfLife <= 0f || now - b.PendingEvaluatedAt <= _halfLife);
+        if (waiting && e.Decision.Time >= b.PendingEvaluatedAt)
+        {
+            b.PendingKind = DecisionOutcome.Inconclusive;
+            return true;
+        }
+
+        // Not confirmed. A verdict that overlaps the one that waits adds nothing: the older one stays. Anything else takes its place.
+        if (!waiting)
+        {
+            b.PendingKind = e.Outcome;
+            b.PendingDecisionTime = e.Decision.Time;
+            b.PendingEvaluatedAt = now;
+        }
+        return false;
     }
 
     void EnterLowTrust(Bucket b, float probeStrength)
