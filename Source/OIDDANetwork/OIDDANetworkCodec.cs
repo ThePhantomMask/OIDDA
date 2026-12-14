@@ -6,7 +6,7 @@ using System.Collections.Generic;
 namespace OIDDA.Network;
 
 /// <summary>
-/// Binary format of the state a server sends to a client (version 4, the only one): some players' snapshots, the group each
+/// Binary format of the state a server sends to a client (the Standard format, the only one): some players' snapshots, the group each
 /// player is in, and the state of every group. The snapshot numbers are 16-bit values scaled to the range each one can have,
 /// and each snapshot also carries the frustration and the challenge gap of the Player Experience Model.
 /// Client and server must run builds with this format: a message of any other version (the earlier versions 2 and 3 included)
@@ -17,7 +17,7 @@ namespace OIDDA.Network;
 /// </summary>
 public static class OIDDANetworkCodec
 {
-    /// <summary> Version of the format: the first byte of every message. </summary>
+    /// <summary> Version byte of the Standard format: the first byte of every message. </summary>
     public const byte Version = 4;
 
     public const int MaxPlayersPerMessage = 256;

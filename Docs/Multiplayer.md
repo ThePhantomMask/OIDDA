@@ -211,7 +211,7 @@ Some messages stay on the reliable channel even when `Unreliable` is set:
 
 ### State format
 
-There is **one** state format, version 4, and it is final: there is nothing to choose. **Client and server must run builds
+There is **one** state format, the **Standard** format, and it is final: there is nothing to choose. **Client and server must run builds
 with this format.** A client rejects a message of any other version (the versions 2 and 3 of earlier builds included) as a
 whole, without changing what it has; there is no fallback, downgrade or negotiation. Earlier builds had a `StateFormat` setting
 on `OIDDANetworkSync`: it is gone, and a value saved in an older scene is ignored when the scene is loaded.
@@ -344,7 +344,7 @@ conversion.
 | Profiles are not saved or restored | `SaveProfiles` is off, the player never sent a key (`SendPlayerKey` off on the client, or the key is not valid), or the file could not be written (see the warnings: no AES-GCM, an `EncryptionKey` that is not 32 bytes, a folder that cannot be written). |
 | A returning player starts fresh | `ReconnectGraceSeconds` is 0 or expired, `SendPlayerKey` is off on the client, or the key is not valid. Turn on `DebugMode` on the manager to see "identified / resumed" lines. |
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
-| A client ignores every state message | Server and client run builds with a different message format: only version 4 is read, and a client of an earlier build rejects version 4 (there is no fallback: use builds with the same format on both sides), or the client is not connected. |
+| A client ignores every state message | Server and client run builds with a different message format: only the Standard format is read, and a client of an earlier build rejects it (there is no fallback: use builds with the same format on both sides), or the client is not connected. |
 | Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics`, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
 | A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
 
@@ -353,9 +353,9 @@ clients and the reconnection counters.
 
 ## Message format
 
-Version 4, the only one. Little-endian.
+The Standard format, the only one. Little-endian.
 
-**Header** (7 bytes): version (1 byte, always 4), flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
+**Header** (7 bytes): version (1 byte, always 4 for the Standard format: `OIDDANetworkCodec.Version`), flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
 group count (1 byte). Then each player: id (4 bytes), group id (4 bytes) and a snapshot; then each group: id (4 bytes) and a
 snapshot. At most 256 players and 255 groups. A player is 26 bytes and a group 22, so a message with one player and one group is
 55 bytes; a message with no groups is valid (7 bytes plus the players).
