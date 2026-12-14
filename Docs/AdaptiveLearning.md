@@ -426,3 +426,26 @@ put together by hand with fields that disagree is never taken as strong. Every m
 - With attribution off, confidence, cleanliness and credit share are always 1: `Standard` and `HighConfidenceException` act on every Counterproductive verdict, `Conservative` and `ControlsRequired` do not.
 - `AdaptiveLearner.ExceptionChanges` counts the changes of strategy made by the exception, only when it really changed a strength, a cooldown or the trust of a rule (not when a strong verdict was only recognised, or came in the 60 seconds).
   `Clear()` resets it. `LastChangeWasException` tells about the last `Learn`. With `DebugMode` each logged change says `alone` or `confirmed`.
+
+## Several players (multiplayer)
+
+Each player has their own log, their own judge and their own learner: what is learned about one player never touches another.
+It all runs where the manager runs (single player, host or server) and uses the same settings of the OIDDA config for every player.
+
+- `ORS.Instance.GetDecisionHistory(list)`, `GetEvaluationHistory(list)`, `GetRuleTrust(list)`, `DecisionCount`, `EvaluationCount` and
+  `OnDecisionEvaluated` follow the **default player**, like the style API.
+- For another player pass the player id first: `ORS.Instance.GetRuleTrust(playerId, list)` (same for the two histories). They return `false`
+  and an empty list if the player is not registered. The same members are on `OIDDAContext` (`ORS.Instance.GetPlayerContext(id)`),
+  which also has the `OnDecisionEvaluated` event of that player.
+- **Remote client:** nothing runs on a client (the state is replicated from the server), so the lists are empty and `OnDecisionEvaluated` never fires.
+  The learning is not replicated.
+- **Clock:** the time of the learning is the age of the player, which only runs while the player is in the game. A player kept aside after
+  leaving (`ReconnectGraceSeconds`) does not age, and comes back with the log and what was learned. It is not saved across sessions
+  (a restored profile does not include it).
+- **Attribution, controls and episodes** are per player too: each player has their own baseline, controls and episodes, built from their own score,
+  Director state and play style. With attribution on (`UseAttribution`, on by default) every player's score is sampled once a second even when no
+  decision is being watched, because the baseline and the controls need it; with the learning off nothing is sampled.
+- **Leaving and coming back:** a player kept aside keeps their open episodes, controls and baseline, and they go on when the player comes back (the age
+  did not run in between). Applying the configuration again, or a reset, ends what was being watched with an `Interrupted` verdict, as in single player.
+- **Group:** the rules of a group and the group Director are not part of the learning. Only the rules of the config (`Rules`) of each player that run in
+  the DDA (`Type` `DDA` or `All`) are.
