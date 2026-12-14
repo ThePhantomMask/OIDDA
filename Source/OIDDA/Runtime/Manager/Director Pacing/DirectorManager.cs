@@ -100,6 +100,16 @@ public class DirectorManager
     /// <summary> Engagement over this intensity gets the model's bonus (same limit as the legacy formula). </summary>
     const float EngagementActionIntensity = 70f;
 
+    // Group Director: the group frustration of the last group update (OIDDAGroupConfig.UseGroupFrustration), unknown while not in use.
+    bool _hasGroupFrustration;
+    float _groupFrustration;
+
+    // The frustration the safety rules of the pacing read (Relax, Peak, encounters): the player's model for a personal Director,
+    // the group frustration for the group Director. The thresholds are the ExperienceSettings of the same model, or of the players' config.
+    bool HasPacingFrustration => UsesExperience || _hasGroupFrustration;
+    float PacingFrustration => UsesExperience ? Experience.Current.Frustration : _groupFrustration;
+    ExperienceSettings PacingSettings => UsesExperience ? Experience.Settings : currentConfig.ExperienceSettings;
+
     public DirectorManager()
     {
         CurrentState = DirectorState.Build;
@@ -245,6 +255,8 @@ public class DirectorManager
         StressLevel = Mathf.Clamp(inputs.Stress, 0f, 100f);
         FatigueLevel = Mathf.Clamp(inputs.Fatigue, 0f, 100f);
         CurrentIntensity = Mathf.Clamp(inputs.Intensity + _groupBoost, 0f, 100f);
+        _hasGroupFrustration = inputs.HasFrustration && currentConfig?.ExperienceSettings != null;
+        _groupFrustration = _hasGroupFrustration ? Mathf.Clamp(inputs.Frustration, 0f, 100f) : 0f;
 
         if (currentConfig != null && currentConfig.HasRulesFor(RuleTypes))
             ApplyRules(store.Values, inputs.Score, deltaTime);
@@ -396,9 +408,9 @@ public class DirectorManager
     {
         DirectorState newState = CurrentState;
 
-        bool experience = UsesExperience;
-        float frustration = experience ? Experience.Current.Frustration : 0f;
-        var settings = experience ? Experience.Settings : null;
+        bool experience = HasPacingFrustration;
+        float frustration = experience ? PacingFrustration : 0f;
+        var settings = experience ? PacingSettings : null;
 
         switch(CurrentState)
         {
@@ -585,7 +597,7 @@ public class DirectorManager
             CurrentState == DirectorState.Peak && timeInCurrentState < 5f || 
             FatigueLevel > 85f) return false;
 
-        if (UsesExperience && Experience.Current.Frustration > Experience.Settings.SpawnFrustrationLimit) return false;
+        if (HasPacingFrustration && PacingFrustration > PacingSettings.SpawnFrustrationLimit) return false;
 
         // Probability based on intensity and time since last peak
         float probability = CurrentState switch
@@ -611,7 +623,7 @@ public class DirectorManager
        $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s" +
        (Experience != null && Experience.IsActive
            ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}"
-           : "");
+           : _hasGroupFrustration ? $" | Frustration: {_groupFrustration:F1}" : "");
 
     /// <summary>
     /// Calculates the average intensity of events that occurred within the specified number of seconds before the current game time.
@@ -675,7 +687,7 @@ public class DirectorManager
         TimeSinceLastPeak = timeSinceLastPeak,
         IsInFlowState = IsInFlowState,
         EventCount = intensityHistory.Count,
-        FrustrationLevel = Experience != null ? Experience.Current.Frustration : 0f,
+        FrustrationLevel = Experience != null ? Experience.Current.Frustration : _groupFrustration,
         ChallengeGap = Experience != null ? Experience.Current.ChallengeGap : 0f
     };
 }

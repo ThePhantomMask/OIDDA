@@ -646,6 +646,17 @@ public class OIDDAManager : Script
         Debug.LogWarning("[OIDDA] The group config has rules with experience conditions: the group Director has no Player Experience Model, so those conditions are never met.");
     }
 
+    private bool _warnedGroupFrustration;
+
+    // UseGroupFrustration needs the players' experience model: without it the group frustration stays off. Say it once.
+    internal void WarnGroupFrustrationWithoutModel()
+    {
+        if (_warnedGroupFrustration) return;
+
+        _warnedGroupFrustration = true;
+        Debug.LogWarning("[OIDDA] The group config has UseGroupFrustration on, but UseExperienceModel is off in the OIDDA config: the group frustration stays off. Turn UseExperienceModel on in the OIDDA config.");
+    }
+
     static bool HasExperienceClauses(ConditionBase condition) => condition?.ExperienceClauses != null && condition.ExperienceClauses.Count > 0;
 
     static bool RulesUse(List<Rule> rules, System.Func<ConditionBase, bool> has)

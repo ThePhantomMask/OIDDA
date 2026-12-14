@@ -647,6 +647,15 @@ public class ORS : ORSAgent
     public float GroupFatigue => IsRemoteClient ? (StateProvider.TryGetGroupState(out var remote) ? remote.Fatigue : 0f) : Group?.Fatigue ?? 0f;
 
     /// <summary>
+    /// Highest frustration (0-100) of the players of the local player's group (see <see cref="OIDDAGroupConfig.UseGroupFrustration"/>).
+    /// 0 while it is off, without a group, and on a remote client.
+    /// </summary>
+    public float GroupFrustration => IsRemoteClient ? 0f : Group?.Frustration ?? 0f;
+
+    /// <summary> Same as <see cref="GroupFrustration"/> for the group with the given id: 0 if it does not exist. </summary>
+    public float GetGroupFrustration(uint groupId) => GetGroup(groupId)?.Frustration ?? 0f;
+
+    /// <summary>
     /// Reads a group-level variable (including the read-only Group.* ones).
     /// </summary>
     public override T GroupQuickReceiver<T>(string nameValue)

@@ -83,6 +83,7 @@ Assign an `OIDDAGroupConfig` JSON asset to `OIDDAManager.GroupConfig` to turn th
 | `Percentile` | 0.75 | Used by `Percentile`. |
 | `JoinWarmupSeconds` | 10 | A new player counts as neutral for the group (score 0.5, no intensity, stress or fatigue) for this long. Their own rules start at once. |
 | `IncludeDefaultPlayer` | on | Turn off where the default player is not a person. The network module does this on a dedicated server. |
+| `UseGroupFrustration` | off | The group Director also follows the players' frustration (see "Group frustration" below). Needs `UseExperienceModel` in the OIDDA config. |
 | `UpdateInterval` | 0.25 s | How often the group is evaluated. |
 | `UseSmoothing`, `SmoothingSpeed` | on, 0.1 | Smoothing of what group rules change. |
 | `GroupRules` | empty | Rules of the group Director. They act on group-level variables. A group has no DDA, so every group rule runs in the group Director whatever its `Type` (`DDA`, `Director` or `All`); `None` turns it off. Group configs saved before the rules were unified keep their rules. |
@@ -91,8 +92,21 @@ Thresholds and rates of the group Director are set on `OIDDAManager.GroupDirecto
 
 **Group variables.** Metrics and rule conditions of every player can read these read-only variables (constants in
 `OIDDAGroupVariables`): `Group.Score`, `Group.Intensity`, `Group.Stress`, `Group.Fatigue`, `Group.State` (0 Build, 1 Peak,
-2 Fade, 3 Relax), `Group.Multiplier`, `Group.PlayerCount`. For example, a personal rule can fire only while `Group.Intensity`
-is above 50. They are never written into a player's own values.
+2 Fade, 3 Relax), `Group.Multiplier`, `Group.PlayerCount`, and `Group.Frustration` with `UseGroupFrustration`. For example, a
+personal rule can fire only while `Group.Intensity` is above 50. They are never written into a player's own values.
+
+**Group frustration.** With `UseGroupFrustration` on (and the Player Experience Model on in the OIDDA config: see
+[ExperienceModel.md](ExperienceModel.md)) the group frustration is the **highest** frustration of the players that count, whatever
+`Aggregation` says: one struggling player is enough to give everyone a rest. A player counts when they are in the group, not excluded,
+past `JoinWarmupSeconds` and with an active model. The group Director then follows the same safety rules as a player's Director, with the
+thresholds of the players' `ExperienceSettings`: from Build it goes to Relax over `RelaxFrustrationThreshold` (70), it goes to Peak only
+under `PeakFrustrationLimit` (60), it leaves Relax normally only under `RelaxExitFrustration` (40) and after `2 x MinRelaxDuration` only
+under 60, and it starts no encounters over `SpawnFrustrationLimit` (85). Its stress, engagement, intensity and `IsInFlowState` do not
+change. While no player counts, the group frustration is unknown (0) and the group paces as without it. Read it with
+`Group.Frustration`, `OIDDAGroup.Frustration`, `ORS.GroupFrustration` (group of the local player), `ORS.GetGroupFrustration(groupId)`
+and `DirectorStatistics.FrustrationLevel` of the group Director; on a remote client the two ORS members give 0. With
+`UseExperienceModel` off the group frustration stays off and the log warns once. Experience clauses in `GroupRules` are never met:
+use a normal clause on `Group.Frustration` instead.
 
 **Leaving a player out of the group.** `ORS.SetGroupExcluded(playerId, true)` (or `OIDDAContext.ExcludedFromGroup`) takes a player
 out of every aggregation and out of `Group.PlayerCount`, for example while they are dead or spectating; `false` brings them back.
@@ -129,7 +143,7 @@ group each player it receives is in; the group members of its ORS follow its own
 reads the others. With format V2 clients only receive group 0. On the server, `ORS.GetGroup` gives the group object itself.
 
 **Group API (ORS):** `AddGroupIntensity`, `SetGroupExcluded`, `SetPlayerGroup`, `GetGroup`, `TryGetGroupState`, `GroupState`, `GroupIntensity`, `GroupStress`,
-`GroupFatigue`, `IsShouldSpawnGroupEncounter`, `GroupQuickReceiver<T>`, `GroupQuickSender`.
+`GroupFatigue`, `GroupFrustration`, `GetGroupFrustration`, `IsShouldSpawnGroupEncounter`, `GroupQuickReceiver<T>`, `GroupQuickSender`.
 
 ## The network module
 

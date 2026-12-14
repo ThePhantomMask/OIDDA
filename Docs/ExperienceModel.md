@@ -297,7 +297,10 @@ if (ORS.Instance.TryGetExperience(playerId, out PlayerExperience e)) { /* e.Chal
   `ReportFailure` / `ReportSuccess` are ignored, with one warning: report failures and successes on the server, where the
   game decides them. The model is not part of the replicated state (`OIDDAStateSnapshot`).
 * **Group.** The group Director has no model: it paces as before, from the aggregated state of the players (whose stress and
-  engagement already come from their own model). Experience clauses in the `GroupRules` are never met; OIDDA logs one warning.
+  engagement already come from their own model). With `UseGroupFrustration` on in the group config it also follows the
+  **highest** frustration of its players (Relax, Peak and encounters, with the thresholds of these settings), published as
+  `Group.Frustration`: see "Group frustration" in [Multiplayer.md](Multiplayer.md). Experience clauses in the `GroupRules`
+  are never met; OIDDA logs one warning.
 * **Reset and profiles.** A reset or a new config starts every player's model again. The model is not saved in a player's profile.
 
 ## Compatibility

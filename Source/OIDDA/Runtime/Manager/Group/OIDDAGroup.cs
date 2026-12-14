@@ -11,12 +11,20 @@ public readonly struct GroupInputs
 {
     public readonly float Score, Intensity, Stress, Fatigue;
 
-    public GroupInputs(float score, float intensity, float stress, float fatigue)
+    /// <summary> Highest frustration of the players (0-100), with <see cref="OIDDAGroupConfig.UseGroupFrustration"/>. </summary>
+    public readonly float Frustration;
+
+    /// <summary> False while the group frustration is off or no player has an active experience model. </summary>
+    public readonly bool HasFrustration;
+
+    public GroupInputs(float score, float intensity, float stress, float fatigue, float frustration = 0f, bool hasFrustration = false)
     {
         Score = score;
         Intensity = intensity;
         Stress = stress;
         Fatigue = fatigue;
+        Frustration = frustration;
+        HasFrustration = hasFrustration;
     }
 }
 
@@ -38,6 +46,8 @@ public static class OIDDAGroupVariables
     public const string Multiplier = "Group.Multiplier";
     /// <summary> Number of players taken into account. </summary>
     public const string PlayerCount = "Group.PlayerCount";
+    /// <summary> Highest frustration of the players (0-100). Only with <see cref="OIDDAGroupConfig.UseGroupFrustration"/>. </summary>
+    public const string Frustration = "Group.Frustration";
 }
 
 /// <summary>
@@ -54,6 +64,10 @@ public sealed class OIDDAGroup
 
     OIDDAGroupConfig _config;
     float _accumulator;
+
+    // Group frustration of this cycle: the highest one of the players that count, unknown while none of them has an active model.
+    bool _useFrustration, _hasFrustration;
+    float _frustration;
 
     internal OIDDAGroup(OIDDAManager owner, DirectorManager director, uint id = OIDDAManager.DefaultGroupId)
     {
@@ -84,6 +98,15 @@ public sealed class OIDDAGroup
 
     /// <summary> Number of players taken into account at the last evaluation. </summary>
     public int PlayerCount { get; private set; }
+
+    /// <summary>
+    /// Highest frustration (0-100) of the players at the last evaluation, with <see cref="OIDDAGroupConfig.UseGroupFrustration"/>.
+    /// 0 while it is off or no player has an active experience model.
+    /// </summary>
+    public float Frustration { get; private set; }
+
+    // True when Frustration is a real value (see GroupInputs.HasFrustration).
+    internal bool HasFrustration { get; private set; }
 
     public DirectorState State => _director.CurrentState;
     public float Intensity => _director.CurrentIntensity;
@@ -129,6 +152,8 @@ public sealed class OIDDAGroup
         _store.ResetValues();
         _director.ResetSmoothing();
         _accumulator = 0f;
+        Frustration = 0f;
+        HasFrustration = false;
     }
 
     internal void Update(float deltaTime, OIDDAContext defaultContext, List<OIDDAContext> extraContexts)
@@ -143,6 +168,14 @@ public sealed class OIDDAGroup
 
         _director.DebugMode = _owner.DebugMode;
 
+        // The group frustration needs the players' experience model; its thresholds are the players' ones (the config is shared).
+        var playerConfig = defaultContext?.Director.currentConfig;
+        _useFrustration = _config.UseGroupFrustration && playerConfig != null && playerConfig.UseExperienceModel && playerConfig.ExperienceSettings != null;
+        if (_config.UseGroupFrustration && !_useFrustration && playerConfig != null) _owner.WarnGroupFrustrationWithoutModel();
+        if (_useFrustration) _director.currentConfig.ExperienceSettings = playerConfig.ExperienceSettings;
+        _hasFrustration = false;
+        _frustration = 0f;
+
         _scores.Clear(); _intensities.Clear(); _stresses.Clear(); _fatigues.Clear(); _weights.Clear();
         if (_config.IncludeDefaultPlayer && _owner.DefaultPlayerIsReal) Collect(defaultContext);
         for (int i = 0; i < extraContexts.Count; i++) Collect(extraContexts[i]);
@@ -153,16 +186,20 @@ public sealed class OIDDAGroup
             GroupAggregator.Aggregate(_scores, _weights, mode, percentile, 0.5f, _scratch),
             GroupAggregator.Aggregate(_intensities, _weights, mode, percentile, 0f, _scratch),
             GroupAggregator.Aggregate(_stresses, _weights, mode, percentile, 0f, _scratch),
-            GroupAggregator.Aggregate(_fatigues, _weights, mode, percentile, 0f, _scratch));
+            GroupAggregator.Aggregate(_fatigues, _weights, mode, percentile, 0f, _scratch),
+            _frustration, _hasFrustration);
 
         Score = inputs.Score;
         PlayerCount = _scores.Count;
+        Frustration = _frustration;
+        HasFrustration = _hasFrustration;
 
         // Rules of the group Director see the aggregated inputs of this cycle...
         Publish(OIDDAGroupVariables.Score, inputs.Score);
         Publish(OIDDAGroupVariables.Stress, inputs.Stress);
         Publish(OIDDAGroupVariables.Fatigue, inputs.Fatigue);
         Publish(OIDDAGroupVariables.PlayerCount, PlayerCount);
+        if (_config.UseGroupFrustration) Publish(OIDDAGroupVariables.Frustration, Frustration);
 
         _director.OnGroupUpdate(dt, _store, inputs);
 
@@ -194,6 +231,13 @@ public sealed class OIDDAGroup
         _intensities.Add(player.Intensity);
         _stresses.Add(player.PlayerStress);
         _fatigues.Add(player.PlayerFatigue);
+
+        // A player in the warm-up does not count; one without an active model has no frustration to give.
+        var experience = player.Experience;
+        if (!_useFrustration || !experience.IsActive) return;
+
+        _frustration = _hasFrustration ? Mathf.Max(_frustration, experience.Frustration) : experience.Frustration;
+        _hasFrustration = true;
     }
 
     void Publish(string name, object value)

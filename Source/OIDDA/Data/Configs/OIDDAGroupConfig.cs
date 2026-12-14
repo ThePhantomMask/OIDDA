@@ -29,6 +29,14 @@ public class OIDDAGroupConfig
     [EditorDisplay("Aggregation")]
     public bool IncludeDefaultPlayer = true;
 
+    /// <summary>
+    /// The group Director also follows the frustration of the players (the highest one, whatever <see cref="Aggregation"/>): it
+    /// goes to Relax, avoids Peak and stops encounters as a player's Director does, with the thresholds of the players'
+    /// <c>ExperienceSettings</c>. Needs <c>UseExperienceModel</c> on in the OIDDA config. Published as Group.Frustration.
+    /// </summary>
+    [EditorDisplay("Aggregation")]
+    public bool UseGroupFrustration = false;
+
     /// <summary> Seconds between group evaluations. 0 = every frame. </summary>
     [EditorDisplay("Group Director"), Range(0f, 5f)]
     public float UpdateInterval = 0.25f;
