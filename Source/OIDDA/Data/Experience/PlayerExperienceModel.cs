@@ -65,6 +65,7 @@ public class PlayerExperienceModel
     private bool _difficultySeeded, _performanceSeeded, _eventsSeen;
     private float _difficultyAverage, _performanceAverage, _frustration;
     private int _pendingFailures, _pendingSuccesses;
+    private Reading _performanceMeasured;
     private PlayerExperience _current;
 
     /// <summary> True when the model is on. </summary>
@@ -74,6 +75,9 @@ public class PlayerExperienceModel
 
     /// <summary> The latest snapshot. Default (every field 0, <c>IsActive</c> false) while the model is off or before its first update. </summary>
     public PlayerExperience Current => _current;
+
+    /// <summary> True when the model is on and has a snapshot: only then do the Director and the DDA read it. </summary>
+    internal bool IsReady => _active && _current.IsActive;
 
     /// <summary>
     /// Turns the model on or off and sets its metrics and settings. Nothing is lost when they are the same as before; otherwise it starts from scratch.
@@ -98,6 +102,7 @@ public class PlayerExperienceModel
         _difficultySeeded = _performanceSeeded = _eventsSeen = false;
         _difficultyAverage = _performanceAverage = _frustration = 0f;
         _pendingFailures = _pendingSuccesses = 0;
+        _performanceMeasured = default;
         _current = default;
     }
 
@@ -149,6 +154,7 @@ public class PlayerExperienceModel
         // Performance: measured (smoothed) and estimated from the overall score (1 = too difficult, so 0 performance).
         var performance = Read(values, ExperienceDimension.Performance);
         performance = Smooth(performance, ref _performanceAverage, ref _performanceSeeded, elapsed, _settings.PerformanceSmoothingSeconds);
+        _performanceMeasured = performance;
         performance = Blend(performance, Estimate(signals.HasOverallScore, (1f - Mathf.Saturate(signals.OverallScore)) * 100f), measuredWeight);
 
         var stress = Blend(Read(values, ExperienceDimension.Stress), Estimate(signals.HasDirector, signals.Stress), measuredWeight);
@@ -171,6 +177,24 @@ public class PlayerExperienceModel
             Level(engagement, 0f), Trust(engagement),
             Level(fatigue, 0f), Trust(fatigue),
             Level(frustration, 0f), Trust(frustration));
+    }
+
+    /// <summary>
+    /// Stress load (-1..1) for the Director: clamp(G / 50, -1, 1), with G = Difficulty - Performance. Performance is rebuilt with the
+    /// overall score of this frame (its measured part and Difficulty come from the last update), so with neither Difficulty nor
+    /// Performance measured the load is exactly the legacy one, (score - 0.5) x 2. Nothing known: 0.
+    /// </summary>
+    internal float StressLoad(bool hasOverallScore, float overallScore)
+    {
+        bool difficultyMeasured = _current.IsActive && _current.DifficultyConfidence > 0f;
+
+        if (!difficultyMeasured && !_performanceMeasured.Has)
+            return hasOverallScore ? (overallScore - 0.5f) * 2f : 0f;
+
+        var performance = Blend(_performanceMeasured, Estimate(hasOverallScore, (1f - Mathf.Saturate(overallScore)) * 100f), Mathf.Saturate(_settings.MeasuredWeight));
+        float difficulty = difficultyMeasured ? _current.Difficulty : NeutralLevel;
+        float gap = difficulty - Level(performance, NeutralLevel);
+        return Mathf.Clamp(gap / 50f, -1f, 1f);
     }
 
     // dFr/dt = rise x shortfall - recovery x success, then the reported events, once each.

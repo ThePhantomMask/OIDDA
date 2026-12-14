@@ -43,4 +43,33 @@ public class ExperienceSettings
     [Tooltip("Frustration removed by each ORS.ReportSuccess.")]
     [Range(0f, 100f)]
     public float FrustrationPerSuccess = 5f;
+
+    [Tooltip("Challenge gap (difficulty minus performance) at which the flow, and with it the engagement target, drops to 0.")]
+    [Range(1f, 100f)]
+    public float FlowBandWidth = 40f;
+
+    [Tooltip("Points added to the engagement target while the Director intensity is over 70 (action keeps the player involved).")]
+    [Range(0f, 100f)]
+    public float EngagementIntensityBonus = 15f;
+
+    [Tooltip("How fast the Director engagement moves toward its target, per second (time constant 1/rate).")]
+    [Range(0.01f, 10f)]
+    public float EngagementResponseRate = 1f;
+
+    [Tooltip("The Director goes from Build to Peak only while the frustration is under this value.")]
+    [Range(0f, 100f)]
+    public float PeakFrustrationLimit = 60f;
+
+    [Tooltip("Over this frustration the Director goes from Build to Relax, before any other change (safety first).")]
+    [Range(0f, 100f)]
+    public float RelaxFrustrationThreshold = 70f;
+
+    [Tooltip("The Director leaves Relax normally only while the frustration is under this value. " +
+             "The forced exit after twice MinRelaxDuration also needs it under PeakFrustrationLimit, so a frustrated player is not sent back to Build.")]
+    [Range(0f, 100f)]
+    public float RelaxExitFrustration = 40f;
+
+    [Tooltip("Over this frustration the Director suggests no new encounter.")]
+    [Range(0f, 100f)]
+    public float SpawnFrustrationLimit = 85f;
 }
