@@ -79,4 +79,24 @@ public class ExperienceSettings
     [Tooltip("Over this frustration the Director suggests no new encounter.")]
     [Range(0f, 100f)]
     public float SpawnFrustrationLimit = 85f;
+
+    [Tooltip("Score the DDA rules read while the model is on. Model: the adjustment need N (0 = make it harder, 1 = make it easier), " +
+             "pulled back toward the overall score as much as its data are uncertain. Overall: the overall score, as without the model.")]
+    public OIDDA.Data.DdaScoreSource DdaScoreSource = OIDDA.Data.DdaScoreSource.Model;
+
+    [Tooltip("Weight in N of the challenge gap, read as clamp(gap / 50, -1, 1): with nothing measured it is the overall score's own pull.")]
+    [Range(0f, 5f)]
+    public float GapWeight = 1f;
+
+    [Tooltip("Weight in N of the frustration (0-100 read as 0-1): it always pushes toward easier.")]
+    [Range(0f, 5f)]
+    public float FrustrationWeight = 0.5f;
+
+    [Tooltip("Weight in N of the stress over 70 (70-100 read as 0-1): it pushes toward easier.")]
+    [Range(0f, 5f)]
+    public float StressWeight = 0.25f;
+
+    [Tooltip("Weight in N of the boredom, max(0, -gap / 100) x (1 - engagement / 100): it pushes toward harder.")]
+    [Range(0f, 5f)]
+    public float BoredomWeight = 0.5f;
 }

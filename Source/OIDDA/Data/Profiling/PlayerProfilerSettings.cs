@@ -33,4 +33,13 @@ public class PlayerProfilerSettings
 
     [Tooltip("Adds the difficulty score of the metrics, and the Director stress and fatigue, as evidence for Struggling.")]
     public bool UseDirectorSignalsForStruggling = false;
+
+    [VisibleIf(nameof(UseDirectorSignalsForStruggling)), Range(0, 1)]
+    [Tooltip("With the Player Experience Model on: weight of the Performance (100 - performance) as Struggling evidence. It replaces the overall score, " +
+             "from which the estimated Performance already comes.")]
+    public float PerformanceSignalWeight = 0.4f;
+
+    [VisibleIf(nameof(UseDirectorSignalsForStruggling)), Range(0, 1)]
+    [Tooltip("With the Player Experience Model on: weight of the Frustration as Struggling evidence.")]
+    public float FrustrationSignalWeight = 0.4f;
 }

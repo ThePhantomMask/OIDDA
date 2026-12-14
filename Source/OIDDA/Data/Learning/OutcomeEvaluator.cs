@@ -729,7 +729,8 @@ public class OutcomeEvaluator
             // The situation is the one the episode started in (Director state, style): what changed later is in the confounds.
             var record = new DecisionRecord(p.Start, a.RuleIndex, a.First.RuleName, first.Direction, first.BaseScore, first.AdjustedScore,
                 a.First.HasDirector, a.First.DirectorState, first.Stress, first.Fatigue, first.Engagement, first.IsInFlowState,
-                first.HasStyle, first.LeadingStyle, a.First.Changes, a.StrengthSum / a.Count);
+                first.HasStyle, first.LeadingStyle, a.First.Changes, a.StrengthSum / a.Count,
+                a.First.HasModelScore, a.First.ModelScore, a.First.Experience);
 
             _results.Add(new DecisionEvaluation(record, v.Outcome, v.Effect, v.DistanceBefore, v.DistanceAfter, v.ScoreAfter, v.Used,
                 v.Partial, (v.Partial ? PartialWeight : 1f) * share, v.End, v.Observed, v.Expected, v.EffectScore, v.Confidence, v.Source,

@@ -202,6 +202,47 @@ public class PlayerExperienceModel
         return Mathf.Clamp(gap / 50f, -1f, 1f);
     }
 
+    /// <summary>
+    /// Adjustment need N for the DDA, 0 (make it harder) .. 1 (make it easier), the same convention as the overall score.
+    /// N of the model = 0.5 + 0.5 x clamp(GapWeight x clamp(G/50, -1, 1) + FrustrationWeight x Fr/100
+    /// + StressWeight x max(0, S - 70)/30 - BoredomWeight x Boredom, -1, 1), Boredom = max(0, -G/100) x (1 - E/100).
+    /// The gap term is <see cref="StressLoad"/>, so with neither Difficulty nor Performance measured it is exactly (score - 0.5) x 2.
+    /// Then N = lerp(overall score, N of the model, C): C is the confidence of the terms, averaged with their weights
+    /// (gap: the Performance confidence, and the lower of Difficulty and Performance once Difficulty is measured; boredom: the lower of
+    /// the gap and the Engagement; the others their own dimension). Uncertain data pull N back toward the overall score.
+    /// </summary>
+    internal float AdjustmentNeed(float overallCoverage, float overallScore, out float confidence)
+    {
+        confidence = 0f;
+        if (!IsReady) return overallScore;
+
+        var e = _current;
+        var performance = Blend(_performanceMeasured, ScoreEstimate(overallCoverage, overallScore), Mathf.Saturate(_settings.MeasuredWeight));
+        bool difficultyMeasured = e.DifficultyConfidence > 0f;
+        float performanceConfidence = performance.Has ? performance.Confidence : 0f;
+        float gapConfidence = difficultyMeasured ? Math.Min(e.DifficultyConfidence, performanceConfidence) : performanceConfidence;
+        float gap = (difficultyMeasured ? e.Difficulty : NeutralLevel) - Level(performance, NeutralLevel);
+
+        float gapWeight = Math.Max(0f, _settings.GapWeight), frustrationWeight = Math.Max(0f, _settings.FrustrationWeight);
+        float stressWeight = Math.Max(0f, _settings.StressWeight), boredomWeight = Math.Max(0f, _settings.BoredomWeight);
+
+        float boredom = Math.Max(0f, -gap / 100f) * (1f - Mathf.Saturate(e.Engagement / 100f));
+        float sum = gapWeight * StressLoad(overallCoverage, overallScore)
+                    + frustrationWeight * Mathf.Saturate(e.Frustration / 100f)
+                    + stressWeight * Mathf.Saturate((e.Stress - 70f) / 30f)
+                    - boredomWeight * boredom;
+        float modelNeed = 0.5f + 0.5f * Mathf.Clamp(sum, -1f, 1f);
+
+        float totalWeight = gapWeight + frustrationWeight + stressWeight + boredomWeight;
+        if (totalWeight > 0f)
+        {
+            confidence = Mathf.Saturate((gapWeight * gapConfidence + frustrationWeight * e.FrustrationConfidence
+                                         + stressWeight * e.StressConfidence + boredomWeight * Math.Min(gapConfidence, e.EngagementConfidence)) / totalWeight);
+        }
+
+        return Mathf.Lerp(overallScore, modelNeed, confidence);
+    }
+
     // dFr/dt = rise x shortfall - recovery x success, then the reported events, once each.
     private void UpdateFrustration(in Reading performance, float elapsed)
     {

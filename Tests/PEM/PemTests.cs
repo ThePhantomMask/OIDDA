@@ -229,6 +229,7 @@ static class PemTests
         DirectorTests();
         ReviewTests();
         SafetyLockTests();
+        Pem3Tests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;
@@ -693,6 +694,191 @@ static class PemTests
             var later = f.Changes.Where(ch => ch.t > resumed).ToList();
             Check("PEM Y8 failure returns: one Build > Relax, then the lock holds (no oscillation)",
                   later.Count == 1 && later[0].to == DirectorState.Relax && f.R.D.CurrentState == DirectorState.Relax, f.Log);
+        }
+    }
+
+    // ---------------- PEM-3: DDA score N, experience clauses, learning, profiler ----------------
+
+    static PlayerExperienceModel Ready(ExperienceSettings s, Dictionary<string, object> values, float coverage, float score,
+                                       float stress = 0f, float fatigue = 0f, float engagement = 100f, params Metrics[] metrics)
+    {
+        var m = new PlayerExperienceModel();
+        m.Configure(true, metrics.ToList(), s);
+        m.ShouldUpdate(0.1f);
+        m.Update(values, new ExperienceSignals(coverage, score, true, stress, fatigue, engagement));
+        return m;
+    }
+
+    static Metrics Dim(string name, ExperienceDimension d) => new() { MetricName = name, Dimension = d, Weight = 1, ThresholdMin = 0, ThresholdMax = 100 };
+
+    static ExperienceSettings Only(float gap = 0, float frustration = 0, float stress = 0, float boredom = 0) => new()
+    {
+        UpdateInterval = 0, MeasuredWeight = 1, DifficultySmoothingSeconds = 0, PerformanceSmoothingSeconds = 0, FrustrationRiseRate = 0,
+        GapWeight = gap, FrustrationWeight = frustration, StressWeight = stress, BoredomWeight = boredom
+    };
+
+    static void Pem3Tests()
+    {
+        // ---- Z: adjustment need N.
+        {
+            // Nothing measured, frustration 0, stress under 70, engagement 100 (no boredom): N is the overall score.
+            bool same = true; string worst = "";
+            foreach (var s in new[] { 0.5f, 0.55f, 0.62f, 0.8f, 0.97f })
+            {
+                var st = new ExperienceSettings { UpdateInterval = 0, FrustrationRiseRate = 0 };
+                var m = Ready(st, new(), 1f, s);
+                float n = m.AdjustmentNeed(1f, s, out _);
+                if (Math.Abs(n - s) > 1e-5f) { same = false; worst = $"score {s} -> N {n}"; }
+            }
+            Check("PEM Z1 nothing measured, no frustration, score >= 0.5: N equals the overall score", same, worst);
+
+            var bored = Ready(new ExperienceSettings { UpdateInterval = 0, FrustrationRiseRate = 0 }, new(), 1f, 0.3f, engagement: 0f);
+            float nb = bored.AdjustmentNeed(1f, 0.3f, out _);
+            Check("PEM Z2 score 0.3 with engagement 0: boredom pulls N under the score (harder sooner)", nb < 0.3f - 0.01f, nb.ToString());
+
+            var g = Ready(Only(gap: 1), new() { ["d"] = 80f, ["p"] = 40f }, 1f, 0.3f, metrics: new[] { Dim("d", ExperienceDimension.Difficulty), Dim("p", ExperienceDimension.Performance) });
+            float ng = g.AdjustmentNeed(1f, 0.3f, out float cg);
+            Check("PEM Z3 gap 40 measured, gap only: N = 0.5 + 0.5 x clamp(40/50) = 0.9, confidence 1", Near(ng, 0.9f, 1e-4f) && Near(cg, 1f), $"{ng} {cg}");
+
+            var g2 = Ready(Only(gap: 1), new() { ["d"] = 100f, ["p"] = 0f }, 1f, 0.3f, metrics: new[] { Dim("d", ExperienceDimension.Difficulty), Dim("p", ExperienceDimension.Performance) });
+            Check("PEM Z4 gap 100: the gap term is clamped to 1 (N = 1)", Near(g2.AdjustmentNeed(1f, 0.3f, out _), 1f, 1e-4f));
+
+            var f = Ready(Only(frustration: 1), new() { ["d"] = 50f, ["p"] = 50f, ["f"] = 80f }, 1f, 0.3f,
+                          metrics: new[] { Dim("d", ExperienceDimension.Difficulty), Dim("p", ExperienceDimension.Performance), Dim("f", ExperienceDimension.Frustration) });
+            Check("PEM Z5 frustration 80 measured, frustration only: N = 0.9 (easier)", Near(f.AdjustmentNeed(1f, 0.3f, out _), 0.9f, 1e-4f), f.AdjustmentNeed(1f, 0.3f, out _).ToString());
+
+            var s1 = Ready(Only(stress: 1), new() { ["s"] = 100f }, 1f, 0.3f, metrics: new[] { Dim("s", ExperienceDimension.Stress) });
+            Check("PEM Z6 stress 100 measured, stress only: N = 1 (stress over 70 counts)", Near(s1.AdjustmentNeed(1f, 0.3f, out _), 1f, 1e-4f));
+            var s2 = Ready(Only(stress: 1), new() { ["s"] = 60f }, 1f, 0.3f, metrics: new[] { Dim("s", ExperienceDimension.Stress) });
+            Check("PEM Z7 stress 60 (under 70): no push, N = 0.5", Near(s2.AdjustmentNeed(1f, 0.3f, out _), 0.5f, 1e-4f));
+
+            var b = Ready(Only(boredom: 1), new() { ["d"] = 20f, ["p"] = 80f, ["e"] = 0f }, 1f, 0.7f,
+                          metrics: new[] { Dim("d", ExperienceDimension.Difficulty), Dim("p", ExperienceDimension.Performance), Dim("e", ExperienceDimension.Engagement) });
+            Check("PEM Z8 gap -60, engagement 0, boredom only: N = 0.5 - 0.5 x 0.6 = 0.2 (harder)", Near(b.AdjustmentNeed(1f, 0.7f, out _), 0.2f, 1e-4f), b.AdjustmentNeed(1f, 0.7f, out _).ToString());
+
+            var b2 = Ready(Only(boredom: 1), new() { ["d"] = 20f, ["p"] = 80f, ["e"] = 50f }, 1f, 0.7f,
+                          metrics: new[] { Dim("d", ExperienceDimension.Difficulty), Dim("p", ExperienceDimension.Performance), Dim("e", ExperienceDimension.Engagement) });
+            Check("PEM Z8b engagement 50 halves the boredom: N = 0.5 - 0.5 x 0.3 = 0.35", Near(b2.AdjustmentNeed(1f, 0.7f, out _), 0.35f, 1e-4f), b2.AdjustmentNeed(1f, 0.7f, out _).ToString());
+
+            var z = Ready(Only(), new() { ["d"] = 90f }, 1f, 0.42f, metrics: new[] { Dim("d", ExperienceDimension.Difficulty) });
+            Check("PEM Z9 all weights 0: confidence 0, N = overall score", Near(z.AdjustmentNeed(1f, 0.42f, out float cz), 0.42f) && cz == 0f);
+
+            // Uncertain data: only the score estimate with coverage 0.25 -> confidence 0.125 -> N stays near the score.
+            var u = Ready(new ExperienceSettings { UpdateInterval = 0, FrustrationRiseRate = 0, GapWeight = 0, StressWeight = 0, BoredomWeight = 0, FrustrationWeight = 1 },
+                          new(), 0.25f, 0.4f);
+            float nu = u.AdjustmentNeed(0.25f, 0.4f, out float cu);
+            Check("PEM Z10 uncertain data pull N back to the score: N = lerp(score, N_model, C)",
+                  Near(cu, u.Current.FrustrationConfidence) && Near(nu, Mathf.Lerp(0.4f, 0.5f, cu), 1e-5f), $"{nu} C={cu}");
+
+            var off = new PlayerExperienceModel();
+            Check("PEM Z11 model not ready: N = score, confidence 0", off.AdjustmentNeed(1f, 0.66f, out float co) == 0.66f && co == 0f);
+
+            // Confidence of the gap with Difficulty measured: the lower of Difficulty and Performance.
+            var mix = Ready(new ExperienceSettings { UpdateInterval = 0, FrustrationRiseRate = 0, GapWeight = 1, FrustrationWeight = 0, StressWeight = 0, BoredomWeight = 0, DifficultySmoothingSeconds = 0 },
+                            new() { ["d1"] = 90f }, 1f, 0.5f, metrics: new[] { Dim("d1", ExperienceDimension.Difficulty), Dim("d2", ExperienceDimension.Difficulty) });
+            mix.AdjustmentNeed(1f, 0.5f, out float cm);
+            Check("PEM Z12 gap confidence = min(Difficulty 0.5, Performance estimate 0.5)", Near(cm, 0.5f), cm.ToString());
+            var mix2 = Ready(Only(gap: 1), new() { ["d1"] = 90f, ["p"] = 40f }, 1f, 0.5f,
+                             metrics: new[] { Dim("d1", ExperienceDimension.Difficulty), Dim("d2", ExperienceDimension.Difficulty), Dim("p", ExperienceDimension.Performance) });
+            mix2.AdjustmentNeed(1f, 0.5f, out float cm2);
+            Check("PEM Z12b gap confidence = min(Difficulty 0.5, measured Performance 1) = 0.5", Near(cm2, 0.5f), cm2.ToString());
+        }
+
+        // ---- E: experience clauses.
+        {
+            var m = Ready(new ExperienceSettings { UpdateInterval = 0, MeasuredWeight = 1 }, new() { ["f"] = 70f }, 1f, 0.5f, metrics: new[] { Dim("f", ExperienceDimension.Frustration) });
+            var e = m.Current;
+            var at = new ExperienceClause { Dimension = ExperienceDimension.Frustration, Mode = ExperienceClauseMode.AtLeast, Value = 60, MinConfidence = 0.5f };
+            Check("PEM E1 AtLeast 60 with frustration 70 (confidence 1): true", at.Evaluate(e));
+            Check("PEM E2 AtMost 60 with frustration 70: false", !new ExperienceClause { Dimension = ExperienceDimension.Frustration, Mode = ExperienceClauseMode.AtMost, Value = 60 }.Evaluate(e));
+            Check("PEM E3 model off (default snapshot): false", !at.Evaluate(default(PlayerExperience)));
+            Check("PEM E4 dimension not available (Difficulty, confidence 0): false even with MinConfidence 0",
+                  !new ExperienceClause { Dimension = ExperienceDimension.Difficulty, Mode = ExperienceClauseMode.AtMost, Value = 100, MinConfidence = 0 }.Evaluate(e));
+            Check("PEM E5 Overall is not a dimension: false", !new ExperienceClause { Dimension = ExperienceDimension.Overall, Mode = ExperienceClauseMode.AtMost, Value = 100, MinConfidence = 0 }.Evaluate(e));
+            Check("PEM E6 confidence under the minimum: Performance estimate (0.5) with MinConfidence 0.6 -> false",
+                  !new ExperienceClause { Dimension = ExperienceDimension.Performance, Mode = ExperienceClauseMode.AtMost, Value = 100, MinConfidence = 0.6f }.Evaluate(e)
+                  && new ExperienceClause { Dimension = ExperienceDimension.Performance, Mode = ExperienceClauseMode.AtMost, Value = 100, MinConfidence = 0.5f }.Evaluate(e));
+
+            var ctxOn = new DifficultyContext(0.5f, 0.3f, 0.7f, null, e);
+            var ctxOff = new DifficultyContext(0.5f, 0.3f, 0.7f);
+            var cond = new RuleCondition { RequireAll = true, ExperienceClauses = new() { at } };
+            Check("PEM E7 condition with only an experience clause: true with the model, false without", cond.IsMet(new(), ctxOn) && !cond.IsMet(new(), ctxOff));
+            var both = new RuleCondition { RequireAll = true, Clauses = new() { new ConditionClause { MetricName = "x", Operator = ComparisonOperator.Greater, CompareValue = new GameplayValue(5f) } }, ExperienceClauses = new() { at } };
+            var vals = new Dictionary<string, object> { ["x"] = 1f };
+            Check("PEM E8 RequireAll: variable clause false -> false; OR: experience clause true -> true",
+                  !both.IsMet(vals, ctxOn) && new RuleCondition { RequireAll = false, Clauses = both.Clauses, ExperienceClauses = both.ExperienceClauses }.IsMet(vals, ctxOn));
+            Check("PEM E9 no clauses at all: still true (legacy)", new RuleCondition().IsMet(new(), ctxOff));
+        }
+
+        // ---- G: Struggling evidence in the profiler.
+        {
+            float Struggle(ProfileSignals sig, float perfW = 0.4f, float frW = 0.4f)
+            {
+                var p = new PlayerProfiler();
+                p.Configure(new List<ProfileRule>(), new PlayerProfilerSettings { UpdateInterval = 0, UseDirectorSignalsForStruggling = true, PerformanceSignalWeight = perfW, FrustrationSignalWeight = frW });
+                for (int i = 0; i < 6000; i++) { Time.GameTime += 0.1f; if (p.ShouldUpdate(0.1f)) p.Update(new(), sig); }
+                return p.GetScore(PlayerStyle.Struggling);
+            }
+            float legacy = Struggle(new ProfileSignals(true, 0f, true, 0f, 0f));
+            float pem = Struggle(new ProfileSignals(true, 0f, true, 0f, 0f, true, true, 0f, true, 100f));
+            Check("PEM G1 legacy signals: score 0, stress 0 -> Struggling about 0", legacy < 0.02f, legacy.ToString());
+            Check("PEM G2 with the model: Performance 0 and Frustration 100 replace the score -> (0.4 + 0.4) / 1.4", Near(pem, 0.8f / 1.4f, 0.02f), pem.ToString());
+            float scoreIgnored = Struggle(new ProfileSignals(true, 1f, true, 0f, 0f, true, true, 100f, true, 0f));
+            Check("PEM G3 with the model the overall score is not read (score 1, performance 100, frustration 0 -> about 0)", scoreIgnored < 0.02f, scoreIgnored.ToString());
+            float weights0 = Struggle(new ProfileSignals(true, 0f, true, 50f, 0f, true, true, 0f, true, 100f), 0f, 0f);
+            Check("PEM G4 weights 0: only stress and fatigue (0.4 x 0.5 / 0.6)", Near(weights0, 0.2f / 0.6f, 0.02f), weights0.ToString());
+            var defaults = new PlayerProfilerSettings();
+            Check("PEM G5 defaults 0.4 and 0.4", defaults.PerformanceSignalWeight == 0.4f && defaults.FrustrationSignalWeight == 0.4f);
+        }
+
+        // ---- H: learning records and the game with the model.
+        {
+            var legacyRecord = new DecisionRecord(1f, 0, "r", DecisionDirection.Easier, 0.8f, 0.7f, false, default, 0, 0, 0, false, false, default, null);
+            Check("PEM H1 old constructor: no model score (ModelScore = BaseScore), no snapshot",
+                  !legacyRecord.HasModelScore && legacyRecord.ModelScore == 0.8f && !legacyRecord.Experience.IsActive);
+
+            List<DecisionRecord> Decisions(Action<OIDDAConfig> tweak)
+            {
+                var list = new List<DecisionRecord>();
+                Program.RunGame(tweak, mg => { mg.GetDecisionHistory(list); return ""; });
+                return list;
+            }
+            List<DecisionEvaluation> Verdicts(Action<OIDDAConfig> tweak)
+            {
+                var list = new List<DecisionEvaluation>();
+                Program.RunGame(tweak, mg => { mg.GetEvaluationHistory(list); return ""; });
+                return list;
+            }
+            var onRecords = Decisions(c => c.UseExperienceModel = true);
+            Check("PEM H2 model on: every decision records N and the snapshot", onRecords.Count > 0 && onRecords.All(r => r.HasModelScore && r.Experience.IsActive),
+                  $"{onRecords.Count} decisions");
+            Check("PEM H3 N differs from the overall score in the game (the model acts)", onRecords.Any(r => Math.Abs(r.ModelScore - r.BaseScore) > 0.01f));
+            var overallRecords = Decisions(c => { c.UseExperienceModel = true; c.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall; });
+            Check("PEM H4 DdaScoreSource Overall: no model score, snapshot still recorded",
+                  overallRecords.Count > 0 && overallRecords.All(r => !r.HasModelScore && r.ModelScore == r.BaseScore && r.Experience.IsActive));
+            var offRecords = Decisions(null);
+            Check("PEM H5 model off: no model score, no snapshot", offRecords.Count > 0 && offRecords.All(r => !r.HasModelScore && !r.Experience.IsActive));
+            var verdicts = Verdicts(c => c.UseExperienceModel = true);
+            Check("PEM H6 verdicts keep N and the snapshot of the decision",
+                  verdicts.Count > 0 && verdicts.All(v => v.Decision.HasModelScore && v.Decision.Experience.IsActive), $"{verdicts.Count} verdicts");
+            var episodes = Verdicts(c => { c.UseExperienceModel = true; c.LearningSettings.UseEpisodes = true; });
+            Check("PEM H6b with episodes the rebuilt record keeps N and the snapshot",
+                  episodes.Count > 0 && episodes.All(v => v.Decision.HasModelScore && v.Decision.Experience.IsActive), $"{episodes.Count} verdicts");
+
+            // The manager hands the model's signals to the profiler: with them, the new weights change Struggling; without, they could not.
+            float StrugglingAtEnd(Action<OIDDAConfig> tweak) { float s = 0; Program.RunGame(tweak, mg => { s = mg.GetStyleScore(PlayerStyle.Struggling); return ""; }); return s; }
+            float withWeights = StrugglingAtEnd(c => c.UseExperienceModel = true);
+            float noWeights = StrugglingAtEnd(c => { c.UseExperienceModel = true; c.ProfileSettings.PerformanceSignalWeight = 0; c.ProfileSettings.FrustrationSignalWeight = 0; });
+            Check("PEM H9 in the game the profiler reads Performance and Frustration from the model", Math.Abs(withWeights - noWeights) > 0.01f, $"{withWeights} vs {noWeights}");
+
+            // An experience clause on the DDA rule: it fires only with the model; without it, one warning and no decision of that rule.
+            void Clause(OIDDAConfig c) => c.Rules[0].Condition = new RuleCondition { ExperienceClauses = new() { new ExperienceClause { Dimension = ExperienceDimension.Performance, Mode = ExperienceClauseMode.AtMost, Value = 100, MinConfidence = 0.1f } } };
+            var withModel = Decisions(c => { Clause(c); c.UseExperienceModel = true; });
+            var noModelLog = Program.RunGame(Clause);
+            var noModel = Decisions(Clause);
+            Check("PEM H7 DDA rule with an experience clause fires with the model on", withModel.Any(r => r.RuleIndex == 0));
+            Check("PEM H8 ... never with the model off, and the config warns once",
+                  !noModel.Any(r => r.RuleIndex == 0) && noModelLog.Count(l => l.Contains("experience conditions")) == 1);
         }
     }
 

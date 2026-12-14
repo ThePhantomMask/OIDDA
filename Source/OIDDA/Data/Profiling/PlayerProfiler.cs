@@ -166,7 +166,30 @@ public class PlayerProfiler : IPlayerProfile
             }
         }
 
-        if (style == PlayerStyle.Struggling && _settings.UseDirectorSignalsForStruggling)
+        if (style == PlayerStyle.Struggling && _settings.UseDirectorSignalsForStruggling && signals.HasExperience)
+        {
+            // Player Experience Model: Performance and Frustration instead of the overall score (the estimated Performance comes from it).
+            float performanceWeight = Math.Max(0f, _settings.PerformanceSignalWeight), frustrationWeight = Math.Max(0f, _settings.FrustrationSignalWeight);
+            totalWeight += performanceWeight + frustrationWeight + SignalStressWeight + SignalFatigueWeight;
+
+            if (signals.HasPerformance)
+            {
+                usedWeight += performanceWeight;
+                weightedSum += performanceWeight * Saturate(1f - signals.Performance / 100f);
+            }
+            if (signals.HasFrustration)
+            {
+                usedWeight += frustrationWeight;
+                weightedSum += frustrationWeight * Saturate(signals.Frustration / 100f);
+            }
+            if (signals.HasDirector)
+            {
+                usedWeight += SignalStressWeight + SignalFatigueWeight;
+                weightedSum += SignalStressWeight * Saturate(signals.Stress / 100f)
+                             + SignalFatigueWeight * Saturate(signals.Fatigue / 100f);
+            }
+        }
+        else if (style == PlayerStyle.Struggling && _settings.UseDirectorSignalsForStruggling)
         {
             totalWeight += SignalScoreWeight + SignalStressWeight + SignalFatigueWeight;
 

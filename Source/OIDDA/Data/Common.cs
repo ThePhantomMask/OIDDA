@@ -11,6 +11,10 @@ public abstract class ConditionBase
     /// Conditions on the player's play style (profiling). They are combined with <see cref="Clauses"/> by <see cref="RequireAll"/>.
     /// </summary>
     public List<StyleClause> StyleClauses = new();
+    /// <summary>
+    /// Conditions on the dimensions of the Player Experience Model. They are combined with the others by <see cref="RequireAll"/>.
+    /// </summary>
+    public List<ExperienceClause> ExperienceClauses = new();
     public bool RequireAll = true;  // true = AND, false = OR
 
     /// <summary>
@@ -21,7 +25,8 @@ public abstract class ConditionBase
 
     public bool IsMet(Dictionary<string, object> metrics, in DifficultyContext ctx)
     {
-        if ((Clauses == null || Clauses.Count == 0) && (StyleClauses == null || StyleClauses.Count == 0)) return true;
+        if ((Clauses == null || Clauses.Count == 0) && (StyleClauses == null || StyleClauses.Count == 0) &&
+            (ExperienceClauses == null || ExperienceClauses.Count == 0)) return true;
 
         if (RequireAll)
         {
@@ -43,6 +48,15 @@ public abstract class ConditionBase
                 }
             }
 
+            if (ExperienceClauses != null)
+            {
+                foreach (var clause in ExperienceClauses)
+                {
+                    if (clause != null && !clause.Evaluate(ctx.Experience))
+                        return false;
+                }
+            }
+
             return true;
         }
 
@@ -60,6 +74,15 @@ public abstract class ConditionBase
             foreach (var clause in StyleClauses)
             {
                 if (clause != null && clause.Evaluate(ctx.Profile))
+                    return true;
+            }
+        }
+
+        if (ExperienceClauses != null)
+        {
+            foreach (var clause in ExperienceClauses)
+            {
+                if (clause != null && clause.Evaluate(ctx.Experience))
                     return true;
             }
         }
@@ -128,6 +151,51 @@ public class StyleClause
             StyleClauseMode.IsNotStyle => !profile.IsStyle(Style),
             StyleClauseMode.ScoreAtLeast => profile.GetScore(Style) >= Value,
             StyleClauseMode.ScoreAtMost => profile.GetScore(Style) <= Value,
+            _ => false
+        };
+    }
+}
+
+/// <summary>
+/// What an <see cref="ExperienceClause"/> asks about a dimension.
+/// </summary>
+public enum ExperienceClauseMode
+{
+    /// <summary> The dimension is at least <see cref="ExperienceClause.Value"/>. </summary>
+    AtLeast,
+    /// <summary> The dimension is at most <see cref="ExperienceClause.Value"/>. </summary>
+    AtMost
+}
+
+/// <summary>
+/// A condition on a dimension of the Player Experience Model (0-100). What is not known never matches: the clause is false while the
+/// model is off or has no snapshot yet, for <see cref="ExperienceDimension.Overall"/>, while the dimension has no data (confidence 0),
+/// and while its confidence is under <see cref="MinConfidence"/>.
+/// </summary>
+[Serializable]
+public class ExperienceClause
+{
+    public ExperienceDimension Dimension = ExperienceDimension.Frustration;
+    public ExperienceClauseMode Mode = ExperienceClauseMode.AtLeast;
+
+    [Range(0, 100), Tooltip("Value (0-100) to compare the dimension with.")]
+    public float Value = 50f;
+
+    [Range(0, 1), Tooltip("Confidence the dimension needs before this clause can be true. An estimate is worth at most 0.5.")]
+    public float MinConfidence = 0.5f;
+
+    internal bool Evaluate(in PlayerExperience experience)
+    {
+        if (!experience.IsActive || Dimension == ExperienceDimension.Overall) return false;
+
+        float confidence = experience.GetConfidence(Dimension);
+        if (confidence <= 0f || confidence < MinConfidence) return false;
+
+        float value = experience.Get(Dimension);
+        return Mode switch
+        {
+            ExperienceClauseMode.AtLeast => value >= Value,
+            ExperienceClauseMode.AtMost => value <= Value,
             _ => false
         };
     }
@@ -259,16 +327,25 @@ public readonly struct DifficultyContext
     /// <summary> Player profile for the style clauses of conditions. Null when profiling is off. </summary>
     internal readonly IPlayerProfile Profile;
 
+    /// <summary> Snapshot of the Player Experience Model for the experience clauses. Default (not active) when the model is off. </summary>
+    internal readonly PlayerExperience Experience;
+
     public DifficultyContext(float score, float easyThreshold, float difficultThreshold) : this(score, easyThreshold, difficultThreshold, null)
     {
     }
 
     internal DifficultyContext(float score, float easyThreshold, float difficultThreshold, IPlayerProfile profile)
+        : this(score, easyThreshold, difficultThreshold, profile, default)
+    {
+    }
+
+    internal DifficultyContext(float score, float easyThreshold, float difficultThreshold, IPlayerProfile profile, in PlayerExperience experience)
     {
         Score = score;
         EasyThreshold = easyThreshold;
         DifficultThreshold = difficultThreshold;
         Profile = profile;
+        Experience = experience;
     }
 
     public bool Matches(RuleApplicationContext context) => context switch

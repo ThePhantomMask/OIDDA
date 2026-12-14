@@ -407,4 +407,13 @@ public enum ExperienceDimension
     Frustration
 }
 
+/// <summary> Which score the DDA rules read while the Player Experience Model is on. </summary>
+public enum DdaScoreSource
+{
+    /// <summary> The adjustment need N built from the model (gap, frustration, stress, boredom), trusted as much as its data. </summary>
+    Model,
+    /// <summary> The overall score of the metrics, as without the model. </summary>
+    Overall
+}
+
 #endregion

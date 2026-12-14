@@ -24,14 +24,36 @@ public readonly struct ProfileSignals
     public readonly float Stress;
     /// <summary> Director fatigue, 0-100. </summary>
     public readonly float Fatigue;
+    /// <summary>
+    /// True when the Player Experience Model is on and ready: Struggling then reads Performance and Frustration instead of the overall score
+    /// (the estimated Performance already comes from that score).
+    /// </summary>
+    public readonly bool HasExperience;
+    public readonly bool HasPerformance;
+    /// <summary> Performance of the model, 0-100 (100 = very well). </summary>
+    public readonly float Performance;
+    public readonly bool HasFrustration;
+    /// <summary> Frustration of the model, 0-100. </summary>
+    public readonly float Frustration;
 
     public ProfileSignals(bool hasOverallScore, float overallScore, bool hasDirector, float stress, float fatigue)
+        : this(hasOverallScore, overallScore, hasDirector, stress, fatigue, false, false, 0f, false, 0f)
+    {
+    }
+
+    public ProfileSignals(bool hasOverallScore, float overallScore, bool hasDirector, float stress, float fatigue,
+        bool hasExperience, bool hasPerformance, float performance, bool hasFrustration, float frustration)
     {
         HasOverallScore = hasOverallScore;
         OverallScore = overallScore;
         HasDirector = hasDirector;
         Stress = stress;
         Fatigue = fatigue;
+        HasExperience = hasExperience;
+        HasPerformance = hasExperience && hasPerformance;
+        Performance = performance;
+        HasFrustration = hasExperience && hasFrustration;
+        Frustration = frustration;
     }
 
     public static ProfileSignals None => default;
@@ -85,11 +107,29 @@ public readonly struct DecisionRecord
     public readonly DecisionChange[] Changes;
     /// <summary> How strongly the rule acted, as a multiple of its normal strength (1 unless the learning changed it). </summary>
     public readonly float Strength;
+    /// <summary> True when the DDA read the adjustment need N of the Player Experience Model instead of the overall score. </summary>
+    public readonly bool HasModelScore;
+    /// <summary> Adjustment need N before the Director influence (equal to <see cref="BaseScore"/> when <see cref="HasModelScore"/> is false). </summary>
+    public readonly float ModelScore;
+    /// <summary> Snapshot of the Player Experience Model at the decision (not active when the model was off). </summary>
+    public readonly PlayerExperience Experience;
 
     public DecisionRecord(float time, int ruleIndex, string ruleName, DecisionDirection direction, float baseScore, float adjustedScore,
         bool hasDirector, DirectorState directorState, float stress, float fatigue, float engagement, bool isInFlowState,
         bool hasStyle, PlayerStyle leadingStyle, DecisionChange[] changes, float strength = 1f)
+        : this(time, ruleIndex, ruleName, direction, baseScore, adjustedScore, hasDirector, directorState, stress, fatigue, engagement,
+            isInFlowState, hasStyle, leadingStyle, changes, strength, false, baseScore, default)
     {
+    }
+
+    public DecisionRecord(float time, int ruleIndex, string ruleName, DecisionDirection direction, float baseScore, float adjustedScore,
+        bool hasDirector, DirectorState directorState, float stress, float fatigue, float engagement, bool isInFlowState,
+        bool hasStyle, PlayerStyle leadingStyle, DecisionChange[] changes, float strength,
+        bool hasModelScore, float modelScore, in PlayerExperience experience)
+    {
+        HasModelScore = hasModelScore;
+        ModelScore = hasModelScore ? modelScore : baseScore;
+        Experience = experience;
         Time = time;
         RuleIndex = ruleIndex;
         RuleName = ruleName;

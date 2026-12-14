@@ -1,6 +1,6 @@
 # PEM tests
 
-Tests of the Player Experience Model (PEM-1 and PEM-2). A plain .NET console program with no test framework:
+Tests of the Player Experience Model (PEM-1, PEM-2 and PEM-3). A plain .NET console program with no test framework:
 `FlaxStub.cs` stands in for the parts of the FlaxEngine API that OIDDA uses, so the runtime sources compile and run
 without the engine. It is not the engine: what needs Flax (editor fields, saving, a real game) is listed below.
 Flax builds only the modules under `Source`, so this folder is not part of the game build.
@@ -28,6 +28,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   minutes of game (measured performance under 35.5, ReportFailure more often than every 17.8 s, an external Frustration
   metric that stays high, FrustrationRecoveryRate 0), and the recovery once the cause stops (frustration falling every
   second, one Relax -> Build exit, the normal cycle afterwards, no Build/Relax flips).
+- PEM-3: the adjustment need N of the DDA (each term, the clamp, the pull back toward the overall score with uncertain data,
+  N equal to the score with nothing measured), `DdaScoreSource`, experience clauses (modes, confidence, model off, AND/OR,
+  a DDA rule in the game and the one-time warning), the learning records (N and the snapshot, also through episodes),
+  and the Struggling evidence of the profiler (Performance and Frustration instead of the overall score).
 
 ## Traces of master
 

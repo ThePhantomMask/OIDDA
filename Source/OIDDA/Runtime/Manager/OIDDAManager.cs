@@ -113,6 +113,7 @@ public class OIDDAManager : Script
                 _decisionLog.Resize(Director.currentConfig.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
                 ConfigureOutcomes(Director.currentConfig.LearningSettings);
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
+                WarnIfExperienceClausesWithoutModel(Director.currentConfig);
             }
         }
         _timeSinceLastUpdate = _timeSinceLastAdjustment = 0;
@@ -177,11 +178,21 @@ public class OIDDAManager : Script
         }
 
         baseScore = score;
+
+        // Player Experience Model: the rules read the adjustment need N instead of the overall score (same convention: 1 = make it easier).
+        bool usesModelScore = UsesModelScore;
+        if (usesModelScore)
+        {
+            score = _experience.AdjustmentNeed(MetricsAggregator.OverallCoverage(config.Metrics, values), baseScore, out float confidence);
+            if (DebugMode) Debug.Log($"[OIDDA] Experience: overall score {baseScore:F2} -> adjustment need {score:F2} (confidence {confidence:F2})");
+        }
+        float modelScore = score;
+
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
         var cooldown = dynamicCooldown(score);
         if (_timeSinceLastAdjustment < cooldown) return;
 
-        int rulesApplied = ApplyRules(values, score, baseScore, cooldown);
+        int rulesApplied = ApplyRules(values, score, baseScore, cooldown, usesModelScore, modelScore);
 
         if (rulesApplied > 0)
         {
@@ -247,10 +258,14 @@ public class OIDDAManager : Script
         return baseCooldown;
     }
 
-    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown)
+    // The DDA reads N only with the model on and ready, and DdaScoreSource = Model.
+    bool UsesModelScore => _isUseExperience && _experience.IsReady && _experience.Settings.DdaScoreSource == DdaScoreSource.Model;
+
+    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown,
+        bool hasModelScore = false, float modelScore = 0f)
     {
         var config = Director.currentConfig;
-        var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null);
+        var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null, _experience.Current);
         int rulesApplied = 0;
         var now = Time.GameTime;
 
@@ -276,7 +291,7 @@ public class OIDDAManager : Script
             {
                 rulesApplied++;
                 if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
-                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
             }
         }
         return rulesApplied;
@@ -438,7 +453,7 @@ public class OIDDAManager : Script
     public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Time.GameTime);
 
     void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
-        DecisionDirection direction, float strength)
+        DecisionDirection direction, float strength, bool hasModelScore, float modelScore)
     {
         var changes = new DecisionChange[_appliedValues.Count];
         for (int i = 0; i < changes.Length; i++)
@@ -452,7 +467,7 @@ public class OIDDAManager : Script
         var record = new DecisionRecord(
             Time.GameTime, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
             _isUseDirector, Director.CurrentState, Director.StressLevel, Director.FatigueLevel, Director.EngagementLevel, Director.IsInFlowState,
-            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength);
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength, hasModelScore, modelScore, _experience.Current);
 
         _decisionLog.Add(record);
 
@@ -462,7 +477,8 @@ public class OIDDAManager : Script
         CollectEvaluations();
 
         if (DebugMode)
-            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}");
+            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}" +
+                      (hasModelScore ? $", adjustment need {modelScore:F2}" : ""));
     }
 
     #endregion
@@ -549,18 +565,33 @@ public class OIDDAManager : Script
 
     static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;
 
-    static bool ConfigUsesStyleClauses(OIDDAConfig config)
+    static bool ConfigUsesStyleClauses(OIDDAConfig config) => ConfigUses(config, HasStyleClauses);
+
+    private bool _warnedExperienceClauses;
+
+    // Experience clauses are false while the Player Experience Model is off, as style clauses without profiling: say it once.
+    void WarnIfExperienceClausesWithoutModel(OIDDAConfig config)
+    {
+        if (_isUseExperience || _warnedExperienceClauses || !ConfigUses(config, HasExperienceClauses)) return;
+
+        _warnedExperienceClauses = true;
+        Debug.LogWarning("[OIDDA] The config has rules with experience conditions, but UseExperienceModel is off: those conditions are never met. Turn UseExperienceModel on in the OIDDA config.");
+    }
+
+    static bool HasExperienceClauses(ConditionBase condition) => condition?.ExperienceClauses != null && condition.ExperienceClauses.Count > 0;
+
+    static bool ConfigUses(OIDDAConfig config, System.Func<ConditionBase, bool> has)
     {
         if (config.Rules == null) return false;
 
         foreach (var rule in config.Rules)
         {
             if (rule == null || rule.Type == RuleType.None) continue;
-            if (HasStyleClauses(rule.Condition)) return true;
+            if (has(rule.Condition)) return true;
             if (rule.RuleExceptions == null) continue;
 
             foreach (var exception in rule.RuleExceptions)
-                if (exception != null && HasStyleClauses(exception.Condition)) return true;
+                if (exception != null && has(exception.Condition)) return true;
         }
 
         return false;
@@ -582,7 +613,13 @@ public class OIDDAManager : Script
         bool hasScore = MetricsAggregator.HasOverallKey(metrics, values);
 
         float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
-        return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel);
+        if (!_isUseExperience || !_experience.IsReady)
+            return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel);
+
+        // Player Experience Model: Performance and Frustration replace the overall score as Struggling evidence.
+        var experience = _experience.Current;
+        return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel,
+            true, experience.PerformanceConfidence > 0f, experience.Performance, experience.FrustrationConfidence > 0f, experience.Frustration);
     }
 
     #endregion
