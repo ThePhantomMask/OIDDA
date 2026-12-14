@@ -104,7 +104,7 @@ subscription is ignored, with a warning), and again if a scene change replaces t
 
 ## Using styles in rules
 
-A condition (`DDACondition` of a rule or of a rule exception, `DirectorCondition` of a Director rule or exception) has a
+A condition (the `RuleCondition` of a rule or of a rule exception, DDA or Director alike) has a
 list **`StyleClauses`** next to its normal `Clauses`. Both lists follow the same `RequireAll` (AND / OR), so a rule can ask
 for "Aggressive **and** health below 30", or for "Struggling **or** health below 10".
 

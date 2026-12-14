@@ -625,30 +625,16 @@ public class OIDDAManager : Script
 
     static bool ConfigUsesStyleClauses(OIDDAConfig config)
     {
-        if (config.Rules != null)
+        if (config.Rules == null) return false;
+
+        foreach (var rule in config.Rules)
         {
-            foreach (var rule in config.Rules)
-            {
-                if (rule == null) continue;
-                if (HasStyleClauses(rule.Condition)) return true;
-                if (rule.RuleExceptions == null) continue;
+            if (rule == null || rule.Type == RuleType.None) continue;
+            if (HasStyleClauses(rule.Condition)) return true;
+            if (rule.RuleExceptions == null) continue;
 
-                foreach (var exception in rule.RuleExceptions)
-                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
-            }
-        }
-
-        if (config.DirectorRules != null)
-        {
-            foreach (var rule in config.DirectorRules)
-            {
-                if (rule == null) continue;
-                if (HasStyleClauses(rule.Condition)) return true;
-                if (rule.RuleExceptions == null) continue;
-
-                foreach (var exception in rule.RuleExceptions)
-                    if (exception != null && HasStyleClauses(exception.Condition)) return true;
-            }
+            foreach (var exception in rule.RuleExceptions)
+                if (exception != null && HasStyleClauses(exception.Condition)) return true;
         }
 
         return false;

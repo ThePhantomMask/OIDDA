@@ -1,0 +1,104 @@
+using FlaxEngine;
+using OIDDA.Data;
+using System;
+using System.Collections.Generic;
+
+namespace OIDDA;
+
+/// <summary>
+/// OIDDA Rule. One rule type for every system: <see cref="Type"/> says which systems run it
+/// (the DDA, the Director or both), so DDA and Director rules share the same data and the same logic.
+/// </summary>
+[Category(name: "OIDDA Data")]
+public class Rule
+{
+    protected bool isNotException => this is not RuleException;
+    bool showEmotion => isNotException && RunsIn(RuleType.Director);
+
+    [VisibleIf(nameof(isNotException))] public string RuleName;
+
+    /// <summary>
+    /// Which systems run this rule. <see cref="RuleType.DDA"/> (default): the DDA manager, with adaptive learning.
+    /// <see cref="RuleType.Director"/>: the Director pacing, with the score moved by <see cref="Emotion"/>.
+    /// <see cref="RuleType.All"/>: both. <see cref="RuleType.None"/>: the rule is off.
+    /// Exceptions follow the rule they belong to.
+    /// </summary>
+    [VisibleIf(nameof(isNotException)), Tooltip("Which systems run this rule: DDA, Director or both (All). None turns it off.")]
+    public RuleType Type = RuleType.DDA;
+
+    public List<RuleValue> Values = new();
+    public RuleApplicationContext Context = RuleApplicationContext.Always;
+    public RuleCondition Condition;
+
+    /// <summary> Emotion that moves the score the Director gives this rule. Used only when <see cref="Type"/> includes the Director. </summary>
+    [VisibleIf(nameof(showEmotion))] public EmotionType Emotion = EmotionType.Stress;
+
+    [VisibleIf(nameof(isNotException))] public virtual List<RuleException> RuleExceptions { get; set; }
+
+    protected virtual bool FilterValuesByScore => true;
+
+    /// <summary>
+    /// By default a rule value only fires for the operators that fit the current score (Add/Multiply when too easy,
+    /// Subtract/Set when too difficult). Enable this to skip that filter and let <see cref="Context"/> alone decide,
+    /// which also makes Divide, Toggle, Append and the WhenBalanced context usable.
+    /// </summary>
+    [VisibleIf(nameof(isNotException))] public bool IgnoreScoreFilter = false;
+
+    /// <summary>
+    /// True when <paramref name="system"/> runs this rule (any of its flags is in <see cref="Type"/>).
+    /// </summary>
+    public bool RunsIn(RuleType system) => (Type & system) != 0;
+
+    protected static bool IsConditionMet(RuleCondition condition, Dictionary<string, object> metrics) => condition.IsMet(metrics);
+
+    protected static bool IsConditionMet(RuleCondition condition, Dictionary<string, object> metrics, in DifficultyContext ctx) => condition.IsMet(metrics, ctx);
+
+    public virtual bool IsContextSatisfied(in DifficultyContext ctx) => ctx.Matches(Context);
+
+    public IEnumerable<RuleValue> GetValuesToApply(Dictionary<string, object> metrics, DifficultyContext ctx)
+    {
+        if (TryGetActiveException(metrics, ctx, out var exception))
+            return exception.GetOwnValues(ctx);
+
+        if (Condition != null && !IsConditionMet(Condition, metrics, ctx)) return Array.Empty<RuleValue>();
+        if (!IsContextSatisfied(ctx)) return Array.Empty<RuleValue>();
+
+        return GetOwnValues(ctx);
+    }
+
+    protected internal IEnumerable<RuleValue> GetOwnValues(DifficultyContext ctx)
+    {
+        if (Values == null) yield break;
+
+        foreach (var v in Values)
+        {
+            if (v == null) continue;
+            if (FilterValuesByScore && !IgnoreScoreFilter && !v.MatchesScore(ctx)) continue;
+            yield return v;
+        }
+    }
+
+    /// <summary>
+    /// Determines whether there is an active exception that satisfies the specified conditions based on the provided metrics.
+    /// </summary>
+    /// <param name="metrics">A dictionary containing key-value pairs representing metrics used to evaluate exception conditions, cannot be null.</param>
+    /// <param name="ctx">Score, thresholds and profile the exceptions are checked against.</param>
+    /// <param name="activeException">When the method returns true, the first exception whose condition and context are met.</param>
+    protected bool TryGetActiveException(Dictionary<string, object> metrics, in DifficultyContext ctx, out RuleException activeException)
+    {
+        activeException = null;
+
+        if (RuleExceptions == null) return false;
+
+        foreach (var e in RuleExceptions)
+        {
+            if (e?.Condition != null && IsConditionMet(e.Condition, metrics, ctx) && e.IsContextSatisfied(ctx))
+            {
+                activeException = e;
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

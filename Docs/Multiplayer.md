@@ -85,7 +85,7 @@ Assign an `OIDDAGroupConfig` JSON asset to `OIDDAManager.GroupConfig` to turn th
 | `IncludeDefaultPlayer` | on | Turn off where the default player is not a person. The network module does this on a dedicated server. |
 | `UpdateInterval` | 0.25 s | How often the group is evaluated. |
 | `UseSmoothing`, `SmoothingSpeed` | on, 0.1 | Smoothing of what group rules change. |
-| `GroupRules` | empty | Rules of the group Director. They act on group-level variables. |
+| `GroupRules` | empty | Rules of the group Director. They act on group-level variables. A group has no DDA, so every group rule runs in the group Director whatever its `Type` (`DDA`, `Director` or `All`); `None` turns it off. Group configs saved before the rules were unified keep their rules. |
 
 Thresholds and rates of the group Director are set on `OIDDAManager.GroupDirector`.
 

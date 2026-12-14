@@ -21,7 +21,9 @@ To add this plugin project to your game, follow the instructions in the [Flax En
 # Setup
 1. Install the plugin into the Flax Engine game project.
 2. Create GameplayGlobals and assign the variables that are indispensable.
-3. Create a OIDDAConfig JsonAsset and assign the metrics and rules/exceptions.
+3. Create a OIDDAConfig JsonAsset and assign the metrics and rules/exceptions. Every rule lives in the single `Rules` list:
+   its `Type` (`DDA`, `Director`, or `All` for both) says which system runs it. Configs with the old `DirectorRules` list
+   are migrated when loaded (those rules move to the end of `Rules` with `Type = Director`).
 4. Assign the relevant GameplayGlobals and OIDDAConfig JsonAsset within OIDDA Settings.
 5. Assign any static agents you feel you are using with a name and then script, agent type.
 6. Add in the scene on an actor the OIDDA Manager script.
@@ -96,4 +98,3 @@ This project is dual-licensed:
 
 # Support
 You are free to contribute to the plugin to improve it.
-You can also create forks with modifications dedicated exclusively to your project.

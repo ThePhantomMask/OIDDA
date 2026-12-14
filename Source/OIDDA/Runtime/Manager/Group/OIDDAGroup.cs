@@ -117,9 +117,10 @@ public sealed class OIDDAGroup
             UseDDASmoothing = config.UseSmoothing,
             SmoothingSpeed = config.SmoothingSpeed,
             UseDirector = true,
-            DirectorRules = config.GroupRules ?? new List<DirectorRule>()
+            Rules = config.GroupRules ?? new List<Rule>()
         };
         _director.currentConfig = directorConfig;
+        _director.RuleTypes = RuleType.All;
         _director.isDirectorSmoothing = config.UseSmoothing;
     }
 

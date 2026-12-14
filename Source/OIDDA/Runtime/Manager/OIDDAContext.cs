@@ -140,9 +140,11 @@ public sealed class OIDDAContext
         _director.ResetSmoothing();
         _profiler.Reset();
         _decisionLog.Clear();
-        _outcomes.Clear();
-        _learner.Clear();
+        // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
+        _outcomes.Clear();
+        CollectEvaluations();
+        _learner.Clear();
         _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
@@ -213,8 +215,8 @@ public sealed class OIDDAContext
     void AnalyzeAndApplyInternal()
     {
         var config = _director.currentConfig;
-        if (config == null || config.Rules == null || config.Metrics == null ||
-            config.Rules.Count == 0 || config.Metrics.Count == 0) return;
+        if (config == null || config.Metrics == null || config.Metrics.Count == 0 ||
+            !config.HasRulesFor(RuleType.DDA)) return;
 
         // Cheap early exit: nothing below can use a cooldown shorter than the smallest multiplier.
         if (_timeSinceLastAdjustment < _owner.AdjustmentCooldown * MinCooldownFactor) return;
@@ -312,7 +314,7 @@ public sealed class OIDDAContext
         for (int i = 0; i < config.Rules.Count; i++)
         {
             var rule = config.Rules[i];
-            if (rule == null) continue;
+            if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
 
             if (_isUseLearning) _appliedValues.Clear();
 
@@ -375,14 +377,22 @@ public sealed class OIDDAContext
 
         _outcomeVariables.Clear();
         for (int i = 0; i < names.Count; i++) _outcomeVariables.Add(float.NaN);
-        _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
-            directions.ToArray(), weights.ToArray());
         _evaluations.Clear();
+        _outcomes.Configure(settings?.OutcomeWindowSeconds ?? 30f, settings?.OutcomeMinChange ?? 0.05f, settings?.OutcomeFullChange ?? 0.25f,
+            directions.ToArray(), weights.ToArray(),
+            new AttributionOptions(settings?.UseAttribution ?? true, settings?.PreWindowSeconds ?? 5f, settings?.NoiseSigma ?? 1.5f,
+                settings?.TrendHorizonSeconds ?? 0f, settings?.ReversionSeconds ?? 0f, settings?.LevelHalfLifeSeconds ?? 600f,
+                settings?.MinCleanliness ?? 0.5f, settings?.MinControls ?? 5),
+            new EpisodeOptions(settings?.UseEpisodes ?? false, settings?.EpisodeGapSeconds ?? 0f, settings?.MaxEpisodeSeconds ?? 0f));
+
+        // An episode that was open when the configuration was applied again comes out as an interrupted verdict.
+        CollectEvaluations();
         _outcomeTimer = 0f;
 
         _applyLearning = _isUseLearning && settings != null && settings.ApplyLearning;
         _learner.Configure(settings?.MinSamples ?? 3, settings?.MinStrength ?? 0.25f, settings?.MaxStrength ?? 2f,
-            settings?.EscalationFactor ?? 1.5f, settings?.RetreatFactor ?? 0.5f, settings?.MaxCooldownFactor ?? 4f, settings?.HalfLifeSeconds ?? 600f);
+            settings?.EscalationFactor ?? 1.5f, settings?.RetreatFactor ?? 0.5f, settings?.MaxCooldownFactor ?? 4f, settings?.HalfLifeSeconds ?? 600f,
+            settings?.CounterproductivePolicy ?? CounterproductivePolicy.Standard, settings?.ExceptionConfidence ?? AdaptiveLearner.DefaultExceptionConfidence);
     }
 
     void ReadOutcomeVariables(Dictionary<string, object> values)
@@ -395,7 +405,8 @@ public sealed class OIDDAContext
 
     void UpdateOutcomes(float deltaTime)
     {
-        if (_outcomes.PendingCount == 0) return;
+        // The attribution needs the score all the time (the moment before a decision, the typical level of a Director state).
+        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling) return;
 
         _outcomeTimer += deltaTime;
         if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
@@ -413,7 +424,9 @@ public sealed class OIDDAContext
         if (!any) return;
 
         ReadOutcomeVariables(values);
-        _outcomes.Sample(Age, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables);
+        var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
+        _outcomes.Sample(Age, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, _director.CurrentState,
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default);
         _outcomes.Update(Age, _owner.EasyThreshold, _owner.DifficultThreshold);
         CollectEvaluations();
     }
@@ -431,8 +444,15 @@ public sealed class OIDDAContext
             if (_owner.DebugMode)
             {
                 var d = evaluation.Decision;
+                var diagnostic = evaluation.DiagnosticOutcome != evaluation.Outcome ? "; diagnostic outcome " + evaluation.DiagnosticOutcome : "";
+                var actionability = evaluation.IsActionable ? ", actionable" : ", not actionable (" + evaluation.NotActionable + diagnostic + ")";
                 Debug.Log($"[OIDDA] Verdict: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) was {evaluation.Outcome}{(evaluation.IsPartial ? " (partial)" : "")}, " +
-                          $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}");
+                          (evaluation.IsMeasured
+                              ? $"effect {evaluation.Effect:F2}, distance from the band {evaluation.DistanceBefore:F2} -> {evaluation.DistanceAfter:F2}, "
+                              : $"not measured ({evaluation.Measurement}: {evaluation.JudgedSamples} of {evaluation.ExpectedSamples:F0} samples), distance from the band {evaluation.DistanceBefore:F2} before, ") +
+                          $"confidence {evaluation.Confidence:F2}, cleanliness {evaluation.Cleanliness:F2}, {evaluation.SimultaneousCount} at once, confounds {evaluation.Confounds}" +
+                          actionability +
+                          (evaluation.EpisodeId >= 0 ? $", episode {evaluation.EpisodeId} (chain {evaluation.EpisodeRootId}, segment {evaluation.SegmentIndex}; {evaluation.EpisodeDecisionCount} decisions, {evaluation.DistinctRuleCount} rule(s), in {evaluation.EpisodeSeconds:F0} s, share {evaluation.CreditShare:F2})" : ""));
             }
 
             if (_applyLearning)
@@ -442,7 +462,8 @@ public sealed class OIDDAContext
                 {
                     var d = evaluation.Decision;
                     var now = evaluation.EvaluatedAt;
-                    Debug.Log($"[OIDDA] Learning: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) {change}: strength {_learner.GetStrength(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}, " +
+                    var basis = _learner.LastChangeWasException ? "alone" : "confirmed";
+                    Debug.Log($"[OIDDA] Learning: rule {d.RuleIndex} '{d.RuleName}' ({d.Direction}) {change} ({basis}): strength {_learner.GetStrength(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}, " +
                               $"cooldown x{_learner.GetCooldownFactor(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, now):F2}");
                 }
             }

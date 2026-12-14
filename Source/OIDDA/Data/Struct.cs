@@ -133,9 +133,111 @@ public readonly struct DecisionEvaluation
     public readonly float Weight;
     /// <summary> Game time (seconds) when the verdict was made. </summary>
     public readonly float EvaluatedAt;
+    /// <summary> How the base score changed from before the decision to the second half of the window. </summary>
+    public readonly float ObservedChange;
+    /// <summary> How much it was expected to change without the decision (0 without a baseline). </summary>
+    public readonly float ExpectedChange;
+    /// <summary>
+    /// What the decision is credited with, in score units: how far the score ended from where it was expected, in the direction the decision pushed it
+    /// (for a decision made in the band: how much closer to the band than expected; without a baseline: than before). Negative when it went the other way.
+    /// </summary>
+    public readonly float AttributedEffect;
+    /// <summary> 0 to 1: how well the attributed effect could be measured. 1 when attribution is off (not assessed). </summary>
+    public readonly float Confidence;
+    /// <summary> What the expected change was worked out from. </summary>
+    public readonly BaselineSource BaselineSource;
+    /// <summary>
+    /// 0 to 1: how free of other decisions the moment before and the second half of the window were. 1 when attribution is off or nothing overlapped.
+    /// Under <c>MinCleanliness</c> the verdict is <see cref="DecisionOutcome.Inconclusive"/>.
+    /// </summary>
+    public readonly float Cleanliness;
+    /// <summary> How many rules fired in the same cycle as this one, itself included (1 when it was alone, and when attribution is off). </summary>
+    public readonly int SimultaneousCount;
+    /// <summary> What else may have moved the score. </summary>
+    public readonly AttributionConfounds Confounds;
+    /// <summary> How many controls (stretches of time without a decision, started in the same situation) the expectation comes from. 0 when it does not. </summary>
+    public readonly int ControlCount;
+    /// <summary> The episode this verdict is about (decisions of the same direction closer than the gap), or -1 when episodes are off. </summary>
+    public readonly int EpisodeId;
+    /// <summary> How many decisions the episode had, all rules together. 1 when episodes are off or the episode was a single decision. </summary>
+    public readonly int EpisodeDecisionCount;
+    /// <summary> Seconds from the first to the last decision of the episode. </summary>
+    public readonly float EpisodeSeconds;
+    /// <summary> The episode this one goes on from (it reached its maximum length), or -1. </summary>
+    public readonly int ContinuationOf;
+    /// <summary> How many times this rule fired in the episode. </summary>
+    public readonly int ActivationCount;
+    /// <summary> This rule's share of the episode's credit: its activations over all of them. The shares of an episode add up to 1. 1 when episodes are off. </summary>
+    public readonly float CreditShare;
+    /// <summary> The first episode of the chain this one belongs to (its own id when it is not a continuation), or -1 when episodes are off. </summary>
+    public readonly int EpisodeRootId;
+    /// <summary> Position in the chain: 0 for the original episode, 1 for the first continuation, and so on. </summary>
+    public readonly int SegmentIndex;
+    /// <summary> How many different rules fired in the episode. It tells how many rules share the observation, not how many observations there are (always one). </summary>
+    public readonly int DistinctRuleCount;
+    /// <summary> Samples of the score in the moment before the decision. </summary>
+    public readonly int BaselineSamples;
+    /// <summary>
+    /// Whether <see cref="Effect"/>, <see cref="DistanceAfter"/>, <see cref="BaseScoreAfter"/>, <see cref="ObservedChange"/> and <see cref="AttributedEffect"/> are
+    /// measurements. When it is not <see cref="MeasurementStatus.Valid"/> they are NaN, never a number that looks like one.
+    /// </summary>
+    public readonly MeasurementStatus Measurement;
+    /// <summary> Samples of the score in the judged part of the window. </summary>
+    public readonly int JudgedSamples;
+    /// <summary> How many samples that part should have had (one every sample interval). </summary>
+    public readonly float ExpectedSamples;
+    /// <summary> What <see cref="BaseScoreAfter"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticScoreAfter;
+    /// <summary> What <see cref="ObservedChange"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticObservedChange;
+    /// <summary> What <see cref="Effect"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticEffect;
+    /// <summary> What <see cref="AttributedEffect"/> would have been. NaN unless <see cref="Measurement"/> is <see cref="MeasurementStatus.Insufficient"/>. For diagnosis only. </summary>
+    public readonly float DiagnosticAttributedEffect;
+
+    /// <summary> The numbers describing what the score did are measurements (not NaN, not for diagnosis only). </summary>
+    public bool IsMeasured => Measurement == MeasurementStatus.Valid;
+
+    /// <summary>
+    /// What the judgement concluded before a verdict was made inconclusive for a reason other than missing data (a long episode that looked Effective, a
+    /// continuation, a decision with too little cleanliness). The same as <see cref="Outcome"/> otherwise. For diagnosis: nothing acts on it.
+    /// </summary>
+    public readonly DecisionOutcome DiagnosticOutcome;
+    /// <summary>
+    /// The verdict may change a strategy. A verdict that is not actionable is still reported and logged, with its outcome and confounds, but the learner ignores it:
+    /// <see cref="NotActionable"/> says why. True when attribution is off (judged as it always was).
+    /// </summary>
+    public readonly bool IsActionable;
+    /// <summary> Why the verdict is not actionable (<see cref="NotActionableReason.None"/> when it is). </summary>
+    public readonly NotActionableReason NotActionable;
+    /// <summary>
+    /// <see cref="Confidence"/> before the limit on an Effective verdict without controls. The same as <see cref="Confidence"/> otherwise (0 when nothing was measured).
+    /// It keeps what the confounds took off (Director state, style, cleanliness) visible where the limit would flatten it.
+    /// </summary>
+    public readonly float ConfidenceBeforeCap;
+    /// <summary> How many of this rule's activations in the episode were in the Director state of its first one (the one the verdict is about). 1 for a decision on its own. </summary>
+    public readonly int ActivationsInReferenceState;
+    /// <summary>
+    /// For an episode: how many times this rule fired in each Director state, indexed by <c>(int)state + 1</c> (index 0: Director off). Null when episodes are off.
+    /// </summary>
+    public readonly int[] ActivationsByDirectorState;
+
+    /// <summary> See <see cref="AttributionConfounds.HorizonMismatch"/>. </summary>
+    public bool HorizonMismatch => (Confounds & AttributionConfounds.HorizonMismatch) != 0;
+
+    /// <summary> This verdict is about a continuation: it describes what happened and teaches nothing. </summary>
+    public bool IsContinuation => ContinuationOf >= 0;
 
     public DecisionEvaluation(DecisionRecord decision, DecisionOutcome outcome, float effect, float distanceBefore, float distanceAfter,
-        float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt)
+        float baseScoreAfter, int variablesUsed, bool isPartial, float weight, float evaluatedAt, float observedChange = 0f,
+        float expectedChange = 0f, float attributedEffect = 0f, float confidence = 1f, BaselineSource baselineSource = BaselineSource.None,
+        float cleanliness = 1f, int simultaneousCount = 1, AttributionConfounds confounds = AttributionConfounds.None, int controlCount = 0,
+        int episodeId = -1, int episodeDecisionCount = 1, float episodeSeconds = 0f, int continuationOf = -1, int activationCount = 1, float creditShare = 1f,
+        int episodeRootId = -1, int segmentIndex = 0, int distinctRuleCount = 1, int baselineSamples = 0,
+        MeasurementStatus measurement = MeasurementStatus.Valid, int judgedSamples = 0, float expectedSamples = 0f,
+        float diagnosticScoreAfter = float.NaN, float diagnosticObservedChange = float.NaN, float diagnosticEffect = float.NaN, float diagnosticAttributedEffect = float.NaN,
+        DecisionOutcome? diagnosticOutcome = null, bool isActionable = true, NotActionableReason notActionable = NotActionableReason.None,
+        int activationsInReferenceState = -1, int[] activationsByDirectorState = null, float? confidenceBeforeCap = null)
     {
         Decision = decision;
         Outcome = outcome;
@@ -147,6 +249,153 @@ public readonly struct DecisionEvaluation
         IsPartial = isPartial;
         Weight = weight;
         EvaluatedAt = evaluatedAt;
+        ObservedChange = observedChange;
+        ExpectedChange = expectedChange;
+        AttributedEffect = attributedEffect;
+        Confidence = confidence;
+        BaselineSource = baselineSource;
+        Cleanliness = cleanliness;
+        SimultaneousCount = simultaneousCount;
+        Confounds = confounds;
+        ControlCount = controlCount;
+        EpisodeId = episodeId;
+        EpisodeDecisionCount = episodeDecisionCount;
+        EpisodeSeconds = episodeSeconds;
+        ContinuationOf = continuationOf;
+        ActivationCount = activationCount;
+        CreditShare = creditShare;
+        EpisodeRootId = episodeRootId;
+        SegmentIndex = segmentIndex;
+        DistinctRuleCount = distinctRuleCount;
+        BaselineSamples = baselineSamples;
+        Measurement = measurement;
+        JudgedSamples = judgedSamples;
+        ExpectedSamples = expectedSamples;
+        DiagnosticScoreAfter = diagnosticScoreAfter;
+        DiagnosticObservedChange = diagnosticObservedChange;
+        DiagnosticEffect = diagnosticEffect;
+        DiagnosticAttributedEffect = diagnosticAttributedEffect;
+        DiagnosticOutcome = diagnosticOutcome ?? outcome;
+        IsActionable = isActionable;
+        NotActionable = notActionable;
+        ActivationsInReferenceState = activationsInReferenceState < 0 ? activationCount : activationsInReferenceState;
+        ActivationsByDirectorState = activationsByDirectorState;
+        ConfidenceBeforeCap = confidenceBeforeCap ?? confidence;
+    }
+}
+
+/// <summary>
+/// Tuning of the attribution (see <see cref="AttributionModel"/>).
+/// </summary>
+public readonly struct AttributionOptions
+{
+    /// <summary> Off: decisions are judged by the score before and after, as they were before the attribution existed. </summary>
+    public readonly bool Enabled;
+    /// <summary> Seconds before a decision that describe the moment before it. </summary>
+    public readonly float PreWindowSeconds;
+    /// <summary> An effect counts only beyond this many standard deviations of its uncertainty. </summary>
+    public readonly float NoiseSigma;
+    /// <summary> About how many seconds the trend the score already had are allowed to continue. 0: the trend is ignored. </summary>
+    public readonly float TrendHorizonSeconds;
+    /// <summary> Time constant, in seconds, of the score going back to the typical level of the Director state. 0: it is ignored. </summary>
+    public readonly float ReversionSeconds;
+    /// <summary> Half-life, in seconds, of the typical level of a Director state. </summary>
+    public readonly float LevelHalfLifeSeconds;
+    /// <summary> Under this cleanliness (0 to 1) a decision is <see cref="DecisionOutcome.Inconclusive"/>. 0: never. </summary>
+    public readonly float MinCleanliness;
+    /// <summary> Controls a situation needs before they replace the other baselines. 0: controls are not collected. </summary>
+    public readonly int MinControls;
+
+    public AttributionOptions(bool enabled, float preWindowSeconds, float noiseSigma, float trendHorizonSeconds, float reversionSeconds,
+        float levelHalfLifeSeconds, float minCleanliness = 0.5f, int minControls = 0)
+    {
+        MinCleanliness = minCleanliness;
+        MinControls = minControls;
+        Enabled = enabled;
+        PreWindowSeconds = preWindowSeconds;
+        NoiseSigma = noiseSigma;
+        TrendHorizonSeconds = trendHorizonSeconds;
+        ReversionSeconds = reversionSeconds;
+        LevelHalfLifeSeconds = levelHalfLifeSeconds;
+    }
+}
+
+/// <summary>
+/// Tuning of the episodes: decisions of the same direction that come closer than a gap are judged together, as one intervention.
+/// </summary>
+public readonly struct EpisodeOptions
+{
+    /// <summary> Off: every decision is judged on its own. Needs attribution. </summary>
+    public readonly bool Enabled;
+    /// <summary> Seconds between two decisions of the same episode at most. 0: one observation window. </summary>
+    public readonly float GapSeconds;
+    /// <summary> Seconds an episode can last before it is judged and a continuation starts. 0: three observation windows. </summary>
+    public readonly float MaxSeconds;
+
+    public EpisodeOptions(bool enabled, float gapSeconds = 0f, float maxSeconds = 0f)
+    {
+        Enabled = enabled;
+        GapSeconds = gapSeconds;
+        MaxSeconds = maxSeconds;
+    }
+}
+
+/// <summary>
+/// What the score did by itself in situations like the one of a decision, from the controls (see <see cref="ControlStore"/>).
+/// </summary>
+public readonly struct ControlBaseline
+{
+    public readonly bool Has;
+    /// <summary> Mean change of the score over a stretch of time (second half against the start), in score units. </summary>
+    public readonly float MeanChange;
+    /// <summary> How much that change varies from one control to the next. </summary>
+    public readonly float Spread;
+    /// <summary> How many controls the (aged) weights are worth. </summary>
+    public readonly float EffectiveCount;
+    /// <summary> Controls used. </summary>
+    public readonly int Count;
+
+    public ControlBaseline(bool has, float meanChange, float spread, float effectiveCount, int count)
+    {
+        Has = has;
+        MeanChange = meanChange;
+        Spread = spread;
+        EffectiveCount = effectiveCount;
+        Count = count;
+    }
+}
+
+/// <summary>
+/// The result of the attribution of one decision.
+/// </summary>
+public readonly struct AttributionResult
+{
+    /// <summary> The score before the decision: the line through the window before it, taken at the decision. </summary>
+    public readonly float BeforeLevel;
+    /// <summary> The score expected after the decision if there had been none. </summary>
+    public readonly float ExpectedLevel;
+    /// <summary> The score observed after the decision. </summary>
+    public readonly float ObservedLevel;
+    public readonly float ObservedChange, ExpectedChange;
+    /// <summary> How far the observed score ended from the expected one, in the direction the decision pushed it: positive is better than expected. </summary>
+    public readonly float EffectScore;
+    /// <summary> Uncertainty of the effect, in score units (one standard deviation). </summary>
+    public readonly float Noise;
+    public readonly float Confidence;
+    public readonly BaselineSource Source;
+
+    public AttributionResult(float beforeLevel, float expectedLevel, float observedLevel, float observedChange, float expectedChange,
+        float effectScore, float noise, float confidence, BaselineSource source)
+    {
+        BeforeLevel = beforeLevel;
+        ExpectedLevel = expectedLevel;
+        ObservedLevel = observedLevel;
+        ObservedChange = observedChange;
+        ExpectedChange = expectedChange;
+        EffectScore = effectScore;
+        Noise = noise;
+        Confidence = confidence;
+        Source = source;
     }
 }
 

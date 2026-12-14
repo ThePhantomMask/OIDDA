@@ -41,10 +41,11 @@ public class OIDDAGroupConfig
 
     /// <summary>
     /// Rules of the group Director. They act on group-level variables (see <see cref="OIDDAGroup.Store"/>), and their
-    /// conditions can read the Group.* variables.
+    /// conditions can read the Group.* variables. A group has no DDA, so the group Director runs every rule here whatever its
+    /// <see cref="Rule.Type"/> (DDA, Director or All); a rule with Type None is off.
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Group Director")]
-    public List<DirectorRule> GroupRules = new();
+    public List<Rule> GroupRules = new();
 
     protected bool isPercentile => Aggregation == GroupAggregation.Percentile;
 }

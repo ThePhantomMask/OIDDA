@@ -36,6 +36,10 @@ public class DirectorManager
     [HideInEditor] public bool DebugMode;
     [HideInEditor] public OIDDAConfig currentConfig;
 
+    // Which rules of the config this Director runs: the ones whose Type includes the Director. A group Director runs every rule
+    // that is not off (RuleType.All), because a group has no DDA of its own.
+    internal RuleType RuleTypes = RuleType.Director;
+
     // Current state
     public DirectorState CurrentState {  get; private set; }
     public float CurrentIntensity {  get; private set; }
@@ -229,7 +233,7 @@ public class DirectorManager
         FatigueLevel = Mathf.Clamp(inputs.Fatigue, 0f, 100f);
         CurrentIntensity = Mathf.Clamp(inputs.Intensity + _groupBoost, 0f, 100f);
 
-        if (currentConfig != null && currentConfig.DirectorRules != null && currentConfig.DirectorRules.Count > 0)
+        if (currentConfig != null && currentConfig.HasRulesFor(RuleTypes))
             ApplyRules(store.Values, inputs.Score, deltaTime);
 
         UpdateEngagement(deltaTime);
@@ -438,7 +442,7 @@ public class DirectorManager
     protected float CalculateScoreByData(Dictionary<string,object> values, float deltatime)
     {
         var score = MetricsAggregator.CalculateOverallScore(currentConfig.Metrics, values);
-        if (currentConfig.DirectorRules != null && currentConfig.DirectorRules.Count > 0)
+        if (currentConfig.HasRulesFor(RuleTypes))
             ApplyRules(values, score, deltatime);
         return score;
     }
@@ -449,9 +453,9 @@ public class DirectorManager
         var difficult = Mathf.Max(stressRate, fatigueRate);
 
         int rulesApplied = 0;
-        foreach (var rule in currentConfig.DirectorRules)
+        foreach (var rule in currentConfig.Rules)
         {
-            if (rule == null) continue;
+            if (rule == null || !rule.RunsIn(RuleTypes)) continue;
 
             var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult, Profile);
@@ -469,7 +473,7 @@ public class DirectorManager
     /// </summary>
     const float EmotionReferenceStep = 1f / 60f;
 
-    float CalculateScoreByEmotion(DirectorRule rule)
+    float CalculateScoreByEmotion(Rule rule)
     {
         const float step = EmotionReferenceStep;
         return rule.Emotion switch
