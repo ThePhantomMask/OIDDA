@@ -62,6 +62,12 @@ public class DirectorManager
     /// </summary>
     internal IPlayerProfile Profile { get; set; }
 
+    /// <summary>
+    /// Player Experience Model of the same player. Set by the manager (null when the model is off); not serialized.
+    /// For now only read by <see cref="Statistics"/> and <see cref="DebugInfo"/>: the pacing does not use it yet.
+    /// </summary>
+    internal PlayerExperienceModel Experience { get; set; }
+
     public DirectorManager()
     {
         CurrentState = DirectorState.Build;
@@ -423,7 +429,10 @@ public class DirectorManager
     public string DebugInfo =>
        $"State: {CurrentState} | Intensity: {CurrentIntensity:F1} | " +
        $"Stress: {StressLevel:F1} | Fatigue: {FatigueLevel:F1} | " +
-       $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s";
+       $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s" +
+       (Experience != null && Experience.IsActive
+           ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}"
+           : "");
 
     /// <summary>
     /// Calculates the average intensity of events that occurred within the specified number of seconds before the current game time.
@@ -471,7 +480,9 @@ public class DirectorManager
         TimeInCurrentState = timeInCurrentState,
         TimeSinceLastPeak = timeSinceLastPeak,
         IsInFlowState = IsInFlowState,
-        EventCount = intensityHistory.Count
+        EventCount = intensityHistory.Count,
+        FrustrationLevel = Experience != null ? Experience.Current.Frustration : 0f,
+        ChallengeGap = Experience != null ? Experience.Current.ChallengeGap : 0f
     };
 }
 
@@ -501,4 +512,8 @@ public struct DirectorStatistics
     public float TimeSinceLastPeak;
     public bool IsInFlowState;
     public int EventCount;
+    /// <summary> Frustration of the Player Experience Model (0-100). 0 with the model off. </summary>
+    public float FrustrationLevel;
+    /// <summary> Difficulty minus Performance of the Player Experience Model (-100..100). 0 with the model off. </summary>
+    public float ChallengeGap;
 }

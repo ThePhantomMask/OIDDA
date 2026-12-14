@@ -18,6 +18,9 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
+            // Metrics of a Player Experience Model dimension stay out unless they ask to count (all metrics of older configs are Overall).
+            if (!metric.CountsInOverallScore) continue;
+
             if (currentValues.TryGetValue(metric.MetricName, out object value))
             {
                 totalWeightedScore += metric.CalculateWeightedScore(value);
@@ -28,6 +31,23 @@ public static class MetricsAggregator
         if (totalWeight > 0) return Mathf.Saturate(totalWeightedScore / totalWeight);
 
         return 0.5f;
+    }
+
+    /// <summary>
+    /// True when at least one metric of the overall score has a value: only then is the overall score evidence
+    /// (with none, <see cref="CalculateOverallScore"/> returns a made-up 0.5).
+    /// </summary>
+    public static bool HasOverallData(List<Metrics> metrics, Dictionary<string, object> currentValues)
+    {
+        if (metrics == null || currentValues == null) return false;
+
+        foreach (var metric in metrics)
+        {
+            if (metric == null || !metric.CountsInOverallScore) continue;
+            if (currentValues.ContainsKey(metric.MetricName)) return true;
+        }
+
+        return false;
     }
 
     public static MetricsAnalysis Analyze(List<Metrics> metrics, Dictionary<string, object> currentValues,
@@ -41,6 +61,7 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
+            if (!metric.CountsInOverallScore) continue;
             if (!currentValues.TryGetValue(metric.MetricName, out var value)) continue;
             analysis.MetricInfos.Add(metric.GetInfo(value));
         }
@@ -57,6 +78,7 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
+            if (!metric.CountsInOverallScore) continue;
             if (!currentValues.TryGetValue(metric.MetricName, out var currentValue)) continue;
 
             if (metric.IndicatesDifficulty(currentValue, threshold))

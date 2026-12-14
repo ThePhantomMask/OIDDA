@@ -1,0 +1,283 @@
+﻿using FlaxEngine;
+using OIDDA.Data;
+using System;
+using System.Collections.Generic;
+
+namespace OIDDA;
+
+/// <summary>
+/// Evidence the manager hands to the experience model besides the game variables: the overall score and the Director's own estimates.
+/// </summary>
+internal readonly struct ExperienceSignals
+{
+    /// <summary> True when at least one metric of the overall score has a value. </summary>
+    public readonly bool HasOverallScore;
+    /// <summary> Overall score, 0-1 (1 = too difficult). </summary>
+    public readonly float OverallScore;
+    /// <summary> True when the Director is on: the three values below are then its estimates (0-100). </summary>
+    public readonly bool HasDirector;
+    public readonly float Stress, Fatigue, Engagement;
+
+    public ExperienceSignals(bool hasOverallScore, float overallScore, bool hasDirector, float stress, float fatigue, float engagement)
+    {
+        HasOverallScore = hasOverallScore;
+        OverallScore = overallScore;
+        HasDirector = hasDirector;
+        Stress = stress;
+        Fatigue = fatigue;
+        Engagement = engagement;
+    }
+}
+
+/// <summary>
+/// Player Experience Model: keeps six separate dimensions (Difficulty, Performance, Stress, Engagement, Fatigue, Frustration),
+/// each 0-100 with a confidence 0-1, so the systems that read it do not depend on one aggregate score.
+/// </summary>
+/// <remarks>
+/// A dimension can be measured (metrics with that <see cref="Metrics.Dimension"/>), estimated, or both; with both, each side counts
+/// <see cref="ExperienceSettings.MeasuredWeight"/> (or its complement) times its confidence. Measured confidence = share of the metric
+/// weight that has a value. Estimates: Performance from the overall score; Stress, Fatigue and Engagement from the Director;
+/// Frustration from its own integrator (performance under a threshold, ORS failure and success reports). Difficulty is never estimated.
+/// Every smoothing and rate uses the real elapsed time. With the model off nothing runs and <see cref="Current"/> is the default snapshot.
+/// </remarks>
+public class PlayerExperienceModel
+{
+    /// <summary> Confidence of an estimate (Performance from the score, the Director's Stress, Fatigue and Engagement, reported events). </summary>
+    internal const float EstimateConfidence = 0.5f;
+
+    /// <summary> Share of the frustration recovery rate that applies while the performance is not over the threshold (or unknown). </summary>
+    internal const float SlowRecoveryFactor = 0.3f;
+
+    /// <summary> Value of a dimension with nothing to read: Difficulty and Performance are neutral, the others start from nothing. </summary>
+    internal const float NeutralLevel = 50f;
+
+    private struct Reading
+    {
+        public bool Has;
+        public float Value, Confidence;
+    }
+
+    private ExperienceSettings _settings = new();
+    private List<Metrics> _metrics;
+    private bool _active;
+
+    private float _accumulated;
+    private bool _difficultySeeded, _performanceSeeded, _eventsSeen;
+    private float _difficultyAverage, _performanceAverage, _frustration;
+    private int _pendingFailures, _pendingSuccesses;
+    private PlayerExperience _current;
+
+    /// <summary> True when the model is on. </summary>
+    public bool IsActive => _active;
+
+    public ExperienceSettings Settings => _settings;
+
+    /// <summary> The latest snapshot. Default (every field 0, <c>IsActive</c> false) while the model is off or before its first update. </summary>
+    public PlayerExperience Current => _current;
+
+    /// <summary>
+    /// Turns the model on or off and sets its metrics and settings. Nothing is lost when they are the same as before; otherwise it starts from scratch.
+    /// </summary>
+    public void Configure(bool active, List<Metrics> metrics, ExperienceSettings settings)
+    {
+        settings ??= new ExperienceSettings();
+        if (active == _active && ReferenceEquals(metrics, _metrics) && ReferenceEquals(settings, _settings)) return;
+
+        _active = active;
+        _metrics = metrics;
+        _settings = settings;
+        Reset();
+    }
+
+    /// <summary>
+    /// Forgets everything: smoothing, frustration, pending reports and the snapshot.
+    /// </summary>
+    public void Reset()
+    {
+        _accumulated = 0f;
+        _difficultySeeded = _performanceSeeded = _eventsSeen = false;
+        _difficultyAverage = _performanceAverage = _frustration = 0f;
+        _pendingFailures = _pendingSuccesses = 0;
+        _current = default;
+    }
+
+    /// <summary>
+    /// Counts a failure reported by the game. Every report counts, also several in the same frame: they are applied at the next update.
+    /// Ignored while the model is off.
+    /// </summary>
+    public void ReportFailure()
+    {
+        if (_active && _pendingFailures < int.MaxValue) _pendingFailures++;
+    }
+
+    /// <summary>
+    /// Counts a success reported by the game. Every report counts, also several in the same frame: they are applied at the next update.
+    /// Ignored while the model is off.
+    /// </summary>
+    public void ReportSuccess()
+    {
+        if (_active && _pendingSuccesses < int.MaxValue) _pendingSuccesses++;
+    }
+
+    /// <summary>
+    /// Adds the frame time and tells whether an update is due. Cheap, so it can run every frame: the caller reads the
+    /// game variables (which may be a copy) only when it returns true. Always false while the model is off.
+    /// </summary>
+    public bool ShouldUpdate(float deltaTime)
+    {
+        if (!_active) return false;
+        if (deltaTime > 0f) _accumulated += deltaTime;
+        return _accumulated >= Math.Max(0f, _settings.UpdateInterval);
+    }
+
+    /// <summary>
+    /// Updates every dimension with the time added by <see cref="ShouldUpdate"/>. Call it when that returned true.
+    /// </summary>
+    internal void Update(Dictionary<string, object> values, in ExperienceSignals signals)
+    {
+        if (!_active) return;
+
+        float elapsed = _accumulated;
+        _accumulated = 0f;
+
+        float measuredWeight = Mathf.Saturate(_settings.MeasuredWeight);
+
+        // Difficulty: measured only, smoothed. Neutral and untrusted while no metric has a value.
+        var difficulty = Read(values, ExperienceDimension.Difficulty);
+        difficulty = Smooth(difficulty, ref _difficultyAverage, ref _difficultySeeded, elapsed, _settings.DifficultySmoothingSeconds);
+
+        // Performance: measured (smoothed) and estimated from the overall score (1 = too difficult, so 0 performance).
+        var performance = Read(values, ExperienceDimension.Performance);
+        performance = Smooth(performance, ref _performanceAverage, ref _performanceSeeded, elapsed, _settings.PerformanceSmoothingSeconds);
+        performance = Blend(performance, Estimate(signals.HasOverallScore, (1f - Mathf.Saturate(signals.OverallScore)) * 100f), measuredWeight);
+
+        var stress = Blend(Read(values, ExperienceDimension.Stress), Estimate(signals.HasDirector, signals.Stress), measuredWeight);
+        var fatigue = Blend(Read(values, ExperienceDimension.Fatigue), Estimate(signals.HasDirector, signals.Fatigue), measuredWeight);
+        var engagement = Blend(Read(values, ExperienceDimension.Engagement), Estimate(signals.HasDirector, signals.Engagement), measuredWeight);
+
+        UpdateFrustration(performance, elapsed);
+        var frustrationEstimate = new Reading
+        {
+            Has = performance.Has || _eventsSeen,
+            Value = _frustration,
+            Confidence = Math.Max(performance.Has ? performance.Confidence : 0f, _eventsSeen ? EstimateConfidence : 0f)
+        };
+        var frustration = Blend(Read(values, ExperienceDimension.Frustration), frustrationEstimate, measuredWeight);
+
+        _current = new PlayerExperience(
+            Level(difficulty, NeutralLevel), Trust(difficulty),
+            Level(performance, NeutralLevel), Trust(performance),
+            Level(stress, 0f), Trust(stress),
+            Level(engagement, 0f), Trust(engagement),
+            Level(fatigue, 0f), Trust(fatigue),
+            Level(frustration, 0f), Trust(frustration));
+    }
+
+    // dFr/dt = rise x shortfall - recovery x success, then the reported events, once each.
+    private void UpdateFrustration(in Reading performance, float elapsed)
+    {
+        float threshold = Math.Max(1f, _settings.FrustrationPerformanceThreshold);
+        float rise = 0f, recovery = SlowRecoveryFactor;
+
+        if (performance.Has)
+        {
+            rise = Math.Max(0f, (threshold - performance.Value) / threshold);
+            if (performance.Value > threshold) recovery = 1f;
+        }
+
+        float change = (Math.Max(0f, _settings.FrustrationRiseRate) * rise - Math.Max(0f, _settings.FrustrationRecoveryRate) * recovery) * elapsed;
+
+        if (_pendingFailures > 0 || _pendingSuccesses > 0)
+        {
+            change += _pendingFailures * Math.Max(0f, _settings.FrustrationPerFailure) - _pendingSuccesses * Math.Max(0f, _settings.FrustrationPerSuccess);
+            _pendingFailures = _pendingSuccesses = 0;
+            _eventsSeen = true;
+        }
+
+        _frustration = Clamp100(_frustration + change);
+    }
+
+    // Weighted mean (0-100) of the metrics of a dimension that have a value; confidence = share of their weight that has one.
+    private Reading Read(Dictionary<string, object> values, ExperienceDimension dimension)
+    {
+        var reading = new Reading();
+        if (_metrics == null || values == null) return reading;
+
+        float totalWeight = 0f, usedWeight = 0f, sum = 0f;
+        foreach (var metric in _metrics)
+        {
+            if (metric == null || metric.Dimension != dimension || string.IsNullOrEmpty(metric.MetricName)) continue;
+
+            float weight = metric.Weight > 0f ? metric.Weight : 0f;
+            if (weight <= 0f) continue;
+
+            totalWeight += weight;
+
+            // A missing or null value is no data (the overall score counts a null as "difficult": here it is not evidence).
+            if (!values.TryGetValue(metric.MetricName, out var value) || value == null) continue;
+
+            usedWeight += weight;
+            sum += weight * metric.CalculateScore(value);
+        }
+
+        if (usedWeight <= 0f) return reading;
+
+        reading.Has = true;
+        reading.Value = Clamp100(sum / usedWeight * 100f);
+        reading.Confidence = Mathf.Saturate(usedWeight / totalWeight);
+        return reading;
+    }
+
+    private static Reading Estimate(bool has, float value) => has
+        ? new Reading { Has = true, Value = Clamp100(value), Confidence = EstimateConfidence }
+        : default;
+
+    // Exponential moving average with the real elapsed time. A reading after a gap without data starts the average again.
+    private static Reading Smooth(Reading reading, ref float average, ref bool seeded, float elapsed, float seconds)
+    {
+        if (!reading.Has)
+        {
+            seeded = false;
+            return reading;
+        }
+
+        if (!seeded || seconds <= 0f)
+        {
+            average = reading.Value;
+            seeded = true;
+        }
+        else
+        {
+            float alpha = 1f - (float)Math.Exp(-Math.Max(0f, elapsed) / seconds);
+            average += (reading.Value - average) * alpha;
+        }
+
+        reading.Value = Clamp100(average);
+        return reading;
+    }
+
+    // Each side counts its share times its confidence, so a poorly covered measurement or a weak estimate pulls less.
+    private static Reading Blend(in Reading measured, in Reading estimated, float measuredWeight)
+    {
+        if (!measured.Has) return estimated;
+        if (!estimated.Has) return measured;
+
+        float wm = measuredWeight * measured.Confidence;
+        float we = (1f - measuredWeight) * estimated.Confidence;
+        float total = wm + we;
+        if (total <= 0f) return measuredWeight >= 0.5f ? measured : estimated;
+
+        return new Reading
+        {
+            Has = true,
+            Value = Clamp100((wm * measured.Value + we * estimated.Value) / total),
+            Confidence = Mathf.Saturate((wm * measured.Confidence + we * estimated.Confidence) / total)
+        };
+    }
+
+    private static float Level(in Reading reading, float neutral) => reading.Has ? reading.Value : neutral;
+
+    private static float Trust(in Reading reading) => reading.Has ? reading.Confidence : 0f;
+
+    private static float Clamp100(float value) => float.IsNaN(value) ? 0f : Mathf.Clamp(value, 0f, 100f);
+}

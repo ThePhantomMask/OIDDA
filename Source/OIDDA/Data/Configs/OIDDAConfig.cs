@@ -60,6 +60,14 @@ public class OIDDAConfig
     public bool UseAdaptiveLearning = false;
     [EditorDisplay("Learning")]
     public LearningSettings LearningSettings = new();
+    /// <summary>
+    /// Turns on the Player Experience Model: six separate dimensions (Difficulty, Performance, Stress, Engagement, Fatigue, Frustration)
+    /// read with the ORS. For now it changes nothing in the game. Off by default: nothing runs without it.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Experience")]
+    public bool UseExperienceModel = false;
+    [EditorDisplay("Experience")]
+    public ExperienceSettings ExperienceSettings = new();
 
     /// <summary>
     /// True when at least one rule runs in <paramref name="system"/>.

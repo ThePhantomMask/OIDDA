@@ -34,8 +34,9 @@ public class OIDDAManager : Script
 
     private OIDDAPlugin _pluginInstance;
 
-    private bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning;
+    private bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning, _isUseExperience;
     private readonly PlayerProfiler _profiler = new();
+    private readonly PlayerExperienceModel _experience = new();
     private readonly DecisionLog _decisionLog = new();
     private readonly OutcomeEvaluator _outcomes = new();
     private readonly AdaptiveLearner _learner = new();
@@ -105,6 +106,9 @@ public class OIDDAManager : Script
                 _isUseProfiling = Director.currentConfig.UseProfiling;
                 _profiler.Configure(Director.currentConfig.ProfileRules, Director.currentConfig.ProfileSettings);
                 Director.Profile = _isUseProfiling ? _profiler : null;
+                _isUseExperience = Director.currentConfig.UseExperienceModel;
+                _experience.Configure(_isUseExperience, Director.currentConfig.Metrics, Director.currentConfig.ExperienceSettings);
+                Director.Experience = _isUseExperience ? _experience : null;
                 _isUseLearning = Director.currentConfig.UseAdaptiveLearning;
                 _decisionLog.Resize(Director.currentConfig.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
                 ConfigureOutcomes(Director.currentConfig.LearningSettings);
@@ -122,6 +126,7 @@ public class OIDDAManager : Script
         _smoothingManager.Clear();
         Director.ResetSmoothing();
         _profiler.Reset();
+        _experience.Reset();
         _decisionLog.Clear();
         // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
@@ -367,13 +372,8 @@ public class OIDDAManager : Script
         // GameplayGlobals.Values can be a marshalled copy: read it once per sample.
         var values = _currentGlobal.Values;
 
-        // No metric has a value yet: the score would be a neutral 0.5 that means nothing.
-        bool any = false;
-        foreach (var metric in metrics)
-        {
-            if (metric != null && values.ContainsKey(metric.MetricName)) { any = true; break; }
-        }
-        if (!any) return;
+        // No metric of the score has a value yet: the score would be a neutral 0.5 that means nothing.
+        if (!MetricsAggregator.HasOverallData(metrics, values)) return;
 
         ReadOutcomeVariables(values);
         var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
@@ -502,6 +502,7 @@ public class OIDDAManager : Script
         if (_delay != 0f) FlushPendingSends();
         if (_isUseSmoothing) _smoothingManager.SmoothUpdate(Time.DeltaTime);
         if (_isUseDirector) Director.OnDirectorUpdate(Time.DeltaTime, _currentGlobal);
+        if (_isUseExperience && _experience.ShouldUpdate(Time.DeltaTime)) UpdateExperience();
         if (_isUseProfiling && _profiler.ShouldUpdate(Time.DeltaTime)) UpdateProfiler();
         if (_isUseLearning) UpdateOutcomes(Time.DeltaTime);
         _timeSinceLastUpdate += Time.DeltaTime;
@@ -576,21 +577,64 @@ public class OIDDAManager : Script
     {
         if (!_profiler.Settings.UseDirectorSignalsForStruggling) return ProfileSignals.None;
 
-        // The score is only evidence when at least one metric has a value; with none it would be a made-up 0.5.
+        // The score is only evidence when at least one metric of it has a value; with none it would be a made-up 0.5.
         var metrics = Director.currentConfig?.Metrics;
-        bool hasScore = false;
-        if (metrics != null)
-        {
-            foreach (var metric in metrics)
-            {
-                if (metric == null || !values.ContainsKey(metric.MetricName)) continue;
-                hasScore = true;
-                break;
-            }
-        }
+        bool hasScore = MetricsAggregator.HasOverallData(metrics, values);
 
         float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
         return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel);
+    }
+
+    #endregion
+
+    #region Player Experience Model
+
+    /// <summary>
+    /// The latest snapshot of the Player Experience Model: six dimensions (0-100) with their confidence (0-1).
+    /// Default (every field 0, IsActive false) while UseExperienceModel is off.
+    /// </summary>
+    public PlayerExperience Experience => _experience.Current;
+
+    /// <summary> Value (0-100) of a dimension of the Player Experience Model. 0 with the model off and for Overall. </summary>
+    public float GetExperience(ExperienceDimension dimension) => _experience.Current.Get(dimension);
+
+    /// <summary> Confidence (0-1) of a dimension of the Player Experience Model. 0 with the model off and for Overall. </summary>
+    public float GetExperienceConfidence(ExperienceDimension dimension) => _experience.Current.GetConfidence(dimension);
+
+    /// <summary>
+    /// Tells the Player Experience Model that the player failed (died, lost a fight, retried). Raises the frustration at the next update;
+    /// every call counts, also several in one frame. Does nothing with the model off.
+    /// </summary>
+    public void ReportFailure(string reason = "")
+    {
+        if (!_isUseExperience) return;
+        _experience.ReportFailure();
+
+        if (DebugMode) Debug.Log($"[OIDDA] Experience: failure reported ({reason})");
+    }
+
+    /// <summary>
+    /// Tells the Player Experience Model that the player succeeded (checkpoint, fight won). Lowers the frustration at the next update;
+    /// every call counts, also several in one frame. Does nothing with the model off.
+    /// </summary>
+    public void ReportSuccess(string reason = "")
+    {
+        if (!_isUseExperience) return;
+        _experience.ReportSuccess();
+
+        if (DebugMode) Debug.Log($"[OIDDA] Experience: success reported ({reason})");
+    }
+
+    void UpdateExperience()
+    {
+        // GameplayGlobals.Values can be a marshalled copy: read it once per update.
+        var values = _currentGlobal.Values;
+        var metrics = Director.currentConfig?.Metrics;
+        bool hasScore = MetricsAggregator.HasOverallData(metrics, values);
+        float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
+
+        _experience.Update(values, new ExperienceSignals(hasScore, score, _isUseDirector,
+            Director.StressLevel, Director.FatigueLevel, Director.EngagementLevel));
     }
 
     #endregion

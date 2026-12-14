@@ -74,6 +74,18 @@ public abstract class ORSAgent
 
     public abstract void GetRuleTrust(List<RuleTrust> result);
     #endregion
+
+    #region Player Experience Model API methods
+    public abstract PlayerExperience Experience { get; }
+
+    public abstract float GetExperience(ExperienceDimension dimension);
+
+    public abstract float GetExperienceConfidence(ExperienceDimension dimension);
+
+    public abstract void ReportFailure(string reason = "");
+
+    public abstract void ReportSuccess(string reason = "");
+    #endregion
 }
 
 /// <summary>
@@ -367,6 +379,46 @@ public class ORS : ORSAgent
         {
             if (_oiddaManager) _oiddaManager.OnDecisionEvaluated -= value;
         }
+    }
+
+    #endregion
+
+    #region Player Experience Model API methods
+
+    /// <summary>
+    /// Gets the latest snapshot of the Player Experience Model: Difficulty, Performance, Stress, Engagement, Fatigue and Frustration (0-100),
+    /// the challenge gap and the confidence (0-1) of each dimension. Default (every field 0, IsActive false) without a manager or with the model off.
+    /// </summary>
+    public override PlayerExperience Experience => (_oiddaManager) ? _oiddaManager.Experience : default;
+
+    /// <summary>
+    /// Gets the value (0-100) of a dimension of the Player Experience Model. 0 without a manager, with the model off and for Overall.
+    /// </summary>
+    public override float GetExperience(ExperienceDimension dimension) => (_oiddaManager) ? _oiddaManager.GetExperience(dimension) : 0f;
+
+    /// <summary>
+    /// Gets how much a dimension of the Player Experience Model can be trusted (0-1). 0 without a manager, with the model off and for Overall.
+    /// </summary>
+    public override float GetExperienceConfidence(ExperienceDimension dimension) => (_oiddaManager) ? _oiddaManager.GetExperienceConfidence(dimension) : 0f;
+
+    /// <summary>
+    /// Reports that the player failed (died, lost a fight, retried): the frustration rises at the next update of the model.
+    /// Every call counts, also several in one frame. Does nothing without a manager or with the model off.
+    /// </summary>
+    public override void ReportFailure(string reason = "")
+    {
+        if (!_oiddaManager) return;
+        _oiddaManager.ReportFailure(reason);
+    }
+
+    /// <summary>
+    /// Reports that the player succeeded (checkpoint, fight won): the frustration falls at the next update of the model.
+    /// Every call counts, also several in one frame. Does nothing without a manager or with the model off.
+    /// </summary>
+    public override void ReportSuccess(string reason = "")
+    {
+        if (!_oiddaManager) return;
+        _oiddaManager.ReportSuccess(reason);
     }
 
     #endregion

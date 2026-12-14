@@ -440,3 +440,76 @@ public readonly struct RuleTrust
         CounterproductiveCount = counterproductiveCount;
     }
 }
+
+/// <summary>
+/// Snapshot of the Player Experience Model: six separate dimensions, each 0-100, with how much each can be trusted (0-1).
+/// With the model off every field is 0 and <see cref="IsActive"/> is false.
+/// </summary>
+public readonly struct PlayerExperience
+{
+    /// <summary> True when the model is on (UseExperienceModel). </summary>
+    public readonly bool IsActive;
+
+    /// <summary> How hard the game pushes, whatever the player does. 50 with confidence 0 while it is not measured. </summary>
+    public readonly float Difficulty;
+    /// <summary> How well the player does: 100 = very well. </summary>
+    public readonly float Performance;
+    public readonly float Stress;
+    public readonly float Engagement;
+    public readonly float Fatigue;
+    public readonly float Frustration;
+
+    /// <summary> Difficulty minus Performance (-100..100): over 0 the game asks more than the player gives. </summary>
+    public readonly float ChallengeGap;
+
+    public readonly float DifficultyConfidence;
+    public readonly float PerformanceConfidence;
+    public readonly float StressConfidence;
+    public readonly float EngagementConfidence;
+    public readonly float FatigueConfidence;
+    public readonly float FrustrationConfidence;
+
+    internal PlayerExperience(float difficulty, float difficultyConfidence, float performance, float performanceConfidence,
+        float stress, float stressConfidence, float engagement, float engagementConfidence,
+        float fatigue, float fatigueConfidence, float frustration, float frustrationConfidence)
+    {
+        IsActive = true;
+        Difficulty = difficulty;
+        DifficultyConfidence = difficultyConfidence;
+        Performance = performance;
+        PerformanceConfidence = performanceConfidence;
+        Stress = stress;
+        StressConfidence = stressConfidence;
+        Engagement = engagement;
+        EngagementConfidence = engagementConfidence;
+        Fatigue = fatigue;
+        FatigueConfidence = fatigueConfidence;
+        Frustration = frustration;
+        FrustrationConfidence = frustrationConfidence;
+        ChallengeGap = difficulty - performance;
+    }
+
+    /// <summary> Value (0-100) of a dimension. 0 for <see cref="ExperienceDimension.Overall"/>, which is not a dimension of the model. </summary>
+    public float Get(ExperienceDimension dimension) => dimension switch
+    {
+        ExperienceDimension.Difficulty => Difficulty,
+        ExperienceDimension.Performance => Performance,
+        ExperienceDimension.Stress => Stress,
+        ExperienceDimension.Engagement => Engagement,
+        ExperienceDimension.Fatigue => Fatigue,
+        ExperienceDimension.Frustration => Frustration,
+        _ => 0f
+    };
+
+    /// <summary> Confidence (0-1) of a dimension. 0 for <see cref="ExperienceDimension.Overall"/>. </summary>
+    public float GetConfidence(ExperienceDimension dimension) => dimension switch
+    {
+        ExperienceDimension.Difficulty => DifficultyConfidence,
+        ExperienceDimension.Performance => PerformanceConfidence,
+        ExperienceDimension.Stress => StressConfidence,
+        ExperienceDimension.Engagement => EngagementConfidence,
+        ExperienceDimension.Fatigue => FatigueConfidence,
+        ExperienceDimension.Frustration => FrustrationConfidence,
+        _ => 0f
+    };
+}
