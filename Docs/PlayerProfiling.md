@@ -71,6 +71,9 @@ Examples:
 * **Struggling signals** (`UseDirectorSignalsForStruggling`, off): adds the difficulty score of your metrics (weight
   0.4), the Director stress (0.4) and the Director fatigue (0.2) as evidence for Struggling, next to its rules. Without
   the Director, or before any metric has a value, those parts are simply missing and lower the coverage.
+  With the [Player Experience Model](ExperienceModel.md) on, Performance (`100 - P`, weight `PerformanceSignalWeight`) and
+  Frustration (weight `FrustrationSignalWeight`) take the place of the difficulty score, which the estimated Performance
+  already comes from; stress and fatigue stay.
 
 ## Settings (`ProfileSettings`)
 
@@ -85,6 +88,8 @@ Examples:
 | `AdaptiveWindowSeconds` | 300 | Window used to count changes of the leading style. |
 | `AdaptiveFullSwitches` | 4 | Changes in the window that give Adaptive a score of 1. |
 | `UseDirectorSignalsForStruggling` | off | See above. |
+| `PerformanceSignalWeight` | 0.4 | With the Player Experience Model on: weight of the Performance as Struggling evidence. |
+| `FrustrationSignalWeight` | 0.4 | With the Player Experience Model on: weight of the Frustration as Struggling evidence. |
 
 ## Reading it from code
 
@@ -122,6 +127,8 @@ before.
 
 Rule exceptions work the same way: an exception whose condition is "Struggling" can swap a rule's values for softer
 ones.
+
+The same conditions also have `ExperienceClauses`, on the dimensions of the [Player Experience Model](ExperienceModel.md#experience-conditions-in-rules).
 
 With `UseProfiling` off, style clauses are never met. If the config has any, OIDDA logs one warning when it loads.
 

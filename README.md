@@ -76,6 +76,22 @@ ORS.Instance.DisconnectORSAgent("Difficulty Level");
 ORS.Instance.DisconnectORSAgent();
 ```
 
+# Player Experience Model
+Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate
+dimensions, each 0-100 with a confidence: objective **Difficulty**, **Performance**, **Stress**, **Engagement**, **Fatigue**
+and **Frustration**. A metric says which one it measures with its `Dimension` field. With the model on, the Director paces
+on the challenge gap and the frustration, the DDA reads an adjustment need built from all of them, and rules can have
+conditions on each dimension. See [Docs/ExperienceModel.md](Docs/ExperienceModel.md).
+
+```csharp
+ORS.Instance.ReportFailure("player died");          // events the model counts as frustration
+ORS.Instance.ReportSuccess("checkpoint");
+var experience = ORS.Instance.Experience;           // six dimensions, the challenge gap and their confidence
+float frustration = ORS.Instance.GetExperience(ExperienceDimension.Frustration);
+```
+
+Other documents: [Player profiling](Docs/PlayerProfiling.md), [Adaptive learning](Docs/AdaptiveLearning.md).
+
 # Future Roadmap: 
 Current development is laying the groundwork for the 2.0 release, which will introduce neural network-based learning capabilities.
 

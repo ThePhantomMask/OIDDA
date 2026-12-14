@@ -15,10 +15,12 @@ Every time the DDA fires a rule (one entry for each rule that fired in a cycle),
 | `RuleIndex`, `RuleName` | Which rule in `OIDDAConfig.Rules` (only rules whose `Type` includes `DDA` make decisions) |
 | `Direction` | `Easier` (score over the difficult threshold), `Harder` (under the easy threshold) or `Neutral` (balanced band, only for rules that ignore the score filter) |
 | `BaseScore` | Overall score of the metrics before the Director influence |
-| `AdjustedScore` | Score after the Director influence: the one the rules saw, and the one `Direction` is judged on |
+| `AdjustedScore` | Score after the Director influence: the one the rules saw, and the one `Direction` is judged on (with the Player Experience Model, the Director influence applied to N) |
 | `HasDirector`, `DirectorState`, `Stress`, `Fatigue`, `Engagement`, `IsInFlowState` | Director situation (valid when `HasDirector` is true) |
 | `HasStyle`, `LeadingStyle` | Best play style, when profiling is on and a style counts as the player's |
 | `Changes` | The values the rule changed: target variable, operator and value |
+| `HasModelScore`, `ModelScore` | True when the DDA read the adjustment need N of the [Player Experience Model](ExperienceModel.md#what-it-changes-in-the-dda); N before the Director influence (equal to `BaseScore` otherwise) |
+| `Experience` | Snapshot of the Player Experience Model at the decision (`IsActive` false with the model off) |
 
 ## Turning it on
 
