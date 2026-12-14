@@ -235,7 +235,7 @@ public class OutcomeEvaluator
     /// </summary>
     /// <param name="hasDirector">True when the Director is on: <paramref name="state"/> is then valid (used for the typical level of a state).</param>
     /// <param name="hasStyle">True when profiling is on and a style counts as the player's: <paramref name="style"/> is then valid.</param>
-    public void Sample(float time, float baseScore, float[] variables, bool hasDirector = false, DirectorState state = default,
+    public void Sample(float time, float baseScore, IReadOnlyList<float> variables, bool hasDirector = false, DirectorState state = default,
         bool hasStyle = false, PlayerStyle style = default)
     {
         _lastSampleTime = time;

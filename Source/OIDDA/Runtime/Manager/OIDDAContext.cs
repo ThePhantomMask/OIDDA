@@ -397,7 +397,7 @@ public sealed class OIDDAContext
 
     void ReadOutcomeVariables(Dictionary<string, object> values)
     {
-        for (int i = 0; i < _outcomeVariableNames.Length; i++)
+        for (int i = 0; i < _outcomeVariableNames.Count; i++)
             _outcomeVariables[i] = values != null && values.TryGetValue(_outcomeVariableNames[i], out var value) && value != null
                 ? MetricBase.ToFloat(value)
                 : float.NaN;
