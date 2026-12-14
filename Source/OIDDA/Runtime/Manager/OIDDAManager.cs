@@ -373,7 +373,7 @@ public class OIDDAManager : Script
         var values = _currentGlobal.Values;
 
         // No metric of the score has a value yet: the score would be a neutral 0.5 that means nothing.
-        if (!MetricsAggregator.HasOverallData(metrics, values)) return;
+        if (!MetricsAggregator.HasOverallKey(metrics, values)) return;
 
         ReadOutcomeVariables(values);
         var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
@@ -579,7 +579,7 @@ public class OIDDAManager : Script
 
         // The score is only evidence when at least one metric of it has a value; with none it would be a made-up 0.5.
         var metrics = Director.currentConfig?.Metrics;
-        bool hasScore = MetricsAggregator.HasOverallData(metrics, values);
+        bool hasScore = MetricsAggregator.HasOverallKey(metrics, values);
 
         float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
         return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel);
@@ -630,10 +630,10 @@ public class OIDDAManager : Script
         // GameplayGlobals.Values can be a marshalled copy: read it once per update.
         var values = _currentGlobal.Values;
         var metrics = Director.currentConfig?.Metrics;
-        bool hasScore = MetricsAggregator.HasOverallData(metrics, values);
-        float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
+        float coverage = MetricsAggregator.OverallCoverage(metrics, values);
+        float score = coverage > 0f ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
 
-        _experience.Update(values, new ExperienceSignals(hasScore, score, _isUseDirector,
+        _experience.Update(values, new ExperienceSignals(coverage, score, _isUseDirector,
             Director.StressLevel, Director.FatigueLevel, Director.EngagementLevel));
     }
 

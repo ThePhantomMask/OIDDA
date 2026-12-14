@@ -10,17 +10,17 @@ namespace OIDDA;
 /// </summary>
 internal readonly struct ExperienceSignals
 {
-    /// <summary> True when at least one metric of the overall score has a value. </summary>
-    public readonly bool HasOverallScore;
-    /// <summary> Overall score, 0-1 (1 = too difficult). </summary>
+    /// <summary> Share (0-1) of the weight of the overall-score metrics that has a value (not null). 0: the score is not evidence. </summary>
+    public readonly float OverallCoverage;
+    /// <summary> Overall score, 0-1 (1 = too difficult). Meaningful only with <see cref="OverallCoverage"/> over 0. </summary>
     public readonly float OverallScore;
     /// <summary> True when the Director is on: the three values below are then its estimates (0-100). </summary>
     public readonly bool HasDirector;
     public readonly float Stress, Fatigue, Engagement;
 
-    public ExperienceSignals(bool hasOverallScore, float overallScore, bool hasDirector, float stress, float fatigue, float engagement)
+    public ExperienceSignals(float overallCoverage, float overallScore, bool hasDirector, float stress, float fatigue, float engagement)
     {
-        HasOverallScore = hasOverallScore;
+        OverallCoverage = Mathf.Saturate(overallCoverage);
         OverallScore = overallScore;
         HasDirector = hasDirector;
         Stress = stress;
@@ -35,14 +35,18 @@ internal readonly struct ExperienceSignals
 /// </summary>
 /// <remarks>
 /// A dimension can be measured (metrics with that <see cref="Metrics.Dimension"/>), estimated, or both; with both, each side counts
-/// <see cref="ExperienceSettings.MeasuredWeight"/> (or its complement) times its confidence. Measured confidence = share of the metric
-/// weight that has a value. Estimates: Performance from the overall score; Stress, Fatigue and Engagement from the Director;
-/// Frustration from its own integrator (performance under a threshold, ORS failure and success reports). Difficulty is never estimated.
+/// <see cref="ExperienceSettings.MeasuredWeight"/> (or its complement) times its confidence, and the confidence of the result is the
+/// average of the two confidences with the same weights (never above the better one).
+/// Confidence criterion: a measurement is worth the share of its metric weight that has a value (not null), 0-1. An estimate is a model,
+/// not a measurement: it is worth at most <see cref="EstimateConfidence"/>, times the confidence of the data it is computed from.
+/// Estimates: Performance from the overall score (times the overall coverage); Stress, Fatigue and Engagement from the Director
+/// (its own model of the player); Frustration from its integrator (times the Performance confidence, or 1 once the game reported
+/// failures or successes, which are facts). Difficulty is never estimated. Nothing available: neutral value, confidence 0.
 /// Every smoothing and rate uses the real elapsed time. With the model off nothing runs and <see cref="Current"/> is the default snapshot.
 /// </remarks>
 public class PlayerExperienceModel
 {
-    /// <summary> Confidence of an estimate (Performance from the score, the Director's Stress, Fatigue and Engagement, reported events). </summary>
+    /// <summary> Most an estimate can be trusted, with inputs fully trusted: half of a complete measurement, so an estimate never counts as one. </summary>
     internal const float EstimateConfidence = 0.5f;
 
     /// <summary> Share of the frustration recovery rate that applies while the performance is not over the threshold (or unknown). </summary>
@@ -155,18 +159,19 @@ public class PlayerExperienceModel
         var performance = Read(values, ExperienceDimension.Performance);
         performance = Smooth(performance, ref _performanceAverage, ref _performanceSeeded, elapsed, _settings.PerformanceSmoothingSeconds);
         _performanceMeasured = performance;
-        performance = Blend(performance, Estimate(signals.HasOverallScore, (1f - Mathf.Saturate(signals.OverallScore)) * 100f), measuredWeight);
+        performance = Blend(performance, ScoreEstimate(signals.OverallCoverage, signals.OverallScore), measuredWeight);
 
         var stress = Blend(Read(values, ExperienceDimension.Stress), Estimate(signals.HasDirector, signals.Stress), measuredWeight);
         var fatigue = Blend(Read(values, ExperienceDimension.Fatigue), Estimate(signals.HasDirector, signals.Fatigue), measuredWeight);
         var engagement = Blend(Read(values, ExperienceDimension.Engagement), Estimate(signals.HasDirector, signals.Engagement), measuredWeight);
 
         UpdateFrustration(performance, elapsed);
+        // The integrator is an estimate: at most EstimateConfidence, times what it rests on (the performance, or reported events, which are facts).
         var frustrationEstimate = new Reading
         {
             Has = performance.Has || _eventsSeen,
             Value = _frustration,
-            Confidence = Math.Max(performance.Has ? performance.Confidence : 0f, _eventsSeen ? EstimateConfidence : 0f)
+            Confidence = EstimateConfidence * Math.Max(performance.Has ? performance.Confidence : 0f, _eventsSeen ? 1f : 0f)
         };
         var frustration = Blend(Read(values, ExperienceDimension.Frustration), frustrationEstimate, measuredWeight);
 
@@ -184,14 +189,14 @@ public class PlayerExperienceModel
     /// overall score of this frame (its measured part and Difficulty come from the last update), so with neither Difficulty nor
     /// Performance measured the load is exactly the legacy one, (score - 0.5) x 2. Nothing known: 0.
     /// </summary>
-    internal float StressLoad(bool hasOverallScore, float overallScore)
+    internal float StressLoad(float overallCoverage, float overallScore)
     {
         bool difficultyMeasured = _current.IsActive && _current.DifficultyConfidence > 0f;
 
         if (!difficultyMeasured && !_performanceMeasured.Has)
-            return hasOverallScore ? (overallScore - 0.5f) * 2f : 0f;
+            return overallCoverage > 0f ? (overallScore - 0.5f) * 2f : 0f;
 
-        var performance = Blend(_performanceMeasured, Estimate(hasOverallScore, (1f - Mathf.Saturate(overallScore)) * 100f), Mathf.Saturate(_settings.MeasuredWeight));
+        var performance = Blend(_performanceMeasured, ScoreEstimate(overallCoverage, overallScore), Mathf.Saturate(_settings.MeasuredWeight));
         float difficulty = difficultyMeasured ? _current.Difficulty : NeutralLevel;
         float gap = difficulty - Level(performance, NeutralLevel);
         return Mathf.Clamp(gap / 50f, -1f, 1f);
@@ -254,6 +259,11 @@ public class PlayerExperienceModel
 
     private static Reading Estimate(bool has, float value) => has
         ? new Reading { Has = true, Value = Clamp100(value), Confidence = EstimateConfidence }
+        : default;
+
+    // Performance from the overall score (1 = too difficult, so 0 performance), trusted as much as the score has real data.
+    private static Reading ScoreEstimate(float coverage, float overallScore) => coverage > 0f
+        ? new Reading { Has = true, Value = Clamp100((1f - Mathf.Saturate(overallScore)) * 100f), Confidence = EstimateConfidence * Mathf.Saturate(coverage) }
         : default;
 
     // Exponential moving average with the real elapsed time. A reading after a gap without data starts the average again.

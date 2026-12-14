@@ -167,7 +167,7 @@ public class DirectorManager
         else
         {
             // Neutral: only the natural decay applies (with the model, a measured gap still counts).
-            UpdateStress(UsesExperience ? Experience.StressLoad(false, 0f) : 0f, deltaTime);
+            UpdateStress(UsesExperience ? Experience.StressLoad(0f, 0f) : 0f, deltaTime);
         }
 
         UpdateFatigue(deltaTime);
@@ -194,7 +194,7 @@ public class DirectorManager
     {
         if (!UsesExperience) return (overallScore - 0.5f) * 2f;
 
-        return Experience.StressLoad(MetricsAggregator.HasOverallData(currentConfig.Metrics, values), overallScore);
+        return Experience.StressLoad(MetricsAggregator.OverallCoverage(currentConfig.Metrics, values), overallScore);
     }
 
     /// <summary>
@@ -319,6 +319,10 @@ public class DirectorManager
                 }
                 // Hysteresis: the normal exit needs the frustration under RelaxExitFrustration, the forced one under PeakFrustrationLimit,
                 // both under the RelaxFrustrationThreshold that sent the player here, so Build and Relax cannot flip back and forth.
+                // Safety lock: while the frustration stays at or over that limit, Relax goes on past 2 x MinRelaxDuration. It does not last
+                // forever on its own: the frustration recovers by itself (at least 30% of FrustrationRecoveryRate, all of it once the
+                // performance is over FrustrationPerformanceThreshold). It holds only while the game keeps showing failure
+                // (performance under the threshold, or ReportFailure), which is when leaving Relax would send the player straight back.
                 else if (timeInCurrentState >= MinRelaxDuration && FatigueLevel < 30f && StressLevel < 30f && frustration < settings.RelaxExitFrustration ||
                          timeInCurrentState >= MinRelaxDuration * 2f && frustration < Mathf.Min(settings.PeakFrustrationLimit, settings.RelaxFrustrationThreshold))
                     newState = DirectorState.Build;
@@ -517,9 +521,22 @@ public class DirectorManager
     }
 
     /// <summary>
-    /// Gets a value indicating whether the current state meets the criteria for being considered "in flow."
+    /// Gets a value indicating whether the current state meets the criteria for being considered "in flow":
+    /// engagement over 70, stress under 70 and fatigue under 60. With the Player Experience Model (once it has a snapshot) also
+    /// frustration under <see cref="ExperienceSettings.FlowFrustrationLimit"/> and a challenge gap within <see cref="ExperienceSettings.FlowBandWidth"/>.
     /// </summary>
-    public bool IsInFlowState => EngagementLevel > 70f && StressLevel < 70f && FatigueLevel < 60f;
+    public bool IsInFlowState
+    {
+        get
+        {
+            bool legacy = EngagementLevel > 70f && StressLevel < 70f && FatigueLevel < 60f;
+            if (!legacy || !UsesExperience) return legacy;
+
+            var experience = Experience.Current;
+            var settings = Experience.Settings;
+            return experience.Frustration < settings.FlowFrustrationLimit && Mathf.Abs(experience.ChallengeGap) < settings.FlowBandWidth;
+        }
+    }
 
     /// <summary>
     /// Gets the current pacing statistics, including intensity, stress, fatigue, engagement, and flow state information.

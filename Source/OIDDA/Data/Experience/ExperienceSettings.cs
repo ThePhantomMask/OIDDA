@@ -44,9 +44,13 @@ public class ExperienceSettings
     [Range(0f, 100f)]
     public float FrustrationPerSuccess = 5f;
 
-    [Tooltip("Challenge gap (difficulty minus performance) at which the flow, and with it the engagement target, drops to 0.")]
+    [Tooltip("Challenge gap (difficulty minus performance) at which the flow, and with it the engagement target, drops to 0. IsInFlowState also needs the gap within it.")]
     [Range(1f, 100f)]
     public float FlowBandWidth = 40f;
+
+    [Tooltip("IsInFlowState is true only while the frustration is under this value.")]
+    [Range(0f, 100f)]
+    public float FlowFrustrationLimit = 50f;
 
     [Tooltip("Points added to the engagement target while the Director intensity is over 70 (action keeps the player involved).")]
     [Range(0f, 100f)]
@@ -65,7 +69,9 @@ public class ExperienceSettings
     public float RelaxFrustrationThreshold = 70f;
 
     [Tooltip("The Director leaves Relax normally only while the frustration is under this value. " +
-             "The forced exit after twice MinRelaxDuration also needs it under PeakFrustrationLimit, so a frustrated player is not sent back to Build.")]
+             "The forced exit after twice MinRelaxDuration also needs it under PeakFrustrationLimit, so a frustrated player is not sent back to Build. " +
+             "Safety lock: Relax lasts while the frustration stays at or over that limit, which only happens while the game keeps showing failure; " +
+             "otherwise the frustration recovers by itself.")]
     [Range(0f, 100f)]
     public float RelaxExitFrustration = 40f;
 
