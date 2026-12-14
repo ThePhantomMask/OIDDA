@@ -623,18 +623,33 @@ public class OIDDAManager : Script
 
     static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;
 
-    static bool ConfigUsesStyleClauses(OIDDAConfig config)
+    static bool ConfigUsesStyleClauses(OIDDAConfig config) => ConfigUses(config, HasStyleClauses);
+
+    private bool _warnedExperienceClauses;
+
+    // Experience clauses are false while the Player Experience Model is off, as style clauses without profiling: say it once.
+    void WarnIfExperienceClausesWithoutModel(OIDDAConfig config)
+    {
+        if (_isUseExperience || _warnedExperienceClauses || !ConfigUses(config, HasExperienceClauses)) return;
+
+        _warnedExperienceClauses = true;
+        Debug.LogWarning("[OIDDA] The config has rules with experience conditions, but UseExperienceModel is off: those conditions are never met. Turn UseExperienceModel on in the OIDDA config.");
+    }
+
+    static bool HasExperienceClauses(ConditionBase condition) => condition?.ExperienceClauses != null && condition.ExperienceClauses.Count > 0;
+
+    static bool ConfigUses(OIDDAConfig config, System.Func<ConditionBase, bool> has)
     {
         if (config.Rules == null) return false;
 
         foreach (var rule in config.Rules)
         {
             if (rule == null || rule.Type == RuleType.None) continue;
-            if (HasStyleClauses(rule.Condition)) return true;
+            if (has(rule.Condition)) return true;
             if (rule.RuleExceptions == null) continue;
 
             foreach (var exception in rule.RuleExceptions)
-                if (exception != null && HasStyleClauses(exception.Condition)) return true;
+                if (exception != null && has(exception.Condition)) return true;
         }
 
         return false;

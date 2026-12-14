@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PEM tests: a plain console program, no test framework. FlaxStub.cs stands in for the FlaxEngine API, so this is not the engine. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>CS0067;CS0414;CS0169;CS0649;CS1591;CS0108;CS8981</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- The repository root; pass -p:SrcRoot=... to test another checkout (for example master, to write its traces). -->
+    <SrcRoot Condition="'$(SrcRoot)'==''">$(MSBuildThisFileDirectory)../../</SrcRoot>
+    <!-- PEM: build the tests. Pass -p:DefineConstants= to build only the scripted game (for a tree without PEM). -->
+    <DefineConstants>$(DefineConstants);PEM</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(SrcRoot)Source/OIDDA/**/*.cs" Exclude="$(SrcRoot)Source/OIDDA/*.Build.cs" />
+    <Compile Include="*.cs" />
+    <None Include="golden-master-*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

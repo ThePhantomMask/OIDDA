@@ -259,12 +259,13 @@ public class DirectorManager
         {
             // Overall score: 0 = very easy, 1 = very difficult. Also drives the Director rules.
             var score = CalculateScoreByData(values, deltaTime);
-            UpdateStress(score, deltaTime);
+            UpdateStress(StressLoad(score, values), deltaTime);
             UpdateIntensityFromScore(score, deltaTime);
         }
         else
         {
-            UpdateStress(0.5f, deltaTime); // neutral: only the natural decay applies
+            // Neutral: only the natural decay applies (with the model, a measured gap still counts).
+            UpdateStress(UsesExperience ? Experience.StressLoad(0f, 0f) : 0f, deltaTime);
         }
 
         UpdateFatigue(deltaTime);
@@ -282,18 +283,46 @@ public class DirectorManager
     }
 
     /// <summary>
-    /// Stress rises while the overall score indicates difficulty, falls while it indicates the game is easy,
-    /// and always decays slowly on its own. Scaled by time, so it does not depend on the frame rate.
+    /// Load (-1 very easy .. +1 very difficult) that moves the stress. Legacy: (score - 0.5) x 2.
+    /// With the Player Experience Model: clamp(gap / 50, -1, 1), which is the same number while neither Difficulty nor Performance is measured.
     /// </summary>
-    void UpdateStress(float overallScore, float deltaTime)
+    float StressLoad(float overallScore, Dictionary<string, object> values)
     {
-        var load = (overallScore - 0.5f) * 2f; // -1 (very easy) .. +1 (very difficult)
+        if (!UsesExperience) return (overallScore - 0.5f) * 2f;
+
+        return Experience.StressLoad(MetricsAggregator.OverallCoverage(currentConfig.Metrics, values), overallScore);
+    }
+
+    /// <summary>
+    /// Stress rises with the load, falls when it is negative, and always decays slowly on its own.
+    /// Scaled by time, so it does not depend on the frame rate.
+    /// </summary>
+    void UpdateStress(float load, float deltaTime)
+    {
         var change = (load * StressRiseRate - StressDecayRate) * deltaTime;
         StressLevel = Mathf.Clamp(StressLevel + change, 0f, 100f);
     }
 
     /// <summary>
-    /// Raises the intensity while the overall score indicates difficulty (same load as <see cref="UpdateStress"/>).
+    /// Engagement with the Player Experience Model: target = 100 x flow x (1 - 0.5 x frustration / 100), plus a bonus while the
+    /// intensity is over 70, limited to 0-100; flow = 1 - |gap| / FlowBandWidth. Moves toward the target with the real elapsed time.
+    /// </summary>
+    void UpdateEngagementFromFlow(float deltaTime)
+    {
+        var settings = Experience.Settings;
+        var experience = Experience.Current;
+
+        float flow = Mathf.Saturate(1f - Mathf.Abs(experience.ChallengeGap) / Mathf.Max(1f, settings.FlowBandWidth));
+        float target = 100f * flow * (1f - 0.5f * Mathf.Saturate(experience.Frustration / 100f));
+        if (CurrentIntensity > EngagementActionIntensity) target += settings.EngagementIntensityBonus;
+        target = Mathf.Clamp(target, 0f, 100f);
+
+        float alpha = 1f - (float)System.Math.Exp(-Mathf.Max(0f, deltaTime) * Mathf.Max(0f, settings.EngagementResponseRate));
+        EngagementLevel = Mathf.Clamp(EngagementLevel + (target - EngagementLevel) * alpha, 0f, 100f);
+    }
+
+    /// <summary>
+    /// Raises the intensity while the overall score indicates difficulty (the legacy stress load, (score - 0.5) x 2, also with the Player Experience Model).
     /// Only in Build and Peak, so Fade and Relax can bring the tension down; never lowers the intensity (the decay does that).
     /// Does nothing unless <see cref="IntensityFromMetrics"/> is on.
     /// </summary>
@@ -348,10 +377,17 @@ public class DirectorManager
     {
         DirectorState newState = CurrentState;
 
+        bool experience = UsesExperience;
+        float frustration = experience ? Experience.Current.Frustration : 0f;
+        var settings = experience ? Experience.Settings : null;
+
         switch(CurrentState)
         {
             case DirectorState.Build:
-                if (CurrentIntensity >= PeakThreshold)
+                // Safety first: a frustrated player rests before any pacing preference.
+                if (experience && frustration > settings.RelaxFrustrationThreshold)
+                    newState = DirectorState.Relax;
+                else if (CurrentIntensity >= PeakThreshold && (!experience || frustration < settings.PeakFrustrationLimit))
                     newState = DirectorState.Peak;
                 else if (FatigueLevel > 70f)
                     newState = DirectorState.Relax;
@@ -371,8 +407,23 @@ public class DirectorManager
             break;
 
             case DirectorState.Relax:
-                if (timeInCurrentState >= MinRelaxDuration && FatigueLevel < 30f && StressLevel < 30f ||
-                    timeInCurrentState >= MinRelaxDuration * 2f) 
+                if (!experience)
+                {
+                    if (timeInCurrentState >= MinRelaxDuration && FatigueLevel < 30f && StressLevel < 30f ||
+                        timeInCurrentState >= MinRelaxDuration * 2f)
+                        newState = DirectorState.Build;
+                }
+                // Hysteresis: the normal exit needs the frustration under RelaxExitFrustration, the forced one under PeakFrustrationLimit,
+                // both under the RelaxFrustrationThreshold that sent the player here, so Build and Relax cannot flip back and forth.
+                // Safety lock (deliberate change from the plain timed exit): while the frustration stays at or over that limit, Relax goes on
+                // past 2 x MinRelaxDuration, with no flip to Build. Without new failure the frustration recovers by itself (at least 30% of
+                // FrustrationRecoveryRate, all of it once the performance is over FrustrationPerformanceThreshold), so Relax ends.
+                // There is NO time limit: Relax lasts as long as failure keeps coming faster than that recovery (approved design).
+                // With the default settings: measured performance under 35.5, or ReportFailure more often than every 17.8 s with the
+                // performance unknown, or a measured Frustration metric that stays high. FrustrationRecoveryRate = 0 can make it permanent:
+                // without recovery the frustration never falls by itself. Leaving early would send the player straight back.
+                else if (timeInCurrentState >= MinRelaxDuration && FatigueLevel < 30f && StressLevel < 30f && frustration < settings.RelaxExitFrustration ||
+                         timeInCurrentState >= MinRelaxDuration * 2f && frustration < Mathf.Min(settings.PeakFrustrationLimit, settings.RelaxFrustrationThreshold))
                     newState = DirectorState.Build;
             break;
         }
@@ -458,7 +509,7 @@ public class DirectorManager
             if (rule == null || !rule.RunsIn(RuleTypes)) continue;
 
             var score = overallScore + CalculateScoreByEmotion(rule);
-            var ctx = new DifficultyContext(score, easy, difficult, Profile);
+            var ctx = new DifficultyContext(score, easy, difficult, Profile, UsesExperience ? Experience.Current : default);
 
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, _store, smoothingManager, currentConfig.SmoothingSpeed, false))
                 rulesApplied++;
@@ -515,6 +566,8 @@ public class DirectorManager
             CurrentState == DirectorState.Peak && timeInCurrentState < 5f || 
             FatigueLevel > 85f) return false;
 
+        if (UsesExperience && Experience.Current.Frustration > Experience.Settings.SpawnFrustrationLimit) return false;
+
         // Probability based on intensity and time since last peak
         float probability = CurrentState switch
         {
@@ -536,7 +589,10 @@ public class DirectorManager
     public string DebugInfo =>
        $"State: {CurrentState} | Intensity: {CurrentIntensity:F1} | " +
        $"Stress: {StressLevel:F1} | Fatigue: {FatigueLevel:F1} | " +
-       $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s";
+       $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s" +
+       (Experience != null && Experience.IsActive
+           ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}"
+           : "");
 
     /// <summary>
     /// Calculates the average intensity of events that occurred within the specified number of seconds before the current game time.
@@ -563,9 +619,24 @@ public class DirectorManager
     }
 
     /// <summary>
-    /// Gets a value indicating whether the current state meets the criteria for being considered "in flow."
+    /// Gets a value indicating whether the current state meets the criteria for being considered "in flow".
+    /// Without the Player Experience Model: engagement over 70, stress under 70 and fatigue under 60.
+    /// With the model (once it has a snapshot) the PEM definition replaces it: engagement over 70, frustration under
+    /// <see cref="ExperienceSettings.FlowFrustrationLimit"/> and a challenge gap within <see cref="ExperienceSettings.FlowBandWidth"/>;
+    /// stress and fatigue no longer count here (they already shape the pacing).
     /// </summary>
-    public bool IsInFlowState => EngagementLevel > 70f && StressLevel < 70f && FatigueLevel < 60f;
+    public bool IsInFlowState
+    {
+        get
+        {
+            if (!UsesExperience) return EngagementLevel > 70f && StressLevel < 70f && FatigueLevel < 60f;
+
+            var experience = Experience.Current;
+            var settings = Experience.Settings;
+            return EngagementLevel > 70f && experience.Frustration < settings.FlowFrustrationLimit &&
+                   Mathf.Abs(experience.ChallengeGap) < settings.FlowBandWidth;
+        }
+    }
 
     /// <summary>
     /// Gets the current pacing statistics, including intensity, stress, fatigue, engagement, and flow state information.
@@ -584,7 +655,9 @@ public class DirectorManager
         TimeInCurrentState = timeInCurrentState,
         TimeSinceLastPeak = timeSinceLastPeak,
         IsInFlowState = IsInFlowState,
-        EventCount = intensityHistory.Count
+        EventCount = intensityHistory.Count,
+        FrustrationLevel = Experience != null ? Experience.Current.Frustration : 0f,
+        ChallengeGap = Experience != null ? Experience.Current.ChallengeGap : 0f
     };
 }
 
@@ -614,4 +687,8 @@ public struct DirectorStatistics
     public float TimeSinceLastPeak;
     public bool IsInFlowState;
     public int EventCount;
+    /// <summary> Frustration of the Player Experience Model (0-100). 0 with the model off. </summary>
+    public float FrustrationLevel;
+    /// <summary> Difficulty minus Performance of the Player Experience Model (-100..100). 0 with the model off. </summary>
+    public float ChallengeGap;
 }

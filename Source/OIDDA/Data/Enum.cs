@@ -401,3 +401,38 @@ public enum EmotionType
 }
 
 #endregion
+
+#region Player Experience Model enums
+
+/// <summary>
+/// Dimensions of the Player Experience Model, and what a metric measures (<see cref="OIDDA.Metrics.Dimension"/>).
+/// Each dimension is 0-100: <see cref="Performance"/> 100 = the player does very well, the others 100 = as high as it gets.
+/// </summary>
+public enum ExperienceDimension
+{
+    /// <summary> Not a dimension of the model: the metric feeds the overall score, as metrics always did. </summary>
+    Overall,
+    /// <summary> How hard the game pushes, whatever the player does (enemies, damage, spawn rate). </summary>
+    Difficulty,
+    /// <summary> How well the player does (accuracy, health kept, time). 100 = very well. </summary>
+    Performance,
+    /// <summary> Short-term tension. </summary>
+    Stress,
+    /// <summary> Involvement: high in flow, low when bored. </summary>
+    Engagement,
+    /// <summary> Accumulated tiredness. </summary>
+    Fatigue,
+    /// <summary> Negative feeling that builds up with failure: rises slowly and falls slowly. </summary>
+    Frustration
+}
+
+/// <summary> Which score the DDA rules read while the Player Experience Model is on. </summary>
+public enum DdaScoreSource
+{
+    /// <summary> The adjustment need N built from the model (gap, frustration, stress, boredom), trusted as much as its data. </summary>
+    Model,
+    /// <summary> The overall score of the metrics, as without the model. </summary>
+    Overall
+}
+
+#endregion
