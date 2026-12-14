@@ -138,9 +138,9 @@ been removed meanwhile; if `MaxGroups` is reached by then, the player goes to gr
 `SetPlayerGroup` only stores the id, which takes effect when a group config is assigned. The group id is not part of a saved profile:
 set it again when a player joins. On a remote client `SetPlayerGroup` does nothing and warns once.
 
-**Clients.** With the default state format (V3, see "State format") a client receives the state of every group and knows which
-group each player it receives is in; the group members of its ORS follow its own group, and `ORS.TryGetGroupState(groupId, out state)`
-reads the others. With format V2 clients only receive group 0. On the server, `ORS.GetGroup` gives the group object itself.
+**Clients.** A client receives the state of every group and knows which group each player it receives is in (see "State format");
+the group members of its ORS follow its own group, and `ORS.TryGetGroupState(groupId, out state)` reads the others. On the server,
+`ORS.GetGroup` gives the group object itself.
 
 **Group API (ORS):** `AddGroupIntensity`, `SetGroupExcluded`, `SetPlayerGroup`, `GetGroup`, `TryGetGroupState`, `GroupState`, `GroupIntensity`, `GroupStress`,
 `GroupFatigue`, `GroupFrustration`, `GetGroupFrustration`, `IsShouldSpawnGroupEncounter`, `GroupQuickReceiver<T>`, `GroupQuickSender`.
@@ -153,7 +153,10 @@ reads the others. With format V2 clients only receive group 0. On the server, `O
   also receives the state of other players (for example to show teammates): the players of its own group, or every player
   with `OnlyOwnGroup` off (see "State format").
 * **What a client can do.** Read state through the ORS (`CurrentState`, `CurrentIntensity`, `CurrentStress`, `CurrentFatigue`,
-  `IsShouldSpawnEncounter`, `IsInFlowState` and `IsInGroupFlowState` (format V3 only: with V2 they are always false on a client), `Group*`, `LocalPlayerId`, `TryGetPlayerState`, `TryGetGroupState`). Reading a game variable
+  `IsShouldSpawnEncounter`, `IsInFlowState`, `IsInGroupFlowState`, `Group*`, `LocalPlayerId`, `TryGetPlayerState`, `TryGetGroupState`).
+  The snapshots of `TryGetPlayerState` and `TryGetGroupState` also carry `HasExperience`, `Frustration` and `ChallengeGap` of the
+  Player Experience Model (see "State format"); `ORS.Experience`, `GetExperience`, `GroupFrustration` and `GetGroupFrustration` stay
+  at their defaults on a client. Reading a game variable
   throws, and intensity or group changes are ignored with a single warning, because those live on the server.
 * **Client metrics.** Off by default. If you turn on `AllowClientMetrics`, a client can report metrics that only exist on the
   client (a reaction time, say) with `ORS.QuickSender` (or `SenderValue` of a connected agent). The server accepts only the metrics listed in
@@ -208,24 +211,28 @@ Some messages stay on the reliable channel even when `Unreliable` is set:
 
 ### State format
 
-`StateFormat` on `OIDDANetworkSync` is the format of the state messages the server sends. **A client reads both formats**, so
-it is the server that decides.
+There is **one** state format, version 4, and it is final: there is nothing to choose. **Client and server must run builds
+with this format.** A client rejects a message of any other version (the versions 2 and 3 of earlier builds included) as a
+whole, without changing what it has; there is no fallback, downgrade or negotiation. Earlier builds had a `StateFormat` setting
+on `OIDDANetworkSync`: it is gone, and a value saved in an older scene is ignored when the scene is loaded.
 
-* **V3** (default): each player's message part tells which group the player is in, and the message carries the state of **every**
-  group, so a client can show the state of all teams. On a client the group members of the ORS (`GroupState`, `GroupIntensity`,
-  ...) follow the local player's group, and `ORS.TryGetGroupState(groupId, out state)` reads any group that was sent. Its
-  numbers are sent as 16-bit values (see "Message format"), which makes the messages about half the size.
-* **V2**: the format of earlier versions of the plugin: players and group 0 only. Use it while some clients are still on an
-  older version, which reject version 3. With V2 a client only knows group 0, whichever group it is in on the server.
+Each player's message part tells which group the player is in, and the message carries the state of **every** group (none without
+a group config), so a client can show the state of all teams. On a client the group members of the ORS (`GroupState`,
+`GroupIntensity`, ...) follow the local player's group, and `ORS.TryGetGroupState(groupId, out state)` reads any group that was sent.
+The numbers are sent as 16-bit values (see "Message format"). Every snapshot also carries the Player Experience Model:
+`HasExperience`, `Frustration` (0-100) and `ChallengeGap` (-100..100). For a player they are its model's values (`HasExperience` is
+false while the model is off or has no snapshot yet); for a group, `Frustration` is the group frustration (`UseGroupFrustration`,
+see "Group frustration"), `ChallengeGap` is always 0 and `HasExperience` is true only while the group frustration is known. A client
+reads them with `ORS.TryGetPlayerState` and `ORS.TryGetGroupState`.
 
 **Only the players of your group.** With `ReplicateStateToAll`, `OnlyOwnGroup` (on by default) makes the server send one message per
-group that has clients, each with that group's players and, with V3, the state of every group, instead of one message with every
-player for everybody. A game with several teams then shows each client its teammates only, and each message stays small. It works
-with both formats (with V2 the group part is still group 0 only). When everyone is in group 0, which is always the case without
+group that has clients, each with that group's players and the state of every group, instead of one message with every
+player for everybody. A game with several teams then shows each client its teammates only, and each message stays small. When
+everyone is in group 0, which is always the case without
 `SetPlayerGroup`, the message is the same as with the option off. Turn it off to let every client see every player.
 
 A message that carries more than 255 groups is cut at 255 (the manager allows 64 besides group 0). Messages bigger than 1000
-bytes use the reliable channel (see above): with V3 that happens from 54 groups in an owner-only message.
+bytes use the reliable channel (see above): in an owner-only message that happens from 44 groups.
 
 ### Reconnection
 
@@ -304,9 +311,8 @@ read the key too. A file written with one key cannot be read with another (the p
 ### Performance
 
 With 8 players the server loop allocates about 616 bytes per state tick (owner-only) or 280 bytes (replicate to all), which
-is essentially the messages themselves (with the default format V3 it is about 504 and 232 bytes). A message with one player and
-the group is 58 bytes in V2 and 47 bytes in V3; each further group adds 18 bytes to every V3 message, so every client also gets
-the state of all the groups. The engine splits larger RPC messages by itself (see `NetworkSettings.MaxSyncParts`).
+is essentially the messages themselves. A message with one player and the group is 55 bytes; each further group adds 22 bytes to
+every message, so every client also gets the state of all the groups. The engine splits larger RPC messages by itself (see `NetworkSettings.MaxSyncParts`).
 
 ### Client metrics and value types
 
@@ -338,7 +344,7 @@ conversion.
 | Profiles are not saved or restored | `SaveProfiles` is off, the player never sent a key (`SendPlayerKey` off on the client, or the key is not valid), or the file could not be written (see the warnings: no AES-GCM, an `EncryptionKey` that is not 32 bytes, a folder that cannot be written). |
 | A returning player starts fresh | `ReconnectGraceSeconds` is 0 or expired, `SendPlayerKey` is off on the client, or the key is not valid. Turn on `DebugMode` on the manager to see "identified / resumed" lines. |
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
-| A client ignores every state message | Server and client run builds with a different message layout (versions 2 and 3 are both read, but a version 3 message of a build from before the compact format is rejected: use the same build, or `StateFormat` V2), or the client is not connected. |
+| A client ignores every state message | Server and client run builds with a different message format: only version 4 is read, and a client of an earlier build rejects version 4 (there is no fallback: use builds with the same format on both sides), or the client is not connected. |
 | Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics`, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
 | A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
 
@@ -347,21 +353,23 @@ clients and the reconnection counters.
 
 ## Message format
 
-Little-endian. A snapshot is state (1), intensity, stress, fatigue, score, difficulty multiplier (5 numbers), flags
-(1: bit 0 = should spawn encounter, bit 1 = flow state, version 3 only), player count (2). In version 2 the five numbers are 32-bit floats (24 bytes in all); in
-version 3 they are 16-bit values scaled to the range each one can have (0-100 for intensity, stress and fatigue, 0-1 for the
-score, 0-10 for the multiplier), 14 bytes in all. The step is 0.0015 for a percentage, so a value comes back within 0.001 of
-what the server had; the ends of each range, the state, the spawn and flow flags and the player count are exact. A message is rejected as a whole if its length, version, flags or state
-byte are wrong, or if its sequence number is not newer than the last applied; non-finite numbers become 0 and values are
-clamped to their legitimate range.
+Version 4, the only one. Little-endian.
 
-**Version 2.** Header: version (1 byte), flags (1 byte: bit 0 = group present), player count (2 bytes), sequence number
-(2 bytes). Then each player: id (4 bytes) and a snapshot; then the group 0 snapshot if flagged.
+**Header** (7 bytes): version (1 byte, always 4), flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
+group count (1 byte). Then each player: id (4 bytes), group id (4 bytes) and a snapshot; then each group: id (4 bytes) and a
+snapshot. At most 256 players and 255 groups. A player is 26 bytes and a group 22, so a message with one player and one group is
+55 bytes; a message with no groups is valid (7 bytes plus the players).
 
-**Version 3.** Header: version (1 byte), flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes), group
-count (1 byte). Then each player: id (4 bytes), group id (4 bytes) and a snapshot; then each group: id (4 bytes) and a snapshot.
-At most 256 players and 255 groups. A player is 22 bytes and a group 18, so a message with one player and one group is 47 bytes.
-A version 3 message of an earlier build of this branch (32 and 28 bytes) is rejected, not misread: use the same build on both sides, or version 2.
+**Snapshot** (18 bytes): state (1), intensity, stress, fatigue, score, difficulty multiplier (5 x 16 bits), flags (1: bit 0 = should
+spawn encounter, bit 1 = flow state, bit 2 = HasExperience), player count (2), frustration (16 bits), challenge gap (signed 16 bits).
+The numbers are 16-bit values scaled to the range each one can have (0-100 for intensity, stress, fatigue and frustration, 0-1 for the
+score, 0-10 for the multiplier, -100..100 for the gap). The step is 0.0015 for a percentage and 0.003 for the gap, so a value comes
+back within half a step of what the server had; the ends of each range (and a gap of 0), the state, the flags and the player count are
+exact. Without HasExperience the frustration and the gap are written as 0.
+
+A message is rejected as a whole (nothing of it is applied, and the last state and sequence number stay as they were) if its version,
+length, flags, state byte or player count are wrong, if HasExperience is off while the frustration or the gap is not 0, or if its
+sequence number is not newer than the last applied; non-finite numbers become 0 and values are clamped to their legitimate range.
 
 ## Verification
 

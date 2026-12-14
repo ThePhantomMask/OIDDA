@@ -620,7 +620,6 @@ public class ORS : ORSAgent
 
     /// <summary>
     /// Gets a value indicating if the group of the local player is in a flow state. False when no group is configured.
-    /// On a remote client it needs state format V3 (with V2 it is always false).
     /// </summary>
     public bool IsInGroupFlowState
     {

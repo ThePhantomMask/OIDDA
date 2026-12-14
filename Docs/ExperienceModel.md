@@ -295,7 +295,9 @@ if (ORS.Instance.TryGetExperience(playerId, out PlayerExperience e)) { /* e.Chal
   `OIDDAContext` has the same members (`Experience`, `GetExperience`, `ReportFailure`...).
 * **Remote client.** The model runs where OIDDA runs, on the server. On a remote client the reads give the defaults and
   `ReportFailure` / `ReportSuccess` are ignored, with one warning: report failures and successes on the server, where the
-  game decides them. The model is not part of the replicated state (`OIDDAStateSnapshot`).
+  game decides them. Every state message carries `HasExperience`, `Frustration` and `ChallengeGap` of each snapshot
+  (`OIDDAStateSnapshot`): a client reads them with `ORS.TryGetPlayerState` and `ORS.TryGetGroupState` (see "State format" in
+  [Multiplayer.md](Multiplayer.md)).
 * **Group.** The group Director has no model: it paces as before, from the aggregated state of the players (whose stress and
   engagement already come from their own model). With `UseGroupFrustration` on in the group config it also follows the
   **highest** frustration of its players (Relax, Peak and encounters, with the thresholds of these settings), published as

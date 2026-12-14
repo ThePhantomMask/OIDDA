@@ -128,7 +128,6 @@ public sealed class OIDDAServerSession
     readonly List<uint> _idScratch = new();
     readonly List<string> _keyScratch = new();
     readonly List<OutgoingState> _messages = new();
-    readonly List<KeyValuePair<uint, OIDDAStateSnapshot>> _all = new();
     readonly List<(uint Id, uint GroupId, OIDDAStateSnapshot State)> _entries = new();
     readonly List<KeyValuePair<uint, OIDDAStateSnapshot>> _groupStates = new();
 
@@ -138,7 +137,6 @@ public sealed class OIDDAServerSession
     readonly List<uint> _members = new();
     readonly List<uint> _staleGroups = new();
     readonly List<(uint Id, uint GroupId, OIDDAStateSnapshot State)> _groupEntries = new();
-    readonly List<KeyValuePair<uint, OIDDAStateSnapshot>> _groupPlayers = new();
     readonly Dictionary<uint, uint[]> _groupTargets = new();
     readonly Dictionary<uint, uint[]> _targetCache = new();
     readonly Dictionary<uint, string> _keyByPlayer = new();
@@ -431,59 +429,25 @@ public sealed class OIDDAServerSession
     }
 
     /// <summary>
-    /// Builds what to send. By default each client receives only its own player and the group; with
+    /// Builds what to send. By default each client receives only its own player and every group; with
     /// <paramref name="replicateToAll"/> everyone receives every player (and the host's own player, when it is a real player).
+    /// Every message tells the group of each player and carries the state of every group (none when there is no group).
     /// The returned list and its target arrays are reused by the next call: send them before building again.
     /// Every call numbers its messages with the next sequence number. With <paramref name="allowUnreliable"/> a message may go on
     /// an unreliable channel, except the first one to a client (new or resumed) and any bigger than <see cref="MaxUnreliableBytes"/>:
     /// those are marked reliable.
-    /// With <paramref name="format"/> <see cref="OIDDAStateFormat.V3"/> each message also tells the group of each player and carries
-    /// the state of every group; the default (V2) is the format of earlier versions, which carries group 0 only.
     /// With <paramref name="replicateToAll"/> and <paramref name="onlyOwnGroup"/> each client receives only the players of its own group:
     /// one message per group that has clients, instead of one for everybody.
     /// </summary>
-    public List<OutgoingState> BuildMessages(bool replicateToAll, bool includeHostPlayer, bool allowUnreliable = false, OIDDAStateFormat format = OIDDAStateFormat.V2, bool onlyOwnGroup = false)
+    public List<OutgoingState> BuildMessages(bool replicateToAll, bool includeHostPlayer, bool allowUnreliable = false, bool onlyOwnGroup = false)
     {
         _messages.Clear();
         if (_players.Count == 0) return _messages;
 
         unchecked { _sequence++; }
 
-        if (replicateToAll && onlyOwnGroup) return BuildMessagesPerGroup(includeHostPlayer, allowUnreliable, format);
+        if (replicateToAll && onlyOwnGroup) return BuildMessagesPerGroup(includeHostPlayer, allowUnreliable);
 
-        if (format == OIDDAStateFormat.V3) return BuildMessagesV3(replicateToAll, includeHostPlayer, allowUnreliable);
-
-        bool hasGroup = _host.TryGetGroupState(out var groupState);
-        OIDDAStateSnapshot? group = hasGroup ? groupState : null;
-
-        if (replicateToAll)
-        {
-            _all.Clear();
-            foreach (var id in _players)
-                if (_host.TryGetPlayerState(id, out var snapshot)) _all.Add(new KeyValuePair<uint, OIDDAStateSnapshot>(id, snapshot));
-
-            if (includeHostPlayer && _host.TryGetPlayerState(OIDDANetworkIds.Server, out var hostState))
-                _all.Add(new KeyValuePair<uint, OIDDAStateSnapshot>(OIDDANetworkIds.Server, hostState));
-
-            AddMessage(AllTargets(), OIDDANetworkCodec.Encode(_all, group, _sequence), allowUnreliable);
-            return _messages;
-        }
-
-        foreach (var id in _players)
-        {
-            byte[] payload;
-            if (_host.TryGetPlayerState(id, out var own)) payload = OIDDANetworkCodec.EncodeOne(id, own, group, _sequence);
-            else if (hasGroup) payload = OIDDANetworkCodec.EncodeGroupOnly(groupState, _sequence);
-            else continue;
-
-            AddMessage(TargetOf(id), payload, allowUnreliable);
-        }
-        return _messages;
-    }
-
-    // Format 3: each player carries its group id, and every group's state is sent (to everyone, whichever players they get).
-    List<OutgoingState> BuildMessagesV3(bool replicateToAll, bool includeHostPlayer, bool allowUnreliable)
-    {
         _groupStates.Clear();
         _host.GetGroupStates(_groupStates);
 
@@ -496,7 +460,7 @@ public sealed class OIDDAServerSession
             if (includeHostPlayer && _host.TryGetPlayerState(OIDDANetworkIds.Server, out var hostState))
                 _entries.Add((OIDDANetworkIds.Server, _host.GetPlayerGroup(OIDDANetworkIds.Server), hostState));
 
-            AddMessage(AllTargets(), OIDDANetworkCodec.EncodeV3(_entries, _groupStates, _sequence), allowUnreliable);
+            AddMessage(AllTargets(), OIDDANetworkCodec.Encode(_entries, _groupStates, _sequence), allowUnreliable);
             return _messages;
         }
 
@@ -506,19 +470,16 @@ public sealed class OIDDAServerSession
             if (_host.TryGetPlayerState(id, out var own)) _entries.Add((id, _host.GetPlayerGroup(id), own));
             else if (_groupStates.Count == 0) continue;
 
-            AddMessage(TargetOf(id), OIDDANetworkCodec.EncodeV3(_entries, _groupStates, _sequence), allowUnreliable);
+            AddMessage(TargetOf(id), OIDDANetworkCodec.Encode(_entries, _groupStates, _sequence), allowUnreliable);
         }
         return _messages;
     }
 
-    // Everyone's state, but each client only gets the players of its own group (and, in format 3, every group's state).
-    List<OutgoingState> BuildMessagesPerGroup(bool includeHostPlayer, bool allowUnreliable, OIDDAStateFormat format)
+    // Everyone's state, but each client only gets the players of its own group (and every group's state).
+    List<OutgoingState> BuildMessagesPerGroup(bool includeHostPlayer, bool allowUnreliable)
     {
-        bool v3 = format == OIDDAStateFormat.V3;
-        OIDDAStateSnapshot? group0 = null;
         _groupStates.Clear();
-        if (v3) _host.GetGroupStates(_groupStates);
-        else if (_host.TryGetGroupState(out var groupState)) group0 = groupState;
+        _host.GetGroupStates(_groupStates);
 
         _entries.Clear();
         _memberships.Clear();
@@ -542,23 +503,11 @@ public sealed class OIDDAServerSession
             for (int i = 0; i < _memberships.Count; i++)
                 if (_memberships[i].GroupId == groupId) _members.Add(_memberships[i].Id);
 
-            byte[] payload;
-            if (v3)
-            {
-                _groupEntries.Clear();
-                for (int i = 0; i < _entries.Count; i++)
-                    if (_entries[i].GroupId == groupId) _groupEntries.Add(_entries[i]);
-                payload = OIDDANetworkCodec.EncodeV3(_groupEntries, _groupStates, _sequence);
-            }
-            else
-            {
-                _groupPlayers.Clear();
-                for (int i = 0; i < _entries.Count; i++)
-                    if (_entries[i].GroupId == groupId) _groupPlayers.Add(new KeyValuePair<uint, OIDDAStateSnapshot>(_entries[i].Id, _entries[i].State));
-                payload = OIDDANetworkCodec.Encode(_groupPlayers, group0, _sequence);
-            }
+            _groupEntries.Clear();
+            for (int i = 0; i < _entries.Count; i++)
+                if (_entries[i].GroupId == groupId) _groupEntries.Add(_entries[i]);
 
-            AddMessage(TargetsOfGroup(groupId), payload, allowUnreliable);
+            AddMessage(TargetsOfGroup(groupId), OIDDANetworkCodec.Encode(_groupEntries, _groupStates, _sequence), allowUnreliable);
         }
 
         ForgetEmptyGroupTargets();

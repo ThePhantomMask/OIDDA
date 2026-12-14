@@ -28,6 +28,18 @@ public struct OIDDAStateSnapshot
     /// <summary> Players taken into account: 1 for a player, the group size for the group. </summary>
     public int PlayerCount;
 
+    /// <summary>
+    /// True when <see cref="Frustration"/> and <see cref="ChallengeGap"/> are known: for a player, its Player Experience Model is on and
+    /// has a snapshot; for the group, the group frustration is on and some player counts (see <c>OIDDAGroupConfig.UseGroupFrustration</c>).
+    /// </summary>
+    public bool HasExperience;
+
+    /// <summary> Frustration (0-100) of the player, or the group frustration. 0 without <see cref="HasExperience"/>. </summary>
+    public float Frustration;
+
+    /// <summary> Challenge gap (Difficulty - Performance, -100..100) of the player; always 0 for the group, which has no model. </summary>
+    public float ChallengeGap;
+
     public static OIDDAStateSnapshot From(OIDDAContext player) => new()
     {
         State = player.DirectorState,
@@ -38,7 +50,10 @@ public struct OIDDAStateSnapshot
         DifficultyMultiplier = player.Director.DifficultyMultiplier,
         ShouldSpawnEncounter = player.IsShouldSpawnEncounter,
         IsInFlowState = player.IsInFlowState,
-        PlayerCount = 1
+        PlayerCount = 1,
+        HasExperience = player.Experience.IsActive,
+        Frustration = player.Experience.IsActive ? player.Experience.Frustration : 0f,
+        ChallengeGap = player.Experience.IsActive ? player.Experience.ChallengeGap : 0f
     };
 
     public static OIDDAStateSnapshot From(OIDDAGroup group) => new()
@@ -51,6 +66,9 @@ public struct OIDDAStateSnapshot
         DifficultyMultiplier = group.DifficultyMultiplier,
         ShouldSpawnEncounter = group.ShouldSpawnEncounter,
         IsInFlowState = group.IsInFlowState,
-        PlayerCount = group.PlayerCount
+        PlayerCount = group.PlayerCount,
+        HasExperience = group.HasFrustration,
+        Frustration = group.HasFrustration ? group.Frustration : 0f,
+        ChallengeGap = 0f
     };
 }
