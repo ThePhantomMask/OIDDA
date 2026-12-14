@@ -322,9 +322,10 @@ public class DirectorManager
                 // Safety lock (deliberate change from the plain timed exit): while the frustration stays at or over that limit, Relax goes on
                 // past 2 x MinRelaxDuration, with no flip to Build. Without new failure the frustration recovers by itself (at least 30% of
                 // FrustrationRecoveryRate, all of it once the performance is over FrustrationPerformanceThreshold), so Relax ends.
-                // Relax CAN last indefinitely while failure keeps coming faster than that recovery. With the default settings:
-                // measured performance under 35.5, or ReportFailure more often than every 17.8 s with the performance unknown, or a measured
-                // Frustration metric that stays high; also with FrustrationRecoveryRate set to 0. Leaving then would send the player straight back.
+                // There is NO time limit: Relax lasts as long as failure keeps coming faster than that recovery (approved design).
+                // With the default settings: measured performance under 35.5, or ReportFailure more often than every 17.8 s with the
+                // performance unknown, or a measured Frustration metric that stays high. FrustrationRecoveryRate = 0 can make it permanent:
+                // without recovery the frustration never falls by itself. Leaving early would send the player straight back.
                 else if (timeInCurrentState >= MinRelaxDuration && FatigueLevel < 30f && StressLevel < 30f && frustration < settings.RelaxExitFrustration ||
                          timeInCurrentState >= MinRelaxDuration * 2f && frustration < Mathf.Min(settings.PeakFrustrationLimit, settings.RelaxFrustrationThreshold))
                     newState = DirectorState.Build;

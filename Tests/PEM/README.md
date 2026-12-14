@@ -1,0 +1,43 @@
+# PEM tests
+
+Tests of the Player Experience Model (PEM-1 and PEM-2). A plain .NET console program with no test framework:
+`FlaxStub.cs` stands in for the parts of the FlaxEngine API that OIDDA uses, so the runtime sources compile and run
+without the engine. It is not the engine: what needs Flax (editor fields, saving, a real game) is listed below.
+Flax builds only the modules under `Source`, so this folder is not part of the game build.
+
+Requirements: .NET 10 SDK.
+
+    cd Tests/PEM
+    dotnet build
+    dotnet bin/Debug/net10.0/OIDDA.PemTests.dll        # every test; exit code 0 when all pass
+
+Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier kits).
+
+## What is tested
+
+- PEM off: a scripted 240 s game (DDA, Director with IntensityFromMetrics, profiler with Struggling signals, adaptive
+  learning) gives exactly the trace of master 92849e1 (`golden-master-92849e1.txt`), and so does the same game with every
+  Overall metric null for 20 s (`golden-master-92849e1-null.txt`).
+- Overall score and tagged metrics, `HasOverallData` / `OverallCoverage` with missing and null values.
+- Model: confidence of measurements and estimates, blend, smoothing and frustration independent of the frame rate,
+  failure and success reports (several in one frame), reset.
+- Director: stress load `clamp(G/50, -1, 1)` and its exact legacy equivalence with nothing measured, engagement from the
+  flow, `IsInFlowState` with PEM on and off, Build -> Peak -> Fade -> Relax -> Build, frustration rules, timed exit and
+  safety lock of Relax, encounters, an oscillating gap that must not flip the pacing.
+- Safety lock of Relax (no time limit, approved design): the four conditions that keep the Director in Relax for 30
+  minutes of game (measured performance under 35.5, ReportFailure more often than every 17.8 s, an external Frustration
+  metric that stays high, FrustrationRecoveryRate 0), and the recovery once the cause stops (frustration falling every
+  second, one Relax -> Build exit, the normal cycle afterwards, no Build/Relax flips).
+
+## Traces of master
+
+The traces were written from master 92849e1 with this program built without PEM:
+
+    dotnet build -p:SrcRoot=/path/to/master/ -p:DefineConstants= -o out-master
+    dotnet out-master/OIDDA.PemTests.dll --golden golden-master-92849e1.txt
+    dotnet out-master/OIDDA.PemTests.dll --golden-null golden-master-92849e1-null.txt
+
+## Not covered (needs Flax)
+
+Compiling with the real engine, the new fields in the editor (Experience group of the config, Dimension and
+CountInOverallScore on metrics) and their saving, loading older configs, and a real game session.
