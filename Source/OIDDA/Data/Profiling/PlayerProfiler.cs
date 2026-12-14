@@ -372,27 +372,10 @@ public class PlayerProfiler : IPlayerProfile
         return !string.IsNullOrEmpty(name) && values.TryGetValue(name, out var raw) && TryToFloat(raw, out number);
     }
 
-    // Same numbers as MetricBase.ConvertToFloat for the types a statistic can sensibly be. Profiling reads counters and
-    // measures, so the exotic types (Color, Transform...) are not read: such a rule simply has no data.
+    // The conversion every value goes through (OIDDAValue: the same numbers as the metrics and the network). Profiling also
+    // leaves out a number that is not finite.
     private static bool TryToFloat(object value, out float number)
-    {
-        switch (value)
-        {
-            case float f: number = f; break;
-            case int i: number = i; break;
-            case bool b: number = b ? 1f : 0f; break;
-            case Vector2 v2: number = v2.Length; break;
-            case Vector3 v3: number = v3.Length; break;
-            case Vector4 v4: number = v4.Length; break;
-            case Quaternion q: number = q.Length; break;
-            case Color c: number = c.ValuesSum; break;
-            case Transform t: number = t.Translation.Length; break;
-            case Matrix m: number = m.TranslationVector.Length; break;
-            default: number = 0f; return false;
-        }
-
-        return !float.IsNaN(number) && !float.IsInfinity(number);
-    }
+        => OIDDAValue.TryToFloat(value, out number) && !float.IsNaN(number) && !float.IsInfinity(number);
 
     // Weight of a new reading after "elapsed" seconds, for a half-life: after one half-life the score covers half the distance.
     private float Alpha(float elapsed)

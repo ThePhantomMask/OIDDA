@@ -190,26 +190,12 @@ public abstract class MetricBase
     protected float ConvertToFloat(object value) => ToFloat(value);
 
     /// <summary>
-    /// Converts a game value to a float (vectors and transforms by length, colors by sum of channels, bool as 1 or 0; 0 for other types).
+    /// Converts a game value to a float through <see cref="OIDDAValue"/> (vectors and transforms by length, colors by sum of channels,
+    /// bool as 1 or 0; 0 for other types and for numbers that are not finite).
     /// </summary>
     internal static float ToFloat(object value)
     {
-        float number;
-        switch (value)
-        {
-            case float f: number = f; break;
-            case int i: number = i; break;
-            case bool b: number = b ? 1f : 0f; break;
-            case Vector2 v2: number = v2.Length; break;
-            case Vector3 v3: number = v3.Length; break;
-            case Vector4 v4: number = v4.Length; break;
-            case Quaternion q: number = q.Length; break;
-            case Color c: number = c.ValuesSum; break;
-            case Transform t: number = t.Translation.Length; break;
-            case Matrix m: number = m.TranslationVector.Length; break;
-            default: number = 0f; break;
-        }
-
+        float number = OIDDAValue.ToFloat(value);
         return !float.IsNaN(number) && !float.IsInfinity(number) ? number : 0f;
     }
 
