@@ -63,8 +63,8 @@ public class OIDDAConfig
     /// <summary>
     /// Turns on the Player Experience Model: six separate dimensions (Difficulty, Performance, Stress, Engagement, Fatigue, Frustration)
     /// read with the ORS. With the Director on it changes the pacing: the stress follows the challenge gap, the engagement follows the flow,
-    /// the frustration can send the Director to Relax, block Peak and new encounters, and <c>IsInFlowState</c> also needs low frustration
-    /// and a small gap. The DDA rules still use the overall score. Off by default: nothing runs and nothing changes without it.
+    /// the frustration can send the Director to Relax, block Peak and new encounters, and <c>IsInFlowState</c> uses the PEM definition
+    /// (engagement, frustration and challenge gap). The DDA rules still use the overall score. Off by default: nothing runs and nothing changes without it.
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Experience")]
     [Tooltip("Turns on the Player Experience Model (six dimensions read with the ORS). With the Director on it changes stress, engagement, flow, " +

@@ -70,8 +70,8 @@ public class ExperienceSettings
 
     [Tooltip("The Director leaves Relax normally only while the frustration is under this value. " +
              "The forced exit after twice MinRelaxDuration also needs it under PeakFrustrationLimit, so a frustrated player is not sent back to Build. " +
-             "Safety lock: Relax lasts while the frustration stays at or over that limit, which only happens while the game keeps showing failure; " +
-             "otherwise the frustration recovers by itself.")]
+             "Safety lock: Relax lasts while the frustration stays at or over that limit. Without new failure the frustration recovers by itself; " +
+             "with failure faster than the recovery (defaults: performance under 35.5, or a ReportFailure more often than every 17.8 s) Relax can last indefinitely.")]
     [Range(0f, 100f)]
     public float RelaxExitFrustration = 40f;
 

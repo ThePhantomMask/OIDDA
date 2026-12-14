@@ -319,10 +319,12 @@ public class DirectorManager
                 }
                 // Hysteresis: the normal exit needs the frustration under RelaxExitFrustration, the forced one under PeakFrustrationLimit,
                 // both under the RelaxFrustrationThreshold that sent the player here, so Build and Relax cannot flip back and forth.
-                // Safety lock: while the frustration stays at or over that limit, Relax goes on past 2 x MinRelaxDuration. It does not last
-                // forever on its own: the frustration recovers by itself (at least 30% of FrustrationRecoveryRate, all of it once the
-                // performance is over FrustrationPerformanceThreshold). It holds only while the game keeps showing failure
-                // (performance under the threshold, or ReportFailure), which is when leaving Relax would send the player straight back.
+                // Safety lock (deliberate change from the plain timed exit): while the frustration stays at or over that limit, Relax goes on
+                // past 2 x MinRelaxDuration, with no flip to Build. Without new failure the frustration recovers by itself (at least 30% of
+                // FrustrationRecoveryRate, all of it once the performance is over FrustrationPerformanceThreshold), so Relax ends.
+                // Relax CAN last indefinitely while failure keeps coming faster than that recovery. With the default settings:
+                // measured performance under 35.5, or ReportFailure more often than every 17.8 s with the performance unknown, or a measured
+                // Frustration metric that stays high; also with FrustrationRecoveryRate set to 0. Leaving then would send the player straight back.
                 else if (timeInCurrentState >= MinRelaxDuration && FatigueLevel < 30f && StressLevel < 30f && frustration < settings.RelaxExitFrustration ||
                          timeInCurrentState >= MinRelaxDuration * 2f && frustration < Mathf.Min(settings.PeakFrustrationLimit, settings.RelaxFrustrationThreshold))
                     newState = DirectorState.Build;
@@ -521,20 +523,22 @@ public class DirectorManager
     }
 
     /// <summary>
-    /// Gets a value indicating whether the current state meets the criteria for being considered "in flow":
-    /// engagement over 70, stress under 70 and fatigue under 60. With the Player Experience Model (once it has a snapshot) also
-    /// frustration under <see cref="ExperienceSettings.FlowFrustrationLimit"/> and a challenge gap within <see cref="ExperienceSettings.FlowBandWidth"/>.
+    /// Gets a value indicating whether the current state meets the criteria for being considered "in flow".
+    /// Without the Player Experience Model: engagement over 70, stress under 70 and fatigue under 60.
+    /// With the model (once it has a snapshot) the PEM definition replaces it: engagement over 70, frustration under
+    /// <see cref="ExperienceSettings.FlowFrustrationLimit"/> and a challenge gap within <see cref="ExperienceSettings.FlowBandWidth"/>;
+    /// stress and fatigue no longer count here (they already shape the pacing).
     /// </summary>
     public bool IsInFlowState
     {
         get
         {
-            bool legacy = EngagementLevel > 70f && StressLevel < 70f && FatigueLevel < 60f;
-            if (!legacy || !UsesExperience) return legacy;
+            if (!UsesExperience) return EngagementLevel > 70f && StressLevel < 70f && FatigueLevel < 60f;
 
             var experience = Experience.Current;
             var settings = Experience.Settings;
-            return experience.Frustration < settings.FlowFrustrationLimit && Mathf.Abs(experience.ChallengeGap) < settings.FlowBandWidth;
+            return EngagementLevel > 70f && experience.Frustration < settings.FlowFrustrationLimit &&
+                   Mathf.Abs(experience.ChallengeGap) < settings.FlowBandWidth;
         }
     }
 
