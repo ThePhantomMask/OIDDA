@@ -147,6 +147,16 @@ public abstract class ORSAgent
     public abstract void ReportFailure(string reason = "");
 
     public abstract void ReportSuccess(string reason = "");
+
+    public abstract bool TryGetExperience(uint playerId, out PlayerExperience experience);
+
+    public abstract float GetExperience(uint playerId, ExperienceDimension dimension);
+
+    public abstract float GetExperienceConfidence(uint playerId, ExperienceDimension dimension);
+
+    public abstract void ReportFailure(uint playerId, string reason = "");
+
+    public abstract void ReportSuccess(uint playerId, string reason = "");
     #endregion
 }
 
@@ -887,40 +897,94 @@ public class ORS : ORSAgent
 
     #region Player Experience Model API methods
 
+    // The members without a player act on the default (local) player. Every player has its own model, which runs where the manager runs:
+    // on a remote client the reads return the defaults and the reports are ignored (with a warning).
+
     /// <summary>
     /// Gets the latest snapshot of the Player Experience Model: Difficulty, Performance, Stress, Engagement, Fatigue and Frustration (0-100),
-    /// the challenge gap and the confidence (0-1) of each dimension. Default (every field 0, IsActive false) without a manager or with the model off.
+    /// the challenge gap and the confidence (0-1) of each dimension. Default (every field 0, IsActive false) without a manager, with the model off
+    /// and on a remote client.
     /// </summary>
-    public override PlayerExperience Experience => (_oiddaManager) ? _oiddaManager.Experience : default;
+    public override PlayerExperience Experience => !IsRemoteClient && _oiddaManager ? _oiddaManager.Experience : default;
 
     /// <summary>
-    /// Gets the value (0-100) of a dimension of the Player Experience Model. 0 without a manager, with the model off and for Overall.
+    /// Gets the value (0-100) of a dimension of the Player Experience Model. 0 without a manager, with the model off, for Overall and on a remote client.
     /// </summary>
-    public override float GetExperience(ExperienceDimension dimension) => (_oiddaManager) ? _oiddaManager.GetExperience(dimension) : 0f;
+    public override float GetExperience(ExperienceDimension dimension) => !IsRemoteClient && _oiddaManager ? _oiddaManager.GetExperience(dimension) : 0f;
 
     /// <summary>
-    /// Gets how much a dimension of the Player Experience Model can be trusted (0-1). 0 without a manager, with the model off and for Overall.
+    /// Gets how much a dimension of the Player Experience Model can be trusted (0-1). 0 without a manager, with the model off, for Overall
+    /// and on a remote client.
     /// </summary>
-    public override float GetExperienceConfidence(ExperienceDimension dimension) => (_oiddaManager) ? _oiddaManager.GetExperienceConfidence(dimension) : 0f;
+    public override float GetExperienceConfidence(ExperienceDimension dimension) => !IsRemoteClient && _oiddaManager ? _oiddaManager.GetExperienceConfidence(dimension) : 0f;
 
     /// <summary>
     /// Reports that the player failed (died, lost a fight, retried): the frustration rises at the next update of the model.
-    /// Every call counts, also several in one frame. Does nothing without a manager or with the model off.
+    /// Every call counts, also several in one frame. Does nothing without a manager or with the model off; ignored on a remote client.
     /// </summary>
     public override void ReportFailure(string reason = "")
     {
+        if (IsRemoteClient)
+        {
+            WarnRemote("ReportFailure");
+            return;
+        }
         if (!_oiddaManager) return;
         _oiddaManager.ReportFailure(reason);
     }
 
     /// <summary>
     /// Reports that the player succeeded (checkpoint, fight won): the frustration falls at the next update of the model.
-    /// Every call counts, also several in one frame. Does nothing without a manager or with the model off.
+    /// Every call counts, also several in one frame. Does nothing without a manager or with the model off; ignored on a remote client.
     /// </summary>
     public override void ReportSuccess(string reason = "")
     {
+        if (IsRemoteClient)
+        {
+            WarnRemote("ReportSuccess");
+            return;
+        }
         if (!_oiddaManager) return;
         _oiddaManager.ReportSuccess(reason);
+    }
+
+    /// <summary>
+    /// Same as <see cref="Experience"/> for a registered player.
+    /// </summary>
+    /// <returns><see langword="false"/> (and the default snapshot) if the player is not registered, or on a remote client.</returns>
+    public override bool TryGetExperience(uint playerId, out PlayerExperience experience)
+    {
+        var context = GetPlayerContext(playerId);
+        experience = context != null ? context.Experience : default;
+        return context != null;
+    }
+
+    /// <summary> Same as <see cref="GetExperience(ExperienceDimension)"/> for a registered player: 0 if it is not registered. </summary>
+    public override float GetExperience(uint playerId, ExperienceDimension dimension) => GetPlayerContext(playerId)?.GetExperience(dimension) ?? 0f;
+
+    /// <summary> Same as <see cref="GetExperienceConfidence(ExperienceDimension)"/> for a registered player: 0 if it is not registered. </summary>
+    public override float GetExperienceConfidence(uint playerId, ExperienceDimension dimension) => GetPlayerContext(playerId)?.GetExperienceConfidence(dimension) ?? 0f;
+
+    /// <summary> Same as <see cref="ReportFailure(string)"/> for a registered player. Does nothing if it is not registered. </summary>
+    public override void ReportFailure(uint playerId, string reason = "")
+    {
+        if (IsRemoteClient)
+        {
+            WarnRemote("ReportFailure");
+            return;
+        }
+        GetPlayerContext(playerId)?.ReportFailure(reason);
+    }
+
+    /// <summary> Same as <see cref="ReportSuccess(string)"/> for a registered player. Does nothing if it is not registered. </summary>
+    public override void ReportSuccess(uint playerId, string reason = "")
+    {
+        if (IsRemoteClient)
+        {
+            WarnRemote("ReportSuccess");
+            return;
+        }
+        GetPlayerContext(playerId)?.ReportSuccess(reason);
     }
 
     #endregion

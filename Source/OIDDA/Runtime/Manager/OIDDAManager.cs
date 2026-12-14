@@ -163,6 +163,7 @@ public class OIDDAManager : Script
             return;
         }
 
+        WarnIfExperienceClausesInGroup(config);
         _group ??= new OIDDAGroup(this, GroupDirector);
         _group.Configure(config, _initialValues);
         foreach (var group in _extraGroups) group.Configure(config, _initialValues);
@@ -623,26 +624,35 @@ public class OIDDAManager : Script
 
     static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;
 
-    static bool ConfigUsesStyleClauses(OIDDAConfig config) => ConfigUses(config, HasStyleClauses);
+    static bool ConfigUsesStyleClauses(OIDDAConfig config) => RulesUse(config.Rules, HasStyleClauses);
 
-    private bool _warnedExperienceClauses;
+    private bool _warnedExperienceClauses, _warnedGroupExperienceClauses;
 
     // Experience clauses are false while the Player Experience Model is off, as style clauses without profiling: say it once.
-    void WarnIfExperienceClausesWithoutModel(OIDDAConfig config)
+    internal void WarnIfExperienceClausesWithoutModel(OIDDAConfig config)
     {
-        if (_isUseExperience || _warnedExperienceClauses || !ConfigUses(config, HasExperienceClauses)) return;
+        if (config.UseExperienceModel || _warnedExperienceClauses || !RulesUse(config.Rules, HasExperienceClauses)) return;
 
         _warnedExperienceClauses = true;
         Debug.LogWarning("[OIDDA] The config has rules with experience conditions, but UseExperienceModel is off: those conditions are never met. Turn UseExperienceModel on in the OIDDA config.");
     }
 
+    // The group Director has no Player Experience Model: experience clauses of the group rules are never met. Say it once.
+    void WarnIfExperienceClausesInGroup(OIDDAGroupConfig config)
+    {
+        if (_warnedGroupExperienceClauses || !RulesUse(config.GroupRules, HasExperienceClauses)) return;
+
+        _warnedGroupExperienceClauses = true;
+        Debug.LogWarning("[OIDDA] The group config has rules with experience conditions: the group Director has no Player Experience Model, so those conditions are never met.");
+    }
+
     static bool HasExperienceClauses(ConditionBase condition) => condition?.ExperienceClauses != null && condition.ExperienceClauses.Count > 0;
 
-    static bool ConfigUses(OIDDAConfig config, System.Func<ConditionBase, bool> has)
+    static bool RulesUse(List<Rule> rules, System.Func<ConditionBase, bool> has)
     {
-        if (config.Rules == null) return false;
+        if (rules == null) return false;
 
-        foreach (var rule in config.Rules)
+        foreach (var rule in rules)
         {
             if (rule == null || rule.Type == RuleType.None) continue;
             if (has(rule.Condition)) return true;
@@ -668,6 +678,29 @@ public class OIDDAManager : Script
     public float PlayerStress => DefaultContext.PlayerStress;
     public float PlayerFatigue => DefaultContext.PlayerFatigue;
 
+    #endregion
+
+    #region Player Experience Model
+
+    // The members without a player act on the default (local) player; every player has its own model (see OIDDAContext).
+
+    /// <summary>
+    /// The latest snapshot of the Player Experience Model of the default player: six dimensions (0-100) with their confidence (0-1).
+    /// Default (every field 0, IsActive false) while UseExperienceModel is off.
+    /// </summary>
+    public PlayerExperience Experience => DefaultContext.Experience;
+
+    /// <summary> Value (0-100) of a dimension of the Player Experience Model of the default player. 0 with the model off and for Overall. </summary>
+    public float GetExperience(ExperienceDimension dimension) => DefaultContext.GetExperience(dimension);
+
+    /// <summary> Confidence (0-1) of a dimension of the Player Experience Model of the default player. 0 with the model off and for Overall. </summary>
+    public float GetExperienceConfidence(ExperienceDimension dimension) => DefaultContext.GetExperienceConfidence(dimension);
+
+    /// <summary> Tells the Player Experience Model of the default player that the player failed. See <see cref="OIDDAContext.ReportFailure"/>. </summary>
+    public void ReportFailure(string reason = "") => DefaultContext.ReportFailure(reason);
+
+    /// <summary> Tells the Player Experience Model of the default player that the player succeeded. See <see cref="OIDDAContext.ReportSuccess"/>. </summary>
+    public void ReportSuccess(string reason = "") => DefaultContext.ReportSuccess(reason);
 
     #endregion
 

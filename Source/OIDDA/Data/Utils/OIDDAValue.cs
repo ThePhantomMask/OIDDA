@@ -21,20 +21,18 @@ public static class OIDDAValue
         // Lengths are cast because the engine's vector length is a double in projects built with large worlds.
         switch (value)
         {
-            case float f: number = f; break;
-            case int i: number = i; break;
-            case bool b: number = b ? 1f : 0f; break;
-            case Vector2 v2: number = v2.Length; break;
-            case Vector3 v3: number = v3.Length; break;
-            case Vector4 v4: number = v4.Length; break;
-            case Quaternion q: number = q.Length; break;
-            case Color c: number = c.ValuesSum; break;
-            case Transform t: number = t.Translation.Length; break;
-            case Matrix m: number = m.TranslationVector.Length; break;
-            default: number = 0f; break;
+            case float f: number = f; return true;
+            case int i: number = i; return true;
+            case bool b: number = b ? 1f : 0f; return true;
+            case Vector2 v2: number = (float)v2.Length; return true;
+            case Vector3 v3: number = (float)v3.Length; return true;
+            case Vector4 v4: number = (float)v4.Length; return true;
+            case Quaternion q: number = (float)q.Length; return true;
+            case Color c: number = c.ValuesSum; return true;
+            case Transform t: number = (float)t.Translation.Length; return true;
+            case Matrix m: number = (float)m.TranslationVector.Length; return true;
+            default: number = 0f; return false;
         }
-
-        return !float.IsNaN(number) && !float.IsInfinity(number);
     }
 
     /// <summary>

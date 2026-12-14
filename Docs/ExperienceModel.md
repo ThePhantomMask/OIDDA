@@ -274,10 +274,36 @@ the overall score, and the situations of the learner (rule, direction, Director 
 | `StressWeight` | 0.25 | Weight of the stress over 70 in N. |
 | `BoredomWeight` | 0.5 | Weight of the boredom in N. |
 
+## Several players (multiplayer)
+
+Every player has **its own model**, kept in the player's context next to its Director, profiler and learning. The config is
+shared, the state is not: one player's failures, frustration and Relax do not touch the others.
+
+* **Clock.** The model of a player runs on that player's own time. A parked player (`ParkPlayer`) keeps its model as it was,
+  without recovering, and goes on from there when it is resumed.
+* **ORS.** The members without a player act on the local (default) player. The same members take the player id first:
+
+```csharp
+ORS.Instance.ReportFailure(playerId, "player died");
+ORS.Instance.ReportSuccess(playerId, "checkpoint");
+float frustration = ORS.Instance.GetExperience(playerId, ExperienceDimension.Frustration);
+float trust       = ORS.Instance.GetExperienceConfidence(playerId, ExperienceDimension.Frustration);
+if (ORS.Instance.TryGetExperience(playerId, out PlayerExperience e)) { /* e.ChallengeGap ... */ }
+```
+
+  With a player that is not registered, `TryGetExperience` is false, the reads give 0 and the reports are ignored.
+  `OIDDAContext` has the same members (`Experience`, `GetExperience`, `ReportFailure`...).
+* **Remote client.** The model runs where OIDDA runs, on the server. On a remote client the reads give the defaults and
+  `ReportFailure` / `ReportSuccess` are ignored, with one warning: report failures and successes on the server, where the
+  game decides them. The model is not part of the replicated state (`OIDDAStateSnapshot`).
+* **Group.** The group Director has no model: it paces as before, from the aggregated state of the players (whose stress and
+  engagement already come from their own model). Experience clauses in the `GroupRules` are never met; OIDDA logs one warning.
+* **Reset and profiles.** A reset or a new config starts every player's model again. The model is not saved in a player's profile.
+
 ## Compatibility
 
 * With `UseExperienceModel` off the game is exactly as before: the tests compare a scripted game, metric by metric and
-  log line by log line, with the version before the model (`Tests/PEM`).
+  log line by log line, with the version before the model.
 * No public API was removed. `DecisionRecord`, `ProfileSignals` and `DifficultyContext` keep their constructors.
 * `MetricsAggregator.HasOverallData` treats a `null` value as no data; the learning and the profiler keep their old check
   with the model off. The overall score still counts a `null` value as "difficult", as before.
@@ -285,6 +311,7 @@ the overall score, and the situations of the learner (rule, direction, Director 
 
 ## Tests
 
-`Tests/PEM` is a plain .NET console program (no test framework) that compiles the runtime sources against a stand-in for
-the FlaxEngine API: see its README. It does not replace a check in the editor: the new fields in the inspector, their
-saving and a real game session.
+The model is tested without the engine, against a stand-in for the FlaxEngine API: the single-player tests are in `Tests/PEM`
+on the single-player branches; on this branch they run in the multiplayer verification kit, together with the tests of the
+model per player (ORS overloads, remote client, park and resume, group). They do not replace a check in the editor: the new
+fields in the inspector, their saving and a real game session.

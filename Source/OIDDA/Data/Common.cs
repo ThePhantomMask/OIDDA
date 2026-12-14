@@ -257,7 +257,15 @@ public abstract class MetricBase
 
     protected float ConvertToFloat(object value) => ToFloat(value);
 
-    internal static float ToFloat(object value) => OIDDAValue.ToFloat(value);
+    /// <summary>
+    /// Converts a game value to a float through <see cref="OIDDAValue"/> (vectors and transforms by length, colors by sum of channels,
+    /// bool as 1 or 0; 0 for other types and for numbers that are not finite).
+    /// </summary>
+    internal static float ToFloat(object value)
+    {
+        float number = OIDDAValue.ToFloat(value);
+        return !float.IsNaN(number) && !float.IsInfinity(number) ? number : 0f;
+    }
 
     protected static MetricState DetermineState(float score) => score switch
     {

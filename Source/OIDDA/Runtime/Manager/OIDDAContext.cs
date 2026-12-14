@@ -16,6 +16,7 @@ public sealed class OIDDAContext
     readonly OIDDAManager _owner;
     readonly SmoothingManager _smoothing = new();
     readonly PlayerProfiler _profiler = new();
+    readonly PlayerExperienceModel _experience = new();
     readonly DecisionLog _decisionLog = new();
     readonly OutcomeEvaluator _outcomes = new();
     readonly AdaptiveLearner _learner = new();
@@ -23,7 +24,7 @@ public sealed class OIDDAContext
     readonly List<RuleValue> _appliedValues = new();
     DirectorManager _director;
 
-    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning, _applyLearning, _isAnalyzing;
+    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseExperience, _isUseLearning, _applyLearning, _isAnalyzing;
     float _timeSinceLastUpdate, _timeSinceLastAdjustment, _outcomeTimer;
     readonly List<string> _outcomeVariableNames = new();
     readonly List<float> _outcomeVariables = new();
@@ -119,10 +120,14 @@ public sealed class OIDDAContext
         _isUseProfiling = config.UseProfiling;
         _profiler.Configure(config.ProfileRules, config.ProfileSettings);
         _director.Profile = _isUseProfiling ? _profiler : null;
+        _isUseExperience = config.UseExperienceModel;
+        _experience.Configure(_isUseExperience, config.Metrics, config.ExperienceSettings);
+        _director.Experience = _isUseExperience ? _experience : null;
         _isUseLearning = config.UseAdaptiveLearning;
         _decisionLog.Resize(config.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
         ConfigureOutcomes(config.LearningSettings);
         _owner.WarnIfStyleClausesWithoutProfiling(config);
+        _owner.WarnIfExperienceClausesWithoutModel(config);
     }
 
     internal void ResetTimers() => _timeSinceLastUpdate = _timeSinceLastAdjustment = 0f;
@@ -139,6 +144,7 @@ public sealed class OIDDAContext
         _smoothing.Clear();
         _director.ResetSmoothing();
         _profiler.Reset();
+        _experience.Reset();
         _decisionLog.Clear();
         // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
@@ -160,6 +166,7 @@ public sealed class OIDDAContext
         if (_owner.Delay != 0f) FlushPendingSends();
         if (_isUseSmoothing) _smoothing.SmoothUpdate(deltaTime);
         if (_isUseDirector) _director.OnDirectorUpdate(deltaTime, Effective);
+        if (_isUseExperience && _experience.ShouldUpdate(deltaTime)) UpdateExperience();
         if (_isUseProfiling && _profiler.ShouldUpdate(deltaTime)) UpdateProfiler();
         if (_isUseLearning) UpdateOutcomes(deltaTime);
         _timeSinceLastUpdate += deltaTime;
@@ -182,20 +189,29 @@ public sealed class OIDDAContext
     {
         if (!_profiler.Settings.UseDirectorSignalsForStruggling) return ProfileSignals.None;
 
+        // The score is only evidence when at least one metric of it has a value; with none it would be a made-up 0.5.
         var metrics = _director.currentConfig?.Metrics;
-        bool hasScore = false;
-        if (metrics != null)
-        {
-            foreach (var metric in metrics)
-            {
-                if (metric == null || !values.ContainsKey(metric.MetricName)) continue;
-                hasScore = true;
-                break;
-            }
-        }
+        bool hasScore = MetricsAggregator.HasOverallKey(metrics, values);
 
         float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
-        return new ProfileSignals(hasScore, score, _isUseDirector, _director.StressLevel, _director.FatigueLevel);
+        if (!_isUseExperience || !_experience.IsReady)
+            return new ProfileSignals(hasScore, score, _isUseDirector, _director.StressLevel, _director.FatigueLevel);
+
+        // Player Experience Model: Performance and Frustration replace the overall score as Struggling evidence.
+        var experience = _experience.Current;
+        return new ProfileSignals(hasScore, score, _isUseDirector, _director.StressLevel, _director.FatigueLevel,
+            true, experience.PerformanceConfidence > 0f, experience.Performance, experience.FrustrationConfidence > 0f, experience.Frustration);
+    }
+
+    void UpdateExperience()
+    {
+        var values = Effective.Values;
+        var metrics = _director.currentConfig?.Metrics;
+        float coverage = MetricsAggregator.OverallCoverage(metrics, values);
+        float score = coverage > 0f ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
+
+        _experience.Update(values, new ExperienceSignals(coverage, score, _isUseDirector,
+            _director.StressLevel, _director.FatigueLevel, _director.EngagementLevel));
     }
 
     #endregion
@@ -237,11 +253,21 @@ public sealed class OIDDAContext
         }
 
         var baseScore = score;
+
+        // Player Experience Model: the rules read the adjustment need N instead of the overall score (same convention: 1 = make it easier).
+        bool usesModelScore = UsesModelScore;
+        if (usesModelScore)
+        {
+            score = _experience.AdjustmentNeed(MetricsAggregator.OverallCoverage(config.Metrics, values), baseScore, out float confidence);
+            if (_owner.DebugMode) Debug.Log($"[OIDDA] Experience: overall score {baseScore:F2} -> adjustment need {score:F2} (confidence {confidence:F2})");
+        }
+        float modelScore = score;
+
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
         var cooldown = dynamicCooldown(score);
         if (_timeSinceLastAdjustment < cooldown) return;
 
-        int rulesApplied = ApplyRules(values, score, baseScore, cooldown);
+        int rulesApplied = ApplyRules(values, score, baseScore, cooldown, usesModelScore, modelScore);
 
         if (rulesApplied > 0)
         {
@@ -305,10 +331,14 @@ public sealed class OIDDAContext
         return baseCooldown;
     }
 
-    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown)
+    // The DDA reads N only with the model on and ready, and DdaScoreSource = Model.
+    bool UsesModelScore => _isUseExperience && _experience.IsReady && _experience.Settings.DdaScoreSource == DdaScoreSource.Model;
+
+    int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown,
+        bool hasModelScore = false, float modelScore = 0f)
     {
         var config = _director.currentConfig;
-        var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold, _isUseProfiling ? _profiler : null);
+        var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold, _isUseProfiling ? _profiler : null, _experience.Current);
         int rulesApplied = 0;
 
         for (int i = 0; i < config.Rules.Count; i++)
@@ -332,7 +362,7 @@ public sealed class OIDDAContext
             {
                 rulesApplied++;
                 if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, Age);
-                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
             }
         }
         return rulesApplied;
@@ -416,12 +446,9 @@ public sealed class OIDDAContext
         if (metrics == null || metrics.Count == 0) return;
 
         var values = Effective.Values;
-        bool any = false;
-        foreach (var metric in metrics)
-        {
-            if (metric != null && values.ContainsKey(metric.MetricName)) { any = true; break; }
-        }
-        if (!any) return;
+
+        // No metric of the score has a value yet: the score would be a neutral 0.5 that means nothing.
+        if (!MetricsAggregator.HasOverallKey(metrics, values)) return;
 
         ReadOutcomeVariables(values);
         var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
@@ -480,7 +507,7 @@ public sealed class OIDDAContext
     public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Age);
 
     void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
-        DecisionDirection direction, float strength)
+        DecisionDirection direction, float strength, bool hasModelScore, float modelScore)
     {
         var changes = new DecisionChange[_appliedValues.Count];
         for (int i = 0; i < changes.Length; i++)
@@ -493,7 +520,7 @@ public sealed class OIDDAContext
         var record = new DecisionRecord(
             Age, ruleIndex, rule.RuleName, direction, baseScore, adjustedScore,
             _isUseDirector, _director.CurrentState, _director.StressLevel, _director.FatigueLevel, _director.EngagementLevel, _director.IsInFlowState,
-            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength);
+            hasStyle, hasStyle ? _profiler.DominantStyles[0] : default, changes, strength, hasModelScore, modelScore, _experience.Current);
 
         _decisionLog.Add(record);
         ReadOutcomeVariables(currentValues);
@@ -501,7 +528,8 @@ public sealed class OIDDAContext
         CollectEvaluations();
 
         if (_owner.DebugMode)
-            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}");
+            Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}" +
+                      (hasModelScore ? $", adjustment need {modelScore:F2}" : ""));
     }
 
     #endregion
@@ -545,6 +573,48 @@ public sealed class OIDDAContext
     public float Intensity => _director.CurrentIntensity;
     public float PlayerStress => _director.StressLevel;
     public float PlayerFatigue => _director.FatigueLevel;
+
+    #endregion
+
+    #region Player Experience Model
+
+    // Every player has its own model, with its own clock (the deltaTime of this context): a parked player keeps it as it was.
+
+    /// <summary>
+    /// The latest snapshot of this player's Player Experience Model: six dimensions (0-100) with their confidence (0-1).
+    /// Default (every field 0, IsActive false) while UseExperienceModel is off.
+    /// </summary>
+    public PlayerExperience Experience => _experience.Current;
+
+    /// <summary> Value (0-100) of a dimension of this player's model. 0 with the model off and for Overall. </summary>
+    public float GetExperience(ExperienceDimension dimension) => _experience.Current.Get(dimension);
+
+    /// <summary> Confidence (0-1) of a dimension of this player's model. 0 with the model off and for Overall. </summary>
+    public float GetExperienceConfidence(ExperienceDimension dimension) => _experience.Current.GetConfidence(dimension);
+
+    /// <summary>
+    /// Tells this player's model that the player failed (died, lost a fight, retried). Raises the frustration at the next update;
+    /// every call counts, also several in one frame. Does nothing with the model off.
+    /// </summary>
+    public void ReportFailure(string reason = "")
+    {
+        if (!_isUseExperience) return;
+        _experience.ReportFailure();
+
+        if (_owner.DebugMode) Debug.Log($"[OIDDA] Experience: failure reported for player {PlayerId} ({reason})");
+    }
+
+    /// <summary>
+    /// Tells this player's model that the player succeeded (checkpoint, fight won). Lowers the frustration at the next update;
+    /// every call counts, also several in one frame. Does nothing with the model off.
+    /// </summary>
+    public void ReportSuccess(string reason = "")
+    {
+        if (!_isUseExperience) return;
+        _experience.ReportSuccess();
+
+        if (_owner.DebugMode) Debug.Log($"[OIDDA] Experience: success reported for player {PlayerId} ({reason})");
+    }
 
     #endregion
 

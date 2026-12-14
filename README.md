@@ -76,6 +76,11 @@ ORS.Instance.DisconnectORSAgent("Difficulty Level");
 ORS.Instance.DisconnectORSAgent();
 ```
 
+# Multiplayer
+OIDDA supports multiplayer games with a **per-player** difficulty and an optional **group Director** that paces the whole session. It works for local multiplayer with no networking, and for networked games through the optional `OIDDANetwork` module (server-authoritative, with reconnection). The ORS stays the only API on the server, the host and the clients.
+
+See [Docs/Multiplayer.md](Docs/Multiplayer.md) for the guide.
+
 # Player Experience Model
 Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate
 dimensions, each 0-100 with a confidence: objective **Difficulty**, **Performance**, **Stress**, **Engagement**, **Fatigue**
@@ -90,12 +95,10 @@ var experience = ORS.Instance.Experience;           // six dimensions, the chall
 float frustration = ORS.Instance.GetExperience(ExperienceDimension.Frustration);
 ```
 
+In multiplayer every player has their own model: the same members take the player id first
+(`ORS.Instance.ReportFailure(playerId, "player died")`), and the group Director paces without it.
+
 Other documents: [Player profiling](Docs/PlayerProfiling.md), [Adaptive learning](Docs/AdaptiveLearning.md).
-
-# Multiplayer
-OIDDA supports multiplayer games with a **per-player** difficulty and an optional **group Director** that paces the whole session. It works for local multiplayer with no networking, and for networked games through the optional `OIDDANetwork` module (server-authoritative, with reconnection). The ORS stays the only API on the server, the host and the clients.
-
-See [Docs/Multiplayer.md](Docs/Multiplayer.md) for the guide.
 
 # Future Roadmap: 
 Current development is laying the groundwork for the 2.0 release, which will introduce neural network-based learning capabilities.

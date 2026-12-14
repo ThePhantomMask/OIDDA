@@ -87,6 +87,19 @@ public class DirectorManager
         IntensityRiseRate = other.IntensityRiseRate;
     }
 
+    /// <summary>
+    /// Player Experience Model of the same player. Set by the player's context (null when the model is off, and always for the group
+    /// Director, which then paces as without the model); not serialized.
+    /// Once it has a snapshot it drives the stress load, the engagement, the frustration rules of the pacing and the encounters.
+    /// </summary>
+    internal PlayerExperienceModel Experience { get; set; }
+
+    // The model is used only when on and after its first update: before that, everything runs as without it.
+    bool UsesExperience => Experience != null && Experience.IsReady;
+
+    /// <summary> Engagement over this intensity gets the model's bonus (same limit as the legacy formula). </summary>
+    const float EngagementActionIntensity = 70f;
+
     public DirectorManager()
     {
         CurrentState = DirectorState.Build;
@@ -274,6 +287,12 @@ public class DirectorManager
 
     void UpdateEngagement(float deltaTime)
     {
+        if (UsesExperience)
+        {
+            UpdateEngagementFromFlow(deltaTime);
+            return;
+        }
+
         EngagementLevel = (CurrentIntensity, StressLevel) switch
         {
             ( > 70f, _) and (_, < 80f) => Mathf.Lerp(EngagementLevel, 100f, deltaTime * 2f),
