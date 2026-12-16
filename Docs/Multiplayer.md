@@ -41,6 +41,8 @@ float intensity = ors.QuickReceiver<float>(2, "stamina");
 2. Put one `OIDDANetworkSync` script in the scene, on every peer. It must be a scene object, so that it exists with the same id
    everywhere.
 3. Start the network as usual (`NetworkManager.StartServer / StartHost / StartClient`). `Samples/OIDDANetworkDemo` does it for you.
+   It can start before or after the scene is loaded, and stop and start again: `OIDDANetworkSync` registers itself with the
+   engine's replication each time the network starts (the engine ignores registrations while it is offline and forgets them when it stops).
 
 ### Turning the network on or off
 
@@ -211,10 +213,29 @@ Some messages stay on the reliable channel even when `Unreliable` is set:
 
 ### State format
 
-There is **one** state format, the **Standard** format, and it is final: there is nothing to choose. **Client and server must run builds
-with this format.** A client rejects a message of any other version (the versions 2 and 3 of earlier builds included) as a
-whole, without changing what it has; there is no fallback, downgrade or negotiation. Earlier builds had a `StateFormat` setting
-on `OIDDANetworkSync`: it is gone, and a value saved in an older scene is ignored when the scene is loaded.
+The state is written by a **codec**. The built-in one is the **Standard** format (`OIDDAStandardCodec`).
+**Client and server must use the same codec.** A message the client's codec cannot read is rejected as a whole, without changing
+what it has. To keep builds with different codecs apart, use the engine's check: raise **Protocol Version** in the Network Settings
+(`NetworkSettings.ProtocolVersion`) whenever you change the codec; the server then refuses a client with another value when it connects.
+
+A game can use its own format: implement `IOIDDANetworkCodec` (`Encode` and `TryDecode`) and install it with
+`OIDDANetworkCodec.Current = new MyCodec();` on both server and client, before the network starts (for example in a game plugin's
+`Initialize`). Setting it to null restores the Standard codec. A custom codec must:
+
+* validate the bytes in `TryDecode` and return false (or throw) for anything it cannot read: the frame it filled is then discarded,
+  so a failed message never applies partly;
+* set `frame.Sequence` to the sequence number given to `Encode`, which the client uses to drop late messages;
+* never return null from `Encode`.
+
+```csharp
+public sealed class MyCodec : IOIDDANetworkCodec
+{
+    public byte[] Encode(IReadOnlyList<(uint Id, uint GroupId, OIDDAStateSnapshot State)> players,
+                         IReadOnlyList<KeyValuePair<uint, OIDDAStateSnapshot>> groups, ushort sequence) { /* ... */ }
+
+    public bool TryDecode(byte[] data, OIDDAStateFrame frame) { /* ... */ }
+}
+```
 
 Each player's message part tells which group the player is in, and the message carries the state of **every** group (none without
 a group config), so a client can show the state of all teams. On a client the group members of the ORS (`GroupState`,
@@ -248,7 +269,16 @@ OIDDAPlayerKey.Provider = () => myAccountId;   // 8 to 64 letters, digits, '-' o
 ```
 
 A key already used by a connected player cannot be claimed again, and at most 64 disconnected players are kept at once (the
-oldest is dropped first).
+oldest is dropped first). The server registers new clients at its next state update, so a key often arrives before the client has
+a player: it is kept and applied as soon as the player exists (logged as `Pending`, then counted as resumed or restored), and dropped
+if the client leaves first.
+
+When the server stops (`NetworkManager.Stop`), every player is let go at once: as when they leave, identified players are saved (with
+`SaveProfiles`) and kept for `ReconnectGraceSeconds`, so they get their state back if the server starts again in the same scene.
+
+The key travels in clear: the engine's default network driver (ENet) does not encrypt. Someone who can read the traffic can copy a
+key and take that player's kept state or profile. A game that needs more can supply keys bound to an account (see above) or use an
+encrypted transport.
 
 ### Saving profiles
 
@@ -344,7 +374,7 @@ conversion.
 | Profiles are not saved or restored | `SaveProfiles` is off, the player never sent a key (`SendPlayerKey` off on the client, or the key is not valid), or the file could not be written (see the warnings: no AES-GCM, an `EncryptionKey` that is not 32 bytes, a folder that cannot be written). |
 | A returning player starts fresh | `ReconnectGraceSeconds` is 0 or expired, `SendPlayerKey` is off on the client, or the key is not valid. Turn on `DebugMode` on the manager to see "identified / resumed" lines. |
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
-| A client ignores every state message | Server and client run builds with a different message format: only the Standard format is read, and a client of an earlier build rejects it (there is no fallback: use builds with the same format on both sides), or the client is not connected. |
+| A client ignores every state message | Server and client use a different codec (for example a custom `OIDDANetworkCodec.Current` set on one side only: install the same codec on both sides, and raise the Protocol Version in the Network Settings when the codec changes), or the client is not connected. |
 | Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics`, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
 | A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
 
@@ -353,12 +383,12 @@ clients and the reconnection counters.
 
 ## Message format
 
-The Standard format, the only one. Little-endian.
+The Standard format (`OIDDAStandardCodec`), the built-in codec. Little-endian.
 
-**Header** (7 bytes): version (1 byte, always 4 for the Standard format: `OIDDANetworkCodec.Version`), flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
+**Header** (6 bytes): flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
 group count (1 byte). Then each player: id (4 bytes), group id (4 bytes) and a snapshot; then each group: id (4 bytes) and a
 snapshot. At most 256 players and 255 groups. A player is 26 bytes and a group 22, so a message with one player and one group is
-55 bytes; a message with no groups is valid (7 bytes plus the players).
+54 bytes; a message with no groups is valid (6 bytes plus the players).
 
 **Snapshot** (18 bytes): state (1), intensity, stress, fatigue, score, difficulty multiplier (5 x 16 bits), flags (1: bit 0 = should
 spawn encounter, bit 1 = flow state, bit 2 = HasExperience), player count (2), frustration (16 bits), challenge gap (signed 16 bits).
@@ -367,7 +397,7 @@ score, 0-10 for the multiplier, -100..100 for the gap). The step is 0.0015 for a
 back within half a step of what the server had; the ends of each range (and a gap of 0), the state, the flags and the player count are
 exact. Without HasExperience the frustration and the gap are written as 0.
 
-A message is rejected as a whole (nothing of it is applied, and the last state and sequence number stay as they were) if its version,
+A message is rejected as a whole (nothing of it is applied, and the last state and sequence number stay as they were) if its header flags,
 length, flags, state byte or player count are wrong, if HasExperience is off while the frustration or the gap is not 0, or if its
 sequence number is not newer than the last applied; non-finite numbers become 0 and values are clamped to their legitimate range.
 

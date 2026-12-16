@@ -186,7 +186,21 @@ public class OIDDANetworkSync : Script
 
     private void OnNetworkStateChanged()
     {
-        if (NetworkManager.State != NetworkConnectionState.Connected) _identified = false;
+        var state = NetworkManager.State;
+        if (state != NetworkConnectionState.Connected) _identified = false;
+
+        // The engine ignores AddObject while it is offline and forgets every object when it stops, so the script registers itself
+        // each time the network starts (Connecting comes before any message). Adding it twice does nothing.
+        if (!NetworkManager.IsOffline) NetworkReplicator.AddObject(this);
+
+        // The server is stopping: its clients are all leaving. ServerTick no longer runs once it is offline, so the players are let go
+        // now (profiles saved, state kept for the grace period), and the next run cannot take its new clients for these ones.
+        if (state == NetworkConnectionState.Disconnecting && NetworkManager.Mode != NetworkManagerMode.Client && _session != null && _host != null && _host.Manager)
+        {
+            _session.LeaveAll(Time.UnscaledGameTime);
+            _timer = 0f;
+            _logged = false;
+        }
     }
 
     private void SendIdentify(string key)
@@ -340,7 +354,9 @@ public class OIDDANetworkSync : Script
 
         var manager = OIDDAPlugin.Instance?.Manager;
         if (manager && manager.DebugMode && result != IdentifyResult.Rejected)
-            Debug.Log($"[OIDDA Network] Client {senderId} identified: {result}");
+            Debug.Log(result == IdentifyResult.Pending
+                ? $"[OIDDA Network] Client {senderId} sent its key before it had a player: it is applied at the next update."
+                : $"[OIDDA Network] Client {senderId} identified: {result}");
 
         return result;
     }

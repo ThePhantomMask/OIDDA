@@ -71,7 +71,13 @@ public enum IdentifyResult
     Resumed,
 
     /// <summary> A player seen in an earlier session: their saved profile was loaded. </summary>
-    Restored
+    Restored,
+
+    /// <summary>
+    /// The key arrived before the sender got a player (the server registers new clients on its next state update): it is kept and
+    /// applied as soon as the player exists, as long as the client stays connected.
+    /// </summary>
+    Pending
 }
 
 /// <summary> Counters of the reconnection logic, for debugging and tests. </summary>
@@ -142,6 +148,10 @@ public sealed class OIDDAServerSession
     readonly Dictionary<uint, string> _keyByPlayer = new();
     readonly Dictionary<string, uint> _playerByKey = new();
     readonly Dictionary<string, Parked> _parked = new();
+
+    // Keys sent by clients that had no player yet, applied once they have one.
+    readonly Dictionary<uint, string> _pendingKeys = new();
+    readonly List<uint> _pendingScratch = new();
 
     // Invalid metric reports: how many a client sent in the current window, and when the window began.
     struct Violations
@@ -259,18 +269,7 @@ public sealed class OIDDAServerSession
             if (!_connected.Contains(id)) _scratch.Add(id);
 
         bool freedSlot = _scratch.Count > 0;
-        for (int i = 0; i < _scratch.Count; i++)
-        {
-            var id = _scratch[i];
-            Leave(id, now);
-            _players.Remove(id);
-            _needReliable.Remove(id);
-            _targetCache.Remove(id);
-            _gate?.Forget(id);
-            _violations.Remove(id);
-            _warnedInvalid.Remove(id);
-            _allTargetsDirty = true;
-        }
+        for (int i = 0; i < _scratch.Count; i++) RemovePlayer(_scratch[i], now);
 
         if (_kicked.Count > 0)
         {
@@ -289,7 +288,57 @@ public sealed class OIDDAServerSession
 
             if (freedSlot) _rejected.Clear();
         }
+
+        ApplyPendingKeys(now);
     }
+
+    /// <summary>
+    /// Removes every player, as if all clients had left: identified players are saved (with profiles on) and kept for the grace
+    /// period. Call it when the server stops, so nothing of this run is mistaken for the clients of the next one (the engine gives
+    /// out the same ids again from 1).
+    /// </summary>
+    public void LeaveAll(float now)
+    {
+        _scratch.Clear();
+        _scratch.AddRange(_players);
+        for (int i = 0; i < _scratch.Count; i++) RemovePlayer(_scratch[i], now);
+
+        _rejected.Clear();
+        _kicked.Clear();
+        _pendingKeys.Clear();
+        _connected.Clear();
+    }
+
+    void RemovePlayer(uint id, float now)
+    {
+        Leave(id, now);
+        _players.Remove(id);
+        _needReliable.Remove(id);
+        _targetCache.Remove(id);
+        _gate?.Forget(id);
+        _violations.Remove(id);
+        _warnedInvalid.Remove(id);
+        _allTargetsDirty = true;
+    }
+
+    // Keys that arrived before their sender had a player: applied once it has one, dropped once the sender is gone.
+    void ApplyPendingKeys(float now)
+    {
+        if (_pendingKeys.Count == 0) return;
+
+        _pendingScratch.Clear();
+        foreach (var id in _pendingKeys.Keys)
+            if (_players.Contains(id) || !_connected.Contains(id)) _pendingScratch.Add(id);
+
+        for (int i = 0; i < _pendingScratch.Count; i++)
+        {
+            var id = _pendingScratch[i];
+            if (_pendingKeys.Remove(id, out var key) && _players.Contains(id)) HandleIdentify(id, key, now);
+        }
+    }
+
+    /// <summary> Keys waiting for their sender to get a player (for tests). </summary>
+    internal int PendingKeyCount => _pendingKeys.Count;
 
     // A player who identified themselves can come back: keep their state aside. Anyone else is simply removed.
     void SaveProfile(uint id, string key)
@@ -395,10 +444,21 @@ public sealed class OIDDAServerSession
     /// <summary>
     /// A client tells the server its player key. If a disconnected player was waiting for that key, their state is restored.
     /// The sender id comes from the network layer. One key per connection, and a key already used by a connected player is refused.
+    /// A key from a client that has no player yet is kept (<see cref="IdentifyResult.Pending"/>) and applied by the next
+    /// <see cref="Reconcile(List{uint}, bool, float)"/> that registers it; it is dropped if the client leaves first.
     /// </summary>
     public IdentifyResult HandleIdentify(uint senderId, string key, float now)
     {
-        if ((_graceSeconds <= 0f && !_saveProfiles) || !OIDDAPlayerKey.IsValid(key) || !_players.Contains(senderId)) return IdentifyResult.Rejected;
+        if ((_graceSeconds <= 0f && !_saveProfiles) || !OIDDAPlayerKey.IsValid(key)) return IdentifyResult.Rejected;
+        if (senderId == OIDDANetworkIds.Server || _kicked.Contains(senderId)) return IdentifyResult.Rejected;
+
+        if (!_players.Contains(senderId))
+        {
+            // The client connected after the last update: only one key per client is kept, the latest.
+            _pendingKeys[senderId] = key;
+            return IdentifyResult.Pending;
+        }
+
         if (_keyByPlayer.ContainsKey(senderId) || _playerByKey.ContainsKey(key)) return IdentifyResult.Rejected;
 
         var result = IdentifyResult.Identified;
@@ -642,6 +702,7 @@ public sealed class OIDDAServerSession
         _gate?.Forget(id);
         _violations.Remove(id);
         _warnedInvalid.Remove(id);
+        _pendingKeys.Remove(id);
 
         if (_keyByPlayer.TryGetValue(id, out var key))
         {
