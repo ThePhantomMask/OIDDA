@@ -90,6 +90,23 @@ var experience = ORS.Instance.Experience;           // six dimensions, the chall
 float frustration = ORS.Instance.GetExperience(ExperienceDimension.Frustration);
 ```
 
+# Measuring instead of guessing
+Three more options, all off by default:
+
+* **Skill estimate** (`UseSkillEstimate`): how good the player is, apart from how hard the game is now. The game reports the challenges won and lost. See [Docs/SkillEstimate.md](Docs/SkillEstimate.md).
+* **Holdouts** (`UseHoldouts`): now and then a rule is skipped at random, to measure what it really does. See [Docs/AdaptiveLearning.md](Docs/AdaptiveLearning.md#holdouts-skipping-a-rule-at-random).
+* **Saved learning**: the skill and the holdouts can go on from one session to the next. OIDDA gives the game a text and writes no file. See [Docs/SavedLearning.md](Docs/SavedLearning.md).
+
+```csharp
+ORS.Instance.BeginAttempt("boss");                               // a challenge starts ...
+ORS.Instance.EndAttempt("boss", playerWon);                      // ... and is won or lost
+string state = ORS.Instance.ExportLearningState();               // before unloading the level; null: nothing to save
+ORS.Instance.ImportLearningState(state);                         // at the start of the next one
+ORS.Instance.ClearLearningState();                               // new game, or another player
+```
+
+They were tested on simulations, not on players. The sources of the formulas, and which ones are only heuristics, are in [REFERENCES.md](REFERENCES.md).
+
 Other documents: [Player profiling](Docs/PlayerProfiling.md), [Adaptive learning](Docs/AdaptiveLearning.md).
 
 # Future Roadmap: 

@@ -104,7 +104,8 @@ A retry is a new attempt: call `BeginAttempt` again with the same id.
 
 An explicit `difficulty` must be on the **same scale** as the measured Difficulty, since the two are compared.
 
-Attempts still open when the level changes or the manager is disabled are dropped, not counted as lost. The estimate is lost too: it lives in the session of the manager.
+Attempts still open when the level changes or the manager is disabled are dropped, not counted as lost. The estimate is lost too, unless the game exports it before and imports it after:
+see [Saving what OIDDA has learned](SavedLearning.md).
 
 ```csharp
 PlayerExperience e = ORS.Instance.Experience;
@@ -115,7 +116,7 @@ float gap   = e.ChallengeGap;     // now moved toward Difficulty - Skill
 
 ## How it works
 
-An Elo / Rasch model. Skill and difficulty are both 0-100, and `SkillScale` (`s`) is how many points make one logit:
+An Elo / Rasch model ([sources](../REFERENCES.md)). Skill and difficulty are both 0-100, and `SkillScale` (`s`) is how many points make one logit:
 
 ```
 P(success) = 1 / (1 + e^(-(skill - difficulty) / s))
@@ -147,6 +148,7 @@ With no attempts, or no measured difficulty, it is exactly the old gap. `Perform
 | `SkillScale` | 15 | Points of difficulty for one logit. With 15, a challenge 15 points under the skill is won 73% of the times. Smaller: the outcome depends more sharply on the difficulty. |
 | `SkillInitialUncertainty` | 25 | Uncertainty before any attempt, in points. |
 | `SkillUncertaintyGrowth` | 3 | Uncertainty gained in one minute of game, in points. Larger: it follows a player who changes sooner, and is noisier. |
+| `SkillUncertaintyGrowthPerDay` | 5 | Uncertainty gained in one real day between two sessions, when a saved skill is imported. |
 
 ## Limits
 

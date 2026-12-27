@@ -1,0 +1,132 @@
+# Saving what OIDDA has learned
+
+A play session is short: often too short to know the [skill](SkillEstimate.md) of the player, and nearly always too short for the
+[holdouts](AdaptiveLearning.md#holdouts-skipping-a-rule-at-random) to say what a rule does. OIDDA can hand its data to the game as a text, and go on from it the next time.
+
+**OIDDA writes no file.** The game decides where, when and if to save. If it never calls these methods, nothing changes.
+
+## The calls
+
+| Call | What it does |
+| --- | --- |
+| `string ExportLearningState()` | The state as JSON (written with `FlaxEngine.Json.JsonSerializer`). **Null** when there is nothing to export from (no manager, or the level is already unloaded): keep the old save. |
+| `bool ImportLearningState(string)` | Goes on from a state. It **replaces** the skill and the holdouts of the level being played, so call it at the start. True when the state was read. |
+| `ClearLearningState()` | Forgets everything learned about the player: skill, holdouts, saved sessions, and also the adaptive learning, the play style and the experience model. The save is yours: overwrite it or delete it. |
+
+```csharp
+// In a script of every level. SaveGame stands for your own save system.
+public override void OnStart()
+{
+    ORS.Instance.ImportLearningState(SaveGame.Current.OiddaState);   // null or empty is fine: a player with no save
+}
+
+// Before unloading the level, before quitting, and at your autosaves.
+public void SaveOidda()
+{
+    string state = ORS.Instance.ExportLearningState();
+    if (state != null) SaveGame.Current.OiddaState = state;
+}
+
+// New game, or another player profile.
+public void NewGame()
+{
+    ORS.Instance.ClearLearningState();
+    SaveGame.Current.OiddaState = null;
+}
+```
+
+* **Each level has its own manager**, and what it knows is lost with it. So export before each level change and import after it: levels played one after the other in the same run of
+  the game count as **one session**.
+* An import made before the level has a manager waits for it. While the old level is still loaded, it goes to the old manager: import from the new level.
+* When the player changes, call `ClearLearningState` first, then import the save of the new one. Keep one state for each player. Never put two players together: OIDDA has no way to notice.
+* A holdout still being watched when you export is not in the state.
+
+## What is in it
+
+* **Skill**: value, uncertainty, number of attempts, and when it was exported.
+* **Holdouts**: for each session and each group (rule, direction, Director state, class of strength), the number of cases, their mean and their variance, separately for the rule *applied* and *held out*,
+  with the mean strength and the probability of a holdout.
+* **A version number**, the names of your rules and a fingerprint of the config. Each session has a random id, which only tells it from the others.
+
+No single event, no name, no device. It is still data about how a person plays: treat it like the rest of the save.
+
+**Not saved:** the strength and the trust that the adaptive learning gave to the rules, its verdicts, the controls, the decision log, the play style, and the six dimensions of the experience model. They start over with the level.
+
+## When it is read again
+
+**Skill.** Time passed makes it less certain, by the real clock (UTC), never by the time of the game: `u^2 = u^2 + days x SkillUncertaintyGrowthPerDay^2`, never over `SkillInitialUncertainty`.
+A clock that went back adds nothing. If the Difficulty metrics or `SkillScale` changed, the saved skill is on another scale: it is kept as a starting point with confidence 0, and a warning says so.
+
+**Holdouts.** A rule is found by its **name**, not by its place in the list. Its old cases are **discarded, with a warning**, when something that makes them comparable has changed: the rule itself
+(values, limits, operators, conditions, exceptions, context), any metric, the two thresholds, the observation window, the cooldown, the smoothing, or `DdaScoreSource`. So:
+
+* rules with **no name**, or with the **same name** as another, are measured but not saved (a warning says so);
+* renaming a rule loses its cases. The old name stays in the state, unused, until its sessions are dropped;
+* a rule that this level's config does not have is kept aside, for the level that has it;
+* two levels with **different configs that share the name of a rule** throw away each other's cases. Give those rules different names.
+
+**A save that is damaged, incomplete or of another version** is refused as a whole: a warning, and OIDDA starts from zero. It never throws.
+
+## Putting sessions together
+
+The cases of one session look like each other: same day, same mood, same part of the game. Ten cases of one session say less than ten cases of ten sessions, and an error that
+takes them all as independent is too small. So the **session** is the unit of the error.
+
+```
+age weight        a(s)  = 0.5 ^ (days / SessionHalfLifeDays)
+weight of a case  w     = a / (1 - p) if applied,  a / p if held out          p: probability of a holdout in that session
+effect            E     = M_app - M_held                                      weighted means over all the sessions
+pull of a session u(s)  = w_app n_app (m_app - M_app) / N_app  -  w_held n_held (m_held - M_held) / N_held
+error between     B^2   = S / (S - 1) x sum of u(s)^2                         S sessions
+error if independent I^2 = var_app / n'_app + var_held / n'_held              n' = (sum w)^2 / (sum w^2)
+standard error          = the larger of I and B
+```
+
+* `u(s)` says how much one session moves the effect away from the common one. If the sessions agree the pulls are small; if they do not, the error grows, however many cases each has.
+* With few sessions `B` is unreliable, and usually too small. That is why the error is never under `I`. With one session only `I` exists.
+* The weight by `p` matters only if you change `HoldoutProbability` between versions: without it, sessions with more holdouts would count more in one group than in the other.
+* Rules that acted with very different strengths are never put together: each class of strength is a group of its own.
+* An effect needs `MinHoldoutCases` in each group **after the age weight**: eight cases one half-life old count as four.
+* `HoldoutEffect.SessionCount` says how many sessions an effect comes from.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `LearningSettings.SessionHalfLifeDays` | 30 | Days of real time after which the cases of a session count half. 0: never. |
+| `LearningSettings.MaxSavedSessions` | 20 | Most sessions kept. The oldest are dropped. |
+| `ExperienceSettings.SkillUncertaintyGrowthPerDay` | 5 | Uncertainty of the skill gained in one day away, in points. 0: a break changes nothing. |
+
+The defaults are chosen by hand, not measured on players.
+
+## What the simulations say
+
+From `Tests/PEM`, `StateTests.cs`. **They are simulations, not evidence on players.**
+
+One rule in a made-up world, 30 players, sessions of 30 minutes, probability 0.5, true effect 0.086:
+
+| | Sufficient | Mean error | Standard error |
+| --- | --- | --- | --- |
+| One session | 22 of 30 | 0.0091 | 0.0130 |
+| Six sessions | 30 of 30 | 0.0038 | 0.0057 |
+
+How often the truth is within two standard errors (it should be about 95%), when the effect of a rule changes from one session to the next:
+
+| Sessions | This method | Cases taken as independent |
+| --- | --- | --- |
+| 2 | **76%** | 54% |
+| 3 | **81%** | 55% |
+| 5 | 89% | 60% |
+| 10 | 93% | 63% |
+| 20 | 94% | 60% |
+
+When the effect is the same in every session it is 96-97%, whatever their number.
+
+The skill after six sessions of 15 attempts, one day apart: 4.0 points of mean error when it is saved, 7.1 when each session starts over.
+
+## Limits
+
+* **With fewer than about five sessions the error is still too small** if your rule works differently from day to day (first rows of the table). Do not trust an effect just over two standard errors there.
+* With the default probability (0.1) enough holdouts take about three hours of play, over all the sessions. See [the holdouts](AdaptiveLearning.md#limits).
+* The effect is about this player. It says nothing about the others.
+* Any change to a metric or a threshold starts every rule from zero. Settle the config first, then collect.
+* The clock is that of the device: a player who moves it forward makes the old data fade.
+* The text is not signed or encrypted: a player can edit a save. What can be read but was invented is believed.

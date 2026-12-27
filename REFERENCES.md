@@ -1,0 +1,61 @@
+# References
+
+Where the formulas of the **skill estimate**, the **holdouts** and the **saved sessions** come from. "Heuristic" means that we chose it by hand, with no study behind it.
+The formulas that were in OIDDA before (metrics, Director, experience model, profiling, attribution, adaptive learning) are not covered here.
+
+A source here says where the *method* comes from. It does not say that the method makes a game better: nobody has tested OIDDA on players.
+
+## How far each source was checked
+
+* **Read**: the passage with the formula was read in the text of the paper.
+* **Record only**: the title, authors, journal and pages were confirmed in a catalogue or an abstract. The full text was not read.
+* **Second hand**: known only from other works that describe it.
+
+## Skill estimate (`SkillEstimator.cs`)
+
+| Formula | Source |
+| --- | --- |
+| `P = 1 / (1 + e^(-(skill - difficulty) / s))` | Rasch model, in the form used with Elo ratings [1]. The scale `s` in points is ours. |
+| `skill += s K (outcome - P)` | Elo rating [1]. The original book by Elo was not consulted. |
+| `1/u^2 = 1/u^2 + P(1-P)/s^2`, `K = u^2/s^2` | Glicko [2], simplified: the difficulty is taken as known, so the factor `g(RD)` is 1; and each attempt is a rating period of its own. |
+| `u^2 = u^2 + growth^2 x time`, never over the initial one | Glicko [2], step 1. Using it for minutes of game and for days away is ours. |
+| `confidence = 1 - u / u0` | Heuristic. |
+| Gap `= Difficulty - lerp(Performance, Skill, confidence)` | Heuristic. |
+| Scale 15, initial uncertainty 25, growth 3 a minute and 5 a day | Heuristic. |
+
+## Holdouts (`HoldoutExperiment.cs`)
+
+| Formula | Source |
+| --- | --- |
+| Drawing at random, at each decision, whether to act | Micro-randomized trials [3]. Theirs are health interventions, not games. The block for the whole window, the exemption for frustration and the cooldown of a holdout are ours. |
+| Standard error of a difference between groups with different variances | Welch [4]. We use the error only, not his degrees of freedom: "two standard errors" is a rule of thumb. |
+| Running mean and variance | Welford [5]. |
+| Random numbers | SplitMix64 [6]. |
+| Classes of strength (steps of a factor 1.4), 0.1 probability, 8 cases, frustration limit 50, second half of the window | Heuristic. |
+
+## Saved sessions (`SessionPool.cs`, `SampleStats.cs`, `ConfigFingerprint.cs`)
+
+| Formula | Source |
+| --- | --- |
+| Error from the sums of each session, with `S / (S - 1)` | Cluster-robust variance [7], for a difference of two weighted means. The paper gives `G / (G - 1)` as a simple correction that lessens the bias without removing it, and warns that with few clusters intervals are too narrow. |
+| Never under the error with independent cases | Heuristic, for that last reason. |
+| Weights `1 / (1 - p)` and `1 / p` | Inverse probability weighting [8]. Dividing by the sum of the weights is the Hajek form [9]. |
+| `n' = (sum w)^2 / sum w^2` | Effective sample size of Kish [10]. |
+| Putting two means and variances together | Chan, Golub and LeVeque [11]. |
+| Half-life of the sessions, 30 days, 20 sessions, enough cases counted after the age weight | Heuristic. |
+| Fingerprint of the config | FNV-1a, 64 bits [12]. Not cryptographic. |
+
+## Sources
+
+1. R. Pelanek, *Applications of the Elo rating system in adaptive educational systems*, Computers & Education, 2016. [doi:10.1016/j.compedu.2016.03.017](https://doi.org/10.1016/j.compedu.2016.03.017). **Read** (accepted manuscript): the logistic form, and its close relation to the Rasch model.
+2. M. E. Glickman, *The Glicko system*, [glicko.net/glicko/glicko.pdf](http://www.glicko.net/glicko/glicko.pdf). **Read**. The paper behind it: *Parameter estimation in large dynamic paired comparison experiments*, Journal of the Royal Statistical Society C 48(3), 377-394, 1999: **record only**.
+3. P. Klasnja et al., *Microrandomized trials: An experimental design for developing just-in-time adaptive interventions*, Health Psychology 34(S), 1220-1228, 2015. [PMC4732571](https://pmc.ncbi.nlm.nih.gov/articles/PMC4732571). **Read** (the passage on randomization).
+4. B. L. Welch, *The generalization of "Student's" problem when several different population variances are involved*, Biometrika 34, 28-35, 1947. **Record only**.
+5. B. P. Welford, *Note on a method for calculating corrected sums of squares and products*, Technometrics, 1962. **Second hand**: we did not find the article itself, nor confirm its volume and pages.
+6. G. L. Steele Jr., D. Lea, C. H. Flood, *Fast splittable pseudorandom number generators*, OOPSLA 2014, 453-472. **Record only**. The constants of our code were not compared with the paper.
+7. A. C. Cameron, D. L. Miller, *A practitioner's guide to cluster-robust inference*, Journal of Human Resources 50(2), 317-372, 2015. [doi:10.3368/jhr.50.2.317](https://doi.org/10.3368/jhr.50.2.317). **Read** (sections on the variance, on its correction and on few clusters).
+8. D. G. Horvitz, D. J. Thompson, *A generalization of sampling without replacement from a finite universe*, Journal of the American Statistical Association 47(260), 663-685, 1952. **Record only**.
+9. J. Hajek, 1958. **Second hand**: known from works that cite it; we could not confirm title and journal.
+10. L. Kish, *Survey Sampling*, 1965. **Second hand**: a book we did not consult; works that cite it credit it with the effective sample size of weighted samples.
+11. T. F. Chan, G. H. Golub, R. J. LeVeque, *Updating formulae and a pairwise algorithm for computing sample variances*, Stanford report STAN-CS-79-773, 1979. **Record only**.
+12. *The FNV Non-Cryptographic Hash Algorithm*, [RFC 9923](https://www.rfc-editor.org/rfc/rfc9923), 2026 (Informational, not endorsed by the IETF). **Record only**; the two constants match those given by several other sources.

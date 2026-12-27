@@ -284,7 +284,8 @@ the overall score, and the situations of the learner (rule, direction, Director 
 * No public API was removed. `DecisionRecord`, `ProfileSignals` and `DifficultyContext` keep their constructors.
 * `MetricsAggregator.HasOverallData` treats a `null` value as no data; the learning and the profiler keep their old check
   with the model off. The overall score still counts a `null` value as "difficult", as before.
-* Changing the config at runtime starts the model again; nothing is saved between sessions.
+* Changing the config at runtime starts the model again. The six dimensions are not saved between sessions; the estimated skill can be, if the game does it: see
+  [Saving what OIDDA has learned](SavedLearning.md).
 
 ## Tests
 

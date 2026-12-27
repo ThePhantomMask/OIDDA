@@ -141,4 +141,4 @@ changes Struggling). It works, but the effect can feed itself, so keep such rule
 
 Profiling only **reads**: it does not change the difficulty by itself, only the rules you write with style conditions do. With `UseProfiling` off every score is 0 and
 `DominantStyles` is empty. Changing the config at runtime restarts what was learned; scores are not saved between
-sessions.
+sessions, nor are they in the [saved learning state](SavedLearning.md).

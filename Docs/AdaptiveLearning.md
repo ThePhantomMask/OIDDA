@@ -42,7 +42,7 @@ int count = ORS.Instance.DecisionCount;
 Both return nothing (0 / empty list) without a manager or with `UseAdaptiveLearning` off. Reuse the list to avoid
 allocations. With `DebugMode` on, each decision is also written to the log.
 
-The log lives in the session: it is cleared when the manager is disabled.
+The log lives in the session: it is cleared when the manager is disabled, and is never saved.
 
 ## Judging the outcome (step 2)
 
@@ -112,7 +112,7 @@ and the Director state. A rule can work in one situation and not in another.
 - A verdict whose window was cut short (`IsPartial`) can keep or lower the strength, but never makes a rule act stronger or lose trust.
 - What was learned fades: after `HalfLifeSeconds` it counts half, so the strategy follows a player who changes.
 - The learning only changes the strength and the cooldown of the rules in `Rules` when the DDA runs them (`Type` with `DDA`). Thresholds, the Director and what the Director does with a rule (`Type` with `Director`) are not touched.
-- It lives in the session: it is cleared when the manager is disabled.
+- It lives in the session: it is cleared when the manager is disabled. Strength and trust are not in the [saved state](SavedLearning.md).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -433,7 +433,7 @@ put together by hand with fields that disagree is never taken as strong. Every m
 
 A rule fires when the score is at a peak, and peaks come down by themselves. Controls measure that only when the rules happen to be silent, and rules that always
 fire together share one verdict. **Holdouts** solve both by chance: now and then a rule that is about to fire is skipped, and what the score does then is compared with what
-it does when the rule is applied. Since only chance decides, the two groups differ in nothing else, on average.
+it does when the rule is applied. Since only chance decides, the two groups differ in nothing else, on average ([sources](../REFERENCES.md)).
 
 Off by default (`UseHoldouts`). It needs `UseAdaptiveLearning`; it does not need `ApplyLearning`.
 
@@ -485,7 +485,8 @@ one longer than half a window still uses none (`HorizonMismatch`).
 | `HoldoutProbability` | 0.1 | Probability of a holdout at each draw (0 to 0.5). |
 | `HoldoutSeed` | 0 | The same seed and the same game give the same holdouts. 0: different every time. |
 | `HoldoutMaxFrustration` | 50 | Over this frustration a rule that makes the game easier is never held out. |
-| `MinHoldoutCases` | 8 | Cases each group needs before an effect is stated. |
+| `MinHoldoutCases` | 8 | Cases each group needs before an effect is stated (those of old saved sessions count less). |
+| `SessionHalfLifeDays`, `MaxSavedSessions` | 30, 20 | Only for [saved sessions](SavedLearning.md). |
 
 ### What the simulations say
 
@@ -508,7 +509,7 @@ The world is simple and its noise is small: on real players the effects will be 
   small harm hidden by a larger good is within the noise. Holdouts stop such a rule from being called `Effective` (99% of its verdicts before), but the learner does not weaken it. Read `GetHoldoutEffects` and decide.
 - In a verdict on a rule that fired with another, the other had fired for sure; in the holdouts it had fired with probability `1 - HoldoutProbability`. So with holdouts as a baseline a rule still gets up to that small share
   (0.1 by default) of the other's credit. The effects do not have this problem.
-- The standard error takes the cases as independent. Cases close in time are not quite, so it can be a little too small.
+- In one session the standard error takes the cases as independent. Cases close in time are not quite, so it can be a little too small. With several saved sessions the session is the unit.
 - Interactions are not measured: the effect of a rule is an average over what the others were doing.
 - A holdout is a moment in which the player goes without a rule you wrote. Keep the probability low in a released game.
-- Everything lives in the session: it is cleared when the manager is disabled.
+- The cases are cleared when the manager is disabled. To add up those of several sessions, export and import them: [Saving what OIDDA has learned](SavedLearning.md).
