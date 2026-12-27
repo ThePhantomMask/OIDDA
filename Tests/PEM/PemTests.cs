@@ -232,6 +232,7 @@ static partial class PemTests
         Pem3Tests();
         SkillTests();
         HoldoutTests();
+        StateTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;

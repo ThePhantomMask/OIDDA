@@ -64,6 +64,22 @@ public sealed class SkillEstimator
         _open.Clear();
     }
 
+    /// <summary>
+    /// Goes on from an estimate made earlier. Open challenges are dropped.
+    /// </summary>
+    /// <param name="uncertainty">Uncertainty it had, in points.</param>
+    /// <param name="attempts">Attempts it had learned from.</param>
+    /// <param name="extraUncertainty">Uncertainty to add for the time in between, in points (variances add up; never over the initial one).</param>
+    public void Restore(float skill, float uncertainty, int attempts, float extraUncertainty)
+    {
+        Reset();
+        if (attempts <= 0 || !float.IsFinite(skill) || !float.IsFinite(uncertainty) || uncertainty <= 0f || float.IsNaN(extraUncertainty)) return;
+
+        _skill = Math.Clamp(skill, 0f, 100f);
+        _variance = Math.Min(_variance, (double)uncertainty * uncertainty + (double)extraUncertainty * extraUncertainty);
+        AttemptCount = attempts;
+    }
+
     /// <summary> Raises the uncertainty for the time passed: the skill of the player may have changed meanwhile. </summary>
     public void Advance(double seconds)
     {

@@ -136,6 +136,14 @@ public class LearningSettings
     [Range(2, 100)]
     public int MinHoldoutCases = 8;
 
+    [Tooltip("Saved sessions (ORS.ExportLearningState, ImportLearningState): days of real time after which the cases of a session count half. 0: they never fade.")]
+    [Range(0f, 3650f)]
+    public float SessionHalfLifeDays = 30f;
+
+    [Tooltip("Most sessions kept in a saved state. The oldest are dropped.")]
+    [Range(1, 200)]
+    public int MaxSavedSessions = 20;
+
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
 }

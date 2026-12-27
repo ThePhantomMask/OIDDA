@@ -118,4 +118,9 @@ public class ExperienceSettings
              "Larger: the estimate follows a player who changes sooner, and is noisier. 0: it only shrinks.")]
     [Range(0f, 20f)]
     public float SkillUncertaintyGrowth = 3f;
+
+    [Tooltip("Uncertainty of the skill gained in one day of real time between two sessions, in points (n days give the square root of n times this). " +
+             "Only used by ORS.ImportLearningState. 0: a break changes nothing.")]
+    [Range(0f, 50f)]
+    public float SkillUncertaintyGrowthPerDay = 5f;
 }

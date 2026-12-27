@@ -58,6 +58,7 @@ public class OIDDAPlugin : GamePlugin
         base.Initialize();
 
         _instance = this;
+        LearningSession.Renew(); // in the editor the code can stay loaded from one play to the next
         var settingsAsset = Engine.GetCustomSettings("OIDDASettings");
         if (!settingsAsset)
         {

@@ -476,11 +476,13 @@ public readonly struct HoldoutEffect
     public readonly float Effect;
     /// <summary> Standard error of <see cref="Effect"/>. An effect within about two of them cannot be told from none. NaN while the data are not sufficient. </summary>
     public readonly float StandardError;
-    /// <summary> False while either kind of case has fewer than <c>MinHoldoutCases</c>: nothing can be said yet. </summary>
+    /// <summary> False while either kind of case has fewer than <c>MinHoldoutCases</c> (old sessions count less): nothing can be said yet. </summary>
     public readonly bool IsSufficient;
+    /// <summary> Sessions the cases come from: 1 unless a saved state was imported. </summary>
+    public readonly int SessionCount;
 
     public HoldoutEffect(int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
-        int appliedCount, int heldOutCount, float appliedMean, float heldOutMean, float effect, float standardError, bool isSufficient)
+        int appliedCount, int heldOutCount, float appliedMean, float heldOutMean, float effect, float standardError, bool isSufficient, int sessionCount = 1)
     {
         RuleIndex = ruleIndex;
         RuleName = ruleName;
@@ -495,6 +497,7 @@ public readonly struct HoldoutEffect
         Effect = effect;
         StandardError = standardError;
         IsSufficient = isSufficient;
+        SessionCount = sessionCount;
     }
 }
 

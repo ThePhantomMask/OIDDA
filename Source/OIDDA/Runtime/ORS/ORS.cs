@@ -103,6 +103,14 @@ public abstract class ORSAgent
 
     public virtual void GetHoldoutCases(List<HoldoutCase> result) => result?.Clear();
     #endregion
+
+    #region Saved learning API methods
+    public virtual string ExportLearningState() => null;
+
+    public virtual bool ImportLearningState(string state) => false;
+
+    public virtual void ClearLearningState() { }
+    #endregion
 }
 
 /// <summary>
@@ -461,6 +469,41 @@ public class ORS : ORSAgent
     {
         if (_oiddaManager) _oiddaManager.GetHoldoutCases(result);
         else result?.Clear();
+    }
+
+    #endregion
+
+    #region Saved learning API methods
+
+    /// <summary>
+    /// What OIDDA has learned about this player, as a text the game can save where and when it wants: the estimated skill and, for the holdouts, a summary of each session.
+    /// It has no single event and nothing that says who the player is. Keep one for each player. The plugin writes no file.
+    /// </summary>
+    /// <returns>The state, or null when there is nothing to export from (no manager, or the level is already unloaded): then keep the save as it is.
+    /// Call it before unloading the level.</returns>
+    public override string ExportLearningState() => (_oiddaManager) ? _oiddaManager.ExportLearningState() : LearningSession.Pending;
+
+    /// <summary>
+    /// Goes on from a state made by <see cref="ExportLearningState"/>. Call it at the start of every level (what OIDDA knows is lost when a level is unloaded), or before the first one:
+    /// it then waits for the manager. It replaces the skill and the holdouts measured so far.
+    /// </summary>
+    /// <param name="state">The saved text. Null or empty: a player with no save.</param>
+    /// <returns><see langword="true"/> when the state was read. A damaged, incomplete or unknown one never throws: OIDDA starts from zero, with a warning.</returns>
+    public override bool ImportLearningState(string state)
+    {
+        if (_oiddaManager) return _oiddaManager.ImportLearningState(state);
+        var valid = OIDDAManager.ReadLearningState(state) != null;
+        LearningSession.Pending = valid ? state : null;
+        return valid;
+    }
+
+    /// <summary>
+    /// Forgets everything learned about the player, for a new game or another player. The save belongs to the game: overwrite it or delete it.
+    /// </summary>
+    public override void ClearLearningState()
+    {
+        if (_oiddaManager) _oiddaManager.ClearLearningState();
+        else LearningSession.Renew();
     }
 
     #endregion

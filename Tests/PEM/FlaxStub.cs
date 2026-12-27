@@ -4,6 +4,18 @@ using System.Collections.Generic;
 
 namespace FlaxEditor.Content.Settings { public class GameSettings { public string CompanyName = "C", ProductName = "P"; public static GameSettings Load() => new(); } }
 
+namespace FlaxEngine.Json
+{
+    // The engine uses Newtonsoft: public fields, invariant numbers, an exception for a text that cannot be read, null for an empty one.
+    public static class JsonSerializer
+    {
+        static readonly System.Text.Json.JsonSerializerOptions O = new() { IncludeFields = true, IgnoreReadOnlyProperties = true, WriteIndented = true,
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+        public static string Serialize(object obj, bool isManagedOnly = false) => System.Text.Json.JsonSerializer.Serialize(obj, obj.GetType(), O);
+        public static T Deserialize<T>(string json) => string.IsNullOrEmpty(json) ? default : System.Text.Json.JsonSerializer.Deserialize<T>(json, O);
+    }
+}
+
 namespace FlaxEngine.Utilities { public static class RandomUtil { public static Random Random = new(1); } public static class RandomExt { public static float NextFloat(this Random r) => (float)r.NextDouble(); } }
 
 namespace FlaxEngine

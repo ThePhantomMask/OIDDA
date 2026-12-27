@@ -41,6 +41,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   by itself, two rules that always fire together, episodes), seeds, the block and the cooldowns of a held-out rule, safety with the frustration, missing data, and the game identical with
   the option off or with probability 0.
 
+- Saved learning (`StateTests.cs`): export and import give the same state, levels of one run are one session, real time and the uncertainty, changed rules, metrics, thresholds and window
+  that do not inherit old cases, damaged saves, clearing, half-life and number of sessions, the error when the cases of a session look like each other, short sessions put together,
+  and the game identical when it is not used. The stub writes JSON with System.Text.Json; the engine uses Newtonsoft, so the format has to be checked there too.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:

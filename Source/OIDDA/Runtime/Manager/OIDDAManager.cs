@@ -119,6 +119,7 @@ public class OIDDAManager : Script
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
                 WarnIfExperienceClausesWithoutModel(Director.currentConfig);
                 WarnIfSkillWithoutModel(Director.currentConfig);
+                if (_currentGlobal) StartLearningState();
             }
         }
         _timeSinceLastUpdate = _timeSinceLastAdjustment = 0;
@@ -126,6 +127,8 @@ public class OIDDAManager : Script
 
     void OIDDAReset()
     {
+        _learningReady = false;
+        _savedSkill = null;
         if (_currentGlobal) _currentGlobal.ResetValues();  
         if (_orsAgentDB.Count != 0) _orsAgentDB.Clear(); 
         if (_staticORSDB.Count != 0) _staticORSDB.Clear();
@@ -364,6 +367,147 @@ public class OIDDAManager : Script
         if (DebugMode && !allowed)
             Debug.Log($"[OIDDA] Holdout: rule {index} '{rule.RuleName}' ({direction}) skipped at random, blocked for {_outcomes.WindowSeconds:F0} s");
         return allowed;
+    }
+
+    #endregion
+
+    #region Saved learning
+
+    private bool _learningReady, _warnedUnsavedRules;
+    private SavedSkill _savedSkill; // the skill of the imported state, kept while the estimate is off so that the next save still has it
+
+    // The config is known: a state imported before there was a manager can be read.
+    void StartLearningState()
+    {
+        var config = Director.currentConfig;
+        _holdouts.ConfigureSessions(IdentifyRules(config), LearningSession.Id, LearningSession.Now,
+            config.LearningSettings?.SessionHalfLifeDays ?? 30f, config.LearningSettings?.MaxSavedSessions ?? 20);
+        _learningReady = true;
+
+        var pending = LearningSession.Pending;
+        LearningSession.Pending = null;
+        if (pending != null) ImportLearningState(pending);
+    }
+
+    // A rule is known by its name, never by its position. Without a name of its own it cannot be found again.
+    (string, string)?[] IdentifyRules(OIDDAConfig config)
+    {
+        var count = new Dictionary<string, int>();
+        var rules = config.Rules ?? new List<Rule>();
+        foreach (var rule in rules)
+            if (rule != null && !string.IsNullOrEmpty(rule.RuleName)) count[rule.RuleName] = count.GetValueOrDefault(rule.RuleName) + 1;
+
+        var result = new (string, string)?[rules.Count];
+        var unsaved = false;
+        for (int i = 0; i < result.Length; i++)
+        {
+            var rule = rules[i];
+            if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
+            if (string.IsNullOrEmpty(rule.RuleName) || count[rule.RuleName] > 1) unsaved = true;
+            else result[i] = (rule.RuleName, ConfigFingerprint.OfRule(rule, config, EasyThreshold, DifficultThreshold, _outcomes.WindowSeconds, AdjustmentCooldown));
+        }
+
+        if (unsaved && _useHoldouts && !_warnedUnsavedRules)
+        {
+            _warnedUnsavedRules = true;
+            Debug.LogWarning("[OIDDA] Some DDA rules have no name, or the same name as another: their holdouts are measured, but ExportLearningState leaves them out. Give each rule its own name.");
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// What OIDDA has learned about this player, to be saved by the game: the skill and the holdouts of each session. Null when there is nothing to export from
+    /// (the manager is off, or not started yet): then do not overwrite the save.
+    /// </summary>
+    public string ExportLearningState()
+    {
+        if (!_learningReady) return LearningSession.Pending;
+
+        var skill = _savedSkill;
+        if (_experience.UsesSkill)
+        {
+            var s = _experience.Skill;
+            skill = s.AttemptCount == 0 ? null : new SavedSkill
+            {
+                Skill = s.Skill, Uncertainty = s.Uncertainty, Attempts = s.AttemptCount, EndedAt = System.Math.Max(0, LearningSession.Now()),
+                Fingerprint = ConfigFingerprint.OfDifficulty(Director.currentConfig)
+            };
+        }
+        return new LearningState { Version = LearningState.CurrentVersion, Skill = skill, Sessions = _holdouts.Export() }.ToJson();
+    }
+
+    /// <summary>
+    /// Goes on from a state made by <see cref="ExportLearningState"/>. It replaces the skill and the holdouts, also those of the level being played: call it at the start of a level.
+    /// Data that cannot be read never throw: OIDDA starts from zero, with a warning.
+    /// </summary>
+    /// <returns><see langword="true"/> when the state was read.</returns>
+    public bool ImportLearningState(string state)
+    {
+        var read = ReadLearningState(state);
+        if (!_learningReady)
+        {
+            LearningSession.Pending = read != null ? state : null;
+            return read != null;
+        }
+
+        _savedSkill = null;
+        if (_experience.UsesSkill) _experience.Skill.Reset();
+        if (read == null)
+        {
+            _holdouts.Clear();
+            return false;
+        }
+
+        var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
+        _holdouts.Import(read.Sessions, dropped);
+        if (dropped.Count > 0)
+            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing or the observation window " +
+                             "have changed since, so the old cases cannot be compared with the new ones.");
+
+        if (read.Skill == null) return true;
+        if (!_experience.UsesSkill)
+        {
+            _savedSkill = read.Skill;
+            return true;
+        }
+
+        var settings = _experience.Settings;
+        var extra = settings.SkillUncertaintyGrowthPerDay * System.Math.Sqrt(System.Math.Max(0L, LearningSession.Now() - read.Skill.EndedAt) / 86400.0);
+        if (read.Skill.Fingerprint != ConfigFingerprint.OfDifficulty(Director.currentConfig))
+        {
+            extra = settings.SkillInitialUncertainty;
+            Debug.LogWarning("[OIDDA] Saved learning: the Difficulty metrics or SkillScale have changed since, so the saved skill is only a starting point (confidence 0).");
+        }
+        _experience.Skill.Restore((float)read.Skill.Skill, (float)read.Skill.Uncertainty, read.Skill.Attempts, (float)extra);
+        return true;
+    }
+
+    /// <summary> Reads a state, with a warning when something is wrong. No state at all is a player who starts now. </summary>
+    internal static LearningState ReadLearningState(string state)
+    {
+        if (string.IsNullOrEmpty(state)) return null;
+        var read = LearningState.FromJson(state, out var error);
+        if (read == null) Debug.LogWarning($"[OIDDA] Saved learning: the state was not used, because {error}. OIDDA starts from zero.");
+        return read;
+    }
+
+    /// <summary>
+    /// Forgets everything learned about the player: the skill, the holdouts and the saved sessions, the adaptive learning, the play style and the experience model.
+    /// For a new game or another player. The save itself belongs to the game: overwrite it or delete it.
+    /// </summary>
+    public void ClearLearningState()
+    {
+        LearningSession.Renew();
+        _savedSkill = null;
+        _experience.Reset();
+        _profiler.Reset();
+        _decisionLog.Clear();
+        _outcomes.Clear();
+        CollectEvaluations();
+        _evaluations.Clear();
+        _learner.Clear();
+        _holdouts.Clear();
+        if (_learningReady) StartLearningState();
     }
 
     #endregion
