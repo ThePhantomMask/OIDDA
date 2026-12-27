@@ -7,7 +7,7 @@ using FlaxEngine;
 using OIDDA;
 using OIDDA.Data;
 
-static class PemTests
+static partial class PemTests
 {
     static int _pass, _fail;
     static void Check(string name, bool ok, string detail = "")
@@ -230,6 +230,7 @@ static class PemTests
         ReviewTests();
         SafetyLockTests();
         Pem3Tests();
+        SkillTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;

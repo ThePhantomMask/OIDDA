@@ -86,6 +86,17 @@ public abstract class ORSAgent
 
     public abstract void ReportSuccess(string reason = "");
     #endregion
+
+    // Virtual, not abstract: agents written before these methods existed keep compiling.
+    #region Skill estimate API methods
+    public virtual void ReportAttempt(bool success, float? difficulty = null) { }
+
+    public virtual void BeginAttempt(string challengeId) { }
+
+    public virtual void EndAttempt(string challengeId, bool success) { }
+
+    public virtual void CancelAttempt(string challengeId) { }
+    #endregion
 }
 
 /// <summary>
@@ -419,6 +430,45 @@ public class ORS : ORSAgent
     {
         if (!_oiddaManager) return;
         _oiddaManager.ReportSuccess(reason);
+    }
+
+    #endregion
+
+    #region Skill estimate API methods
+
+    /// <summary>
+    /// Reports that the player has just won or lost a challenge (a fight, a boss, the section between two checkpoints), so the skill estimate learns from it.
+    /// Report both the won and the lost ones: only one kind makes the estimate wrong. It does not touch the frustration: that is <see cref="ReportFailure"/> and <see cref="ReportSuccess"/>.
+    /// Does nothing without a manager or unless <c>UseExperienceModel</c> and <c>UseSkillEstimate</c> are on.
+    /// </summary>
+    /// <param name="difficulty">Difficulty of the challenge, 0-100, on the same scale as the Difficulty of the model. Without it the measured Difficulty of now is used; when there is none either, nothing is learned.</param>
+    public override void ReportAttempt(bool success, float? difficulty = null)
+    {
+        if (_oiddaManager) _oiddaManager.ReportAttempt(success, difficulty);
+    }
+
+    /// <summary>
+    /// Starts a challenge and remembers the measured Difficulty of now. End it with <see cref="EndAttempt"/>, or give it up with <see cref="CancelAttempt"/>.
+    /// Several can be open at once, each with its own id.
+    /// </summary>
+    public override void BeginAttempt(string challengeId)
+    {
+        if (_oiddaManager) _oiddaManager.BeginAttempt(challengeId);
+    }
+
+    /// <summary>
+    /// Ends a challenge started with <see cref="BeginAttempt"/>: the skill estimate learns from it once, with the difficulty it started with.
+    /// Ignored when it is not open (a warning says so with DebugMode on).
+    /// </summary>
+    public override void EndAttempt(string challengeId, bool success)
+    {
+        if (_oiddaManager) _oiddaManager.EndAttempt(challengeId, success);
+    }
+
+    /// <summary> Gives up a challenge started with <see cref="BeginAttempt"/>: it counts neither as a success nor as a failure. </summary>
+    public override void CancelAttempt(string challengeId)
+    {
+        if (_oiddaManager) _oiddaManager.CancelAttempt(challengeId);
     }
 
     #endregion

@@ -114,6 +114,7 @@ public class OIDDAManager : Script
                 ConfigureOutcomes(Director.currentConfig.LearningSettings);
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
                 WarnIfExperienceClausesWithoutModel(Director.currentConfig);
+                WarnIfSkillWithoutModel(Director.currentConfig);
             }
         }
         _timeSinceLastUpdate = _timeSinceLastAdjustment = 0;
@@ -519,6 +520,7 @@ public class OIDDAManager : Script
         if (_isUseSmoothing) _smoothingManager.SmoothUpdate(Time.DeltaTime);
         if (_isUseDirector) Director.OnDirectorUpdate(Time.DeltaTime, _currentGlobal);
         if (_isUseExperience && _experience.ShouldUpdate(Time.DeltaTime)) UpdateExperience();
+        if (_isUseExperience) WarnIfNoAttempts(Time.DeltaTime);
         if (_isUseProfiling && _profiler.ShouldUpdate(Time.DeltaTime)) UpdateProfiler();
         if (_isUseLearning) UpdateOutcomes(Time.DeltaTime);
         _timeSinceLastUpdate += Time.DeltaTime;
@@ -661,6 +663,77 @@ public class OIDDAManager : Script
 
         if (DebugMode) Debug.Log($"[OIDDA] Experience: success reported ({reason})");
     }
+
+    #region Skill estimate
+
+    /// <summary>
+    /// Tells the skill estimate that the player has just won or lost a challenge. Without a difficulty (0-100) the measured Difficulty is used;
+    /// when there is none either, nothing is learned. Does nothing unless UseExperienceModel and UseSkillEstimate are on.
+    /// </summary>
+    public void ReportAttempt(bool success, float? difficulty = null) =>
+        LogAttempt(_experience.ReportAttempt(success, difficulty), success ? "won" : "lost", "");
+
+    /// <summary>
+    /// Starts a challenge and remembers how hard the game is now. Starting again a challenge that is still open abandons the first one.
+    /// </summary>
+    public void BeginAttempt(string challengeId) => LogAttempt(_experience.BeginAttempt(challengeId), "started", challengeId);
+
+    /// <summary>
+    /// Ends a challenge: the skill estimate learns from it, with the difficulty it started with. Ignored when it was not started, or already ended or cancelled.
+    /// </summary>
+    public void EndAttempt(string challengeId, bool success) =>
+        LogAttempt(_experience.EndAttempt(challengeId, success), success ? "won" : "lost", challengeId);
+
+    /// <summary> Abandons a challenge: it counts neither as a success nor as a failure. </summary>
+    public void CancelAttempt(string challengeId) => LogAttempt(_experience.CancelAttempt(challengeId), "cancelled", challengeId);
+
+    private bool _warnedNoAttempts, _warnedNoDifficulty, _warnedSkillWithoutModel;
+    private float _timeWithoutAttempts;
+
+    /// <summary> Seconds of game without a single attempt after which the skill estimate says it has nothing to learn from. </summary>
+    const float NoAttemptsWarningSeconds = 120f;
+
+    void LogAttempt(PlayerExperienceModel.AttemptResult result, string what, string challengeId)
+    {
+        if (result == PlayerExperienceModel.AttemptResult.Off) return;
+        string name = string.IsNullOrEmpty(challengeId) ? "" : $" '{challengeId}'";
+
+        if (result == PlayerExperienceModel.AttemptResult.NoDifficulty && !_warnedNoDifficulty)
+        {
+            _warnedNoDifficulty = true;
+            Debug.LogWarning($"[OIDDA] Skill: attempt{name} {what}, but there is no measured Difficulty and none was given, so nothing is learned from it. " +
+                             "Add a metric with Dimension = Difficulty, or pass the difficulty to ReportAttempt. (Said once.)");
+        }
+
+        if (!DebugMode) return;
+        if (result == PlayerExperienceModel.AttemptResult.NotOpen)
+            Debug.LogWarning($"[OIDDA] Skill: attempt{name} {what}, but no such attempt is open (never started, already ended or cancelled): ignored");
+        else if (result == PlayerExperienceModel.AttemptResult.Counted)
+            Debug.Log($"[OIDDA] Skill: attempt{name} {what}, skill {_experience.Skill.Skill:F1} +/- {_experience.Skill.Uncertainty:F1} (confidence {_experience.Skill.Confidence:F2})");
+    }
+
+    // The estimate is on but the game never reports an attempt: say it once.
+    void WarnIfNoAttempts(float deltaTime)
+    {
+        if (_warnedNoAttempts || !_experience.UsesSkill || _experience.AttemptsReceived > 0) return;
+
+        _timeWithoutAttempts += deltaTime;
+        if (_timeWithoutAttempts < NoAttemptsWarningSeconds) return;
+
+        _warnedNoAttempts = true;
+        Debug.LogWarning("[OIDDA] UseSkillEstimate is on, but the game has not reported any attempt: the challenge gap is still Difficulty - Performance. " +
+                         "Call ORS.Instance.BeginAttempt and EndAttempt (or ReportAttempt): see Docs/SkillEstimate.md.");
+    }
+
+    void WarnIfSkillWithoutModel(OIDDAConfig config)
+    {
+        if (_isUseExperience || _warnedSkillWithoutModel || config.ExperienceSettings == null || !config.ExperienceSettings.UseSkillEstimate) return;
+
+        _warnedSkillWithoutModel = true;
+        Debug.LogWarning("[OIDDA] UseSkillEstimate is on, but UseExperienceModel is off: the skill is not estimated. Turn UseExperienceModel on in the OIDDA config.");
+    }
+
+    #endregion
 
     void UpdateExperience()
     {

@@ -99,4 +99,23 @@ public class ExperienceSettings
     [Tooltip("Weight in N of the boredom, max(0, -gap / 100) x (1 - engagement / 100): it pushes toward harder.")]
     [Range(0f, 5f)]
     public float BoredomWeight = 0.5f;
+
+    [Tooltip("Estimates the skill of the player from the attempts the game reports (ORS.ReportAttempt, or BeginAttempt and EndAttempt), and uses Difficulty - Skill " +
+             "as the challenge gap instead of Difficulty - Performance, as much as the estimate can be trusted. Needs a measured Difficulty (a metric with that Dimension) " +
+             "and both won and lost attempts. Off by default: nothing changes.")]
+    public bool UseSkillEstimate = false;
+
+    [Tooltip("Points of difficulty (0-100) that make one logit of the skill model. 15: a challenge 15 points under the skill is won 73% of the times, one 15 points over it 27%. " +
+             "Smaller: the outcome depends more sharply on the difficulty.")]
+    [Range(1f, 100f)]
+    public float SkillScale = 15f;
+
+    [Tooltip("Uncertainty of the skill before any attempt, in points (one standard deviation). Larger: the first attempts move the estimate more.")]
+    [Range(1f, 50f)]
+    public float SkillInitialUncertainty = 25f;
+
+    [Tooltip("Uncertainty of the skill gained in one minute of game, in points (n minutes give the square root of n times this). " +
+             "Larger: the estimate follows a player who changes sooner, and is noisier. 0: it only shrinks.")]
+    [Range(0f, 20f)]
+    public float SkillUncertaintyGrowth = 3f;
 }

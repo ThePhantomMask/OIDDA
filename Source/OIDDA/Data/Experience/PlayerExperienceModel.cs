@@ -46,6 +46,19 @@ internal readonly struct ExperienceSignals
 /// </remarks>
 public class PlayerExperienceModel
 {
+    /// <summary> What became of an attempt the game reported. </summary>
+    internal enum AttemptResult
+    {
+        /// <summary> Taken: learned from, started or cancelled. </summary>
+        Counted,
+        /// <summary> The model or the skill estimate is off. </summary>
+        Off,
+        /// <summary> No explicit difficulty and none measured: nothing can be learned. </summary>
+        NoDifficulty,
+        /// <summary> No challenge with this id is open. </summary>
+        NotOpen
+    }
+
     /// <summary> Most an estimate can be trusted, with inputs fully trusted: half of a complete measurement, so an estimate never counts as one. </summary>
     internal const float EstimateConfidence = 0.5f;
 
@@ -71,6 +84,8 @@ public class PlayerExperienceModel
     private int _pendingFailures, _pendingSuccesses;
     private Reading _performanceMeasured;
     private PlayerExperience _current;
+    private readonly SkillEstimator _skill = new();
+    private int _attemptsReceived;
 
     /// <summary> True when the model is on. </summary>
     public bool IsActive => _active;
@@ -108,6 +123,65 @@ public class PlayerExperienceModel
         _pendingFailures = _pendingSuccesses = 0;
         _performanceMeasured = default;
         _current = default;
+        _attemptsReceived = 0;
+        _skill.Configure(_settings.SkillScale, _settings.SkillInitialUncertainty, _settings.SkillUncertaintyGrowth);
+    }
+
+    /// <summary> True when the model is on and estimates the skill of the player. </summary>
+    internal bool UsesSkill => _active && _settings.UseSkillEstimate;
+
+    /// <summary> Skill of the player, learned from the attempts. It learns only while <see cref="ExperienceSettings.UseSkillEstimate"/> is on. </summary>
+    internal SkillEstimator Skill => _skill;
+
+    /// <summary> Attempts started or reported since the last reset, also those the estimate could not learn from. </summary>
+    internal int AttemptsReceived => _attemptsReceived;
+
+    // The Difficulty a challenge is played at: only a measured one counts. NaN when there is none.
+    private float MeasuredDifficulty => _current.IsActive && _current.DifficultyConfidence > 0f ? _current.Difficulty : float.NaN;
+
+    /// <summary>
+    /// One attempt at a challenge that has just ended. Without an explicit difficulty the measured one is used.
+    /// </summary>
+    internal AttemptResult ReportAttempt(bool success, float? difficulty)
+    {
+        if (!UsesSkill) return AttemptResult.Off;
+        _attemptsReceived++;
+        return _skill.AddAttempt(success, difficulty ?? MeasuredDifficulty) ? AttemptResult.Counted : AttemptResult.NoDifficulty;
+    }
+
+    /// <summary> Starts a challenge: its difficulty is the one measured now. </summary>
+    internal AttemptResult BeginAttempt(string challengeId)
+    {
+        if (!UsesSkill) return AttemptResult.Off;
+        _attemptsReceived++;
+        float difficulty = MeasuredDifficulty;
+        _skill.BeginAttempt(challengeId, difficulty);
+        return float.IsNaN(difficulty) ? AttemptResult.NoDifficulty : AttemptResult.Counted;
+    }
+
+    /// <summary> Ends a challenge: the skill learns from it, once, with the difficulty it started with. </summary>
+    internal AttemptResult EndAttempt(string challengeId, bool success)
+    {
+        if (!UsesSkill) return AttemptResult.Off;
+        if (_skill.EndAttempt(challengeId, success, out bool wasOpen)) return AttemptResult.Counted;
+        return wasOpen ? AttemptResult.NoDifficulty : AttemptResult.NotOpen;
+    }
+
+    /// <summary> Abandons a challenge: it does not count. </summary>
+    internal AttemptResult CancelAttempt(string challengeId)
+    {
+        if (!UsesSkill) return AttemptResult.Off;
+        return _skill.CancelAttempt(challengeId) ? AttemptResult.Counted : AttemptResult.NotOpen;
+    }
+
+    // How much the challenge gap reads the skill instead of the Performance (0-1). A skill says nothing about the gap while the difficulty is not measured.
+    private float SkillShare(bool difficultyMeasured) => UsesSkill && difficultyMeasured ? _skill.Confidence : 0f;
+
+    // Difficulty - Performance, moved toward Difficulty - Skill as much as the skill can be trusted. The one place where the gap is made.
+    private float Gap(float difficulty, bool difficultyMeasured, float performance)
+    {
+        float share = SkillShare(difficultyMeasured);
+        return share > 0f ? difficulty - Mathf.Lerp(performance, _skill.Skill, share) : difficulty - performance;
     }
 
     /// <summary>
@@ -175,19 +249,25 @@ public class PlayerExperienceModel
         };
         var frustration = Blend(Read(values, ExperienceDimension.Frustration), frustrationEstimate, measuredWeight);
 
+        bool usesSkill = UsesSkill;
+        if (usesSkill) _skill.Advance(elapsed);
+
         _current = new PlayerExperience(
             Level(difficulty, NeutralLevel), Trust(difficulty),
             Level(performance, NeutralLevel), Trust(performance),
             Level(stress, 0f), Trust(stress),
             Level(engagement, 0f), Trust(engagement),
             Level(fatigue, 0f), Trust(fatigue),
-            Level(frustration, 0f), Trust(frustration));
+            Level(frustration, 0f), Trust(frustration),
+            Gap(Level(difficulty, NeutralLevel), Trust(difficulty) > 0f, Level(performance, NeutralLevel)),
+            usesSkill ? _skill.Skill : 0f, usesSkill ? _skill.Confidence : 0f);
     }
 
     /// <summary>
     /// Stress load (-1..1) for the Director: clamp(G / 50, -1, 1), with G = Difficulty - Performance. Performance is rebuilt with the
     /// overall score of this frame (its measured part and Difficulty come from the last update), so with neither Difficulty nor
     /// Performance measured the load is exactly the legacy one, (score - 0.5) x 2. Nothing known: 0.
+    /// With the skill estimate on, G moves toward Difficulty - Skill as much as the skill can be trusted (see <see cref="Gap"/>).
     /// </summary>
     internal float StressLoad(float overallCoverage, float overallScore)
     {
@@ -198,7 +278,7 @@ public class PlayerExperienceModel
 
         var performance = Blend(_performanceMeasured, ScoreEstimate(overallCoverage, overallScore), Mathf.Saturate(_settings.MeasuredWeight));
         float difficulty = difficultyMeasured ? _current.Difficulty : NeutralLevel;
-        float gap = difficulty - Level(performance, NeutralLevel);
+        float gap = Gap(difficulty, difficultyMeasured, Level(performance, NeutralLevel));
         return Mathf.Clamp(gap / 50f, -1f, 1f);
     }
 
@@ -220,8 +300,11 @@ public class PlayerExperienceModel
         var performance = Blend(_performanceMeasured, ScoreEstimate(overallCoverage, overallScore), Mathf.Saturate(_settings.MeasuredWeight));
         bool difficultyMeasured = e.DifficultyConfidence > 0f;
         float performanceConfidence = performance.Has ? performance.Confidence : 0f;
+        // The gap rests on the Performance and on the skill, each for its share.
+        float skillShare = SkillShare(difficultyMeasured);
+        if (skillShare > 0f) performanceConfidence = Mathf.Lerp(performanceConfidence, _skill.Confidence, skillShare);
         float gapConfidence = difficultyMeasured ? Math.Min(e.DifficultyConfidence, performanceConfidence) : performanceConfidence;
-        float gap = (difficultyMeasured ? e.Difficulty : NeutralLevel) - Level(performance, NeutralLevel);
+        float gap = Gap(difficultyMeasured ? e.Difficulty : NeutralLevel, difficultyMeasured, Level(performance, NeutralLevel));
 
         float gapWeight = Math.Max(0f, _settings.GapWeight), frustrationWeight = Math.Max(0f, _settings.FrustrationWeight);
         float stressWeight = Math.Max(0f, _settings.StressWeight), boredomWeight = Math.Max(0f, _settings.BoredomWeight);

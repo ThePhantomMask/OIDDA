@@ -499,8 +499,16 @@ public readonly struct PlayerExperience
     public readonly float Fatigue;
     public readonly float Frustration;
 
-    /// <summary> Difficulty minus Performance (-100..100): over 0 the game asks more than the player gives. </summary>
+    /// <summary>
+    /// Difficulty minus Performance (-100..100): over 0 the game asks more than the player gives.
+    /// With <c>UseSkillEstimate</c> on it moves toward Difficulty minus <see cref="Skill"/>, as much as <see cref="SkillConfidence"/> says.
+    /// </summary>
     public readonly float ChallengeGap;
+
+    /// <summary> Estimated skill (0-100): the difficulty at which the player wins half of the attempts. 0 with <c>UseSkillEstimate</c> off, 50 before any attempt. </summary>
+    public readonly float Skill;
+    /// <summary> How much <see cref="Skill"/> can be trusted (0-1). 0 with <c>UseSkillEstimate</c> off and before any attempt. </summary>
+    public readonly float SkillConfidence;
 
     public readonly float DifficultyConfidence;
     public readonly float PerformanceConfidence;
@@ -511,7 +519,8 @@ public readonly struct PlayerExperience
 
     internal PlayerExperience(float difficulty, float difficultyConfidence, float performance, float performanceConfidence,
         float stress, float stressConfidence, float engagement, float engagementConfidence,
-        float fatigue, float fatigueConfidence, float frustration, float frustrationConfidence)
+        float fatigue, float fatigueConfidence, float frustration, float frustrationConfidence,
+        float? challengeGap = null, float skill = 0f, float skillConfidence = 0f)
     {
         IsActive = true;
         Difficulty = difficulty;
@@ -526,7 +535,9 @@ public readonly struct PlayerExperience
         FatigueConfidence = fatigueConfidence;
         Frustration = frustration;
         FrustrationConfidence = frustrationConfidence;
-        ChallengeGap = difficulty - performance;
+        ChallengeGap = challengeGap ?? difficulty - performance;
+        Skill = skill;
+        SkillConfidence = skillConfidence;
     }
 
     /// <summary> Value (0-100) of a dimension. 0 for <see cref="ExperienceDimension.Overall"/>, which is not a dimension of the model. </summary>

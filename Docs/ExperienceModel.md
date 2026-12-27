@@ -21,6 +21,9 @@ One more value is derived: the **challenge gap** `G = Difficulty - Performance` 
 than the player gives. It is the heart of the model: what matters is the distance between challenge and skill, not
 either one alone.
 
+`Performance` depends on the difficulty too, so it is not the skill of the player. [`UseSkillEstimate`](SkillEstimate.md) (off by default) estimates the skill
+from won and lost challenges, and moves the gap toward `Difficulty - Skill` as much as the estimate can be trusted.
+
 ## Turning it on
 
 In the OIDDA config asset, group **Experience**:

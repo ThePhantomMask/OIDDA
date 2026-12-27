@@ -33,6 +33,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   a DDA rule in the game and the one-time warning), the learning records (N and the snapshot, also through episodes),
   and the Struggling evidence of the profiler (Performance and Frustration instead of the overall score).
 
+- Skill estimate (`SkillTests.cs`): players simulated from the Rasch model with a known skill (convergence, a difficulty that changes while the skill does not,
+  a player who improves), uncertainty and confidence, attempts ended twice, cancelled or never started, the gap in every place it is used, and the game identical to
+  today with the option off or with no attempts.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:

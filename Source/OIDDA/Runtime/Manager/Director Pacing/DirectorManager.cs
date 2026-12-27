@@ -496,7 +496,8 @@ public class DirectorManager
        $"Stress: {StressLevel:F1} | Fatigue: {FatigueLevel:F1} | " +
        $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s" +
        (Experience != null && Experience.IsActive
-           ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}"
+           ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}" +
+             (Experience.Current.SkillConfidence > 0f ? $" | Skill: {Experience.Current.Skill:F1} ({Experience.Current.SkillConfidence:F2})" : "")
            : "");
 
     /// <summary>
@@ -594,6 +595,6 @@ public struct DirectorStatistics
     public int EventCount;
     /// <summary> Frustration of the Player Experience Model (0-100). 0 with the model off. </summary>
     public float FrustrationLevel;
-    /// <summary> Difficulty minus Performance of the Player Experience Model (-100..100). 0 with the model off. </summary>
+    /// <summary> Challenge gap of the Player Experience Model (-100..100): see <see cref="PlayerExperience.ChallengeGap"/>. 0 with the model off. </summary>
     public float ChallengeGap;
 }
