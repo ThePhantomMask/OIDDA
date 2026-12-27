@@ -234,7 +234,20 @@ public enum BaselineSource
     /// <summary> That trend, and the score going back towards the typical level of the Director state. </summary>
     TrendAndLevel,
     /// <summary> What the score did by itself over stretches of time that started like this one but had no decision (controls). </summary>
-    Controls
+    Controls,
+    /// <summary> What the score did in the same situation when chance decided to skip this very rule (holdouts, see <see cref="OIDDA.HoldoutExperiment"/>). Used before the controls. </summary>
+    Holdout
+}
+
+/// <summary> What became of a case of the holdout experiment. </summary>
+public enum HoldoutCaseStatus
+{
+    /// <summary> Its window is not over yet. </summary>
+    Watching,
+    /// <summary> Measured: it counts in the effect of its rule. </summary>
+    Measured,
+    /// <summary> Too few samples of the score in its window: it does not count. </summary>
+    Missing
 }
 
 #endregion

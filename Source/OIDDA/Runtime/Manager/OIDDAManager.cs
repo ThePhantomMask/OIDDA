@@ -40,6 +40,9 @@ public class OIDDAManager : Script
     private readonly DecisionLog _decisionLog = new();
     private readonly OutcomeEvaluator _outcomes = new();
     private readonly AdaptiveLearner _learner = new();
+    private readonly HoldoutExperiment _holdouts = new();
+    private readonly List<int> _firedRules = new();
+    private bool _useHoldouts, _warnedHoldouts;
     private bool _applyLearning;
     private readonly List<DecisionEvaluation> _evaluations = new(), _evaluationScratch = new();
     private string[] _outcomeVariableNames = System.Array.Empty<string>();
@@ -112,6 +115,7 @@ public class OIDDAManager : Script
                 _isUseLearning = Director.currentConfig.UseAdaptiveLearning;
                 _decisionLog.Resize(Director.currentConfig.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
                 ConfigureOutcomes(Director.currentConfig.LearningSettings);
+                ConfigureHoldouts(Director.currentConfig.LearningSettings);
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
                 WarnIfExperienceClausesWithoutModel(Director.currentConfig);
                 WarnIfSkillWithoutModel(Director.currentConfig);
@@ -135,6 +139,7 @@ public class OIDDAManager : Script
         _outcomes.Clear();
         CollectEvaluations();
         _learner.Clear();
+        _holdouts.Clear();
         _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
@@ -269,6 +274,7 @@ public class OIDDAManager : Script
         var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null, _experience.Current);
         int rulesApplied = 0;
         var now = Time.GameTime;
+        if (_useHoldouts) _firedRules.Clear();
 
         for (int i = 0; i < config.Rules.Count; i++)
         {
@@ -276,6 +282,7 @@ public class OIDDAManager : Script
             if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
 
             if (_isUseLearning) _appliedValues.Clear();
+            if (_useHoldouts && _holdouts.IsBlocked(i, now)) continue;
 
             // What was learned about this rule in this situation: it can fire less often, and act weaker or stronger.
             float strength = 1f;
@@ -287,16 +294,79 @@ public class OIDDAManager : Script
                 strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
             }
 
+            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
+            {
+                // For every cooldown a holdout is a firing: otherwise the other rules would act sooner after a skipped rule than after an applied one.
+                rulesApplied++;
+                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
+                continue;
+            }
+
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, config.SmoothingSpeed, DebugMode,
                     _isUseLearning ? _appliedValues : null, strength))
             {
                 rulesApplied++;
+                if (_useHoldouts) _firedRules.Add(i);
                 if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
                 if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
             }
         }
+        if (_useHoldouts) _holdouts.EndCycle(_firedRules);
         return rulesApplied;
     }
+
+    #region Holdouts
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the effect of each rule measured with the holdouts, in each situation. Empty with holdouts off.
+    /// </summary>
+    public void GetHoldoutEffects(List<HoldoutEffect> result) => _holdouts.GetEffects(result);
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the latest cases of the holdouts (as many as <c>DecisionLogSize</c>), oldest first. Empty with holdouts off.
+    /// </summary>
+    public void GetHoldoutCases(List<HoldoutCase> result) => _holdouts.GetCases(result);
+
+    void ConfigureHoldouts(LearningSettings settings)
+    {
+        _holdouts.Configure(_isUseLearning && settings != null && settings.UseHoldouts, settings?.HoldoutProbability ?? 0f, settings?.HoldoutSeed ?? 0,
+            _outcomes.WindowSeconds, settings?.MinHoldoutCases ?? 8, _decisionLog.Capacity);
+        _useHoldouts = _holdouts.Enabled;
+        _outcomes.Holdouts = _useHoldouts ? _holdouts : null;
+
+        if (_warnedHoldouts || settings == null || !settings.UseHoldouts) return;
+        if (!_isUseLearning)
+        {
+            _warnedHoldouts = true;
+            Debug.LogWarning("[OIDDA] UseHoldouts is on, but UseAdaptiveLearning is off: no rule is held out. Turn UseAdaptiveLearning on in the OIDDA config.");
+        }
+        else if (_useHoldouts && !_isUseExperience)
+        {
+            _warnedHoldouts = true;
+            Debug.LogWarning("[OIDDA] UseHoldouts is on, but UseExperienceModel is off: the frustration is not known, so rules that make the game easier are never held out " +
+                             "and their effect is not measured. Turn UseExperienceModel on in the OIDDA config.");
+        }
+    }
+
+    // False when chance holds the rule out: now, or since earlier in this window.
+    bool PassesHoldout(int index, Rule rule, DecisionDirection direction, DirectorState state, float strength, float baseScore, float now)
+    {
+        // Only a rule that makes the game harder is always safe to skip. Any other (also in the band, where the direction is not known) needs a frustration
+        // that is known and low.
+        var experience = _experience.Current;
+        bool safe = direction == DecisionDirection.Harder ||
+                    _isUseExperience && experience.IsActive && experience.FrustrationConfidence > 0f &&
+                    experience.Frustration <= Director.currentConfig.LearningSettings.HoldoutMaxFrustration;
+
+        bool allowed = _holdouts.Allow(index, rule.RuleName, direction, _isUseDirector, state, strength, now,
+            baseScore, _outcomes.LevelBefore(now, _isUseDirector, state, baseScore), EasyThreshold, DifficultThreshold, safe);
+
+        if (DebugMode && !allowed)
+            Debug.Log($"[OIDDA] Holdout: rule {index} '{rule.RuleName}' ({direction}) skipped at random, blocked for {_outcomes.WindowSeconds:F0} s");
+        return allowed;
+    }
+
+    #endregion
 
     #region Adaptive Learning
 
@@ -376,7 +446,7 @@ public class OIDDAManager : Script
     void UpdateOutcomes(float deltaTime)
     {
         // The attribution needs the score all the time (the moment before a decision, the typical level of a Director state).
-        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling) return;
+        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling && !_holdouts.NeedsSamples) return;
 
         _outcomeTimer += deltaTime;
         if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
@@ -388,14 +458,20 @@ public class OIDDAManager : Script
         // GameplayGlobals.Values can be a marshalled copy: read it once per sample.
         var values = _currentGlobal.Values;
 
+        // Also without a score: a case whose samples are missing must end, and give its rule back.
+        if (_useHoldouts && !MetricsAggregator.HasOverallKey(metrics, values)) _holdouts.Update(Time.GameTime);
+
         // No metric of the score has a value yet: the score would be a neutral 0.5 that means nothing.
         if (!MetricsAggregator.HasOverallKey(metrics, values)) return;
 
         ReadOutcomeVariables(values);
         var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
-        _outcomes.Sample(Time.GameTime, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, Director.CurrentState,
+        float score = MetricsAggregator.CalculateOverallScore(metrics, values);
+        if (_useHoldouts) _holdouts.Sample(Time.GameTime, score);
+        _outcomes.Sample(Time.GameTime, score, _outcomeVariables, _isUseDirector, Director.CurrentState,
             hasStyle, hasStyle ? _profiler.DominantStyles[0] : default);
         _outcomes.Update(Time.GameTime, EasyThreshold, DifficultThreshold);
+        if (_useHoldouts) _holdouts.Update(Time.GameTime);
         CollectEvaluations();
     }
 

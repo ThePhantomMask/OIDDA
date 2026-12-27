@@ -97,6 +97,12 @@ public abstract class ORSAgent
 
     public virtual void CancelAttempt(string challengeId) { }
     #endregion
+
+    #region Holdout API methods
+    public virtual void GetHoldoutEffects(List<HoldoutEffect> result) => result?.Clear();
+
+    public virtual void GetHoldoutCases(List<HoldoutCase> result) => result?.Clear();
+    #endregion
 }
 
 /// <summary>
@@ -430,6 +436,31 @@ public class ORS : ORSAgent
     {
         if (!_oiddaManager) return;
         _oiddaManager.ReportSuccess(reason);
+    }
+
+    #endregion
+
+    #region Holdout API methods
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with what each rule really does in each situation (rule, direction, Director state): how much better the score
+    /// did when the rule was applied than when it was skipped at random, with its standard error. Check <c>IsSufficient</c> first: <c>Effect</c> is NaN without enough cases.
+    /// Empty without a manager or with <c>UseHoldouts</c> off. Read only.
+    /// </summary>
+    public override void GetHoldoutEffects(List<HoldoutEffect> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetHoldoutEffects(result);
+        else result?.Clear();
+    }
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the latest cases (a rule about to fire, applied or held out by chance), oldest first.
+    /// Empty without a manager or with <c>UseHoldouts</c> off.
+    /// </summary>
+    public override void GetHoldoutCases(List<HoldoutCase> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetHoldoutCases(result);
+        else result?.Clear();
     }
 
     #endregion

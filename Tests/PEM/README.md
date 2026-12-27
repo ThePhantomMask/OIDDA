@@ -37,6 +37,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   a player who improves), uncertainty and confidence, attempts ended twice, cancelled or never started, the gap in every place it is used, and the game identical to
   today with the option off or with no attempts.
 
+- Holdouts (`HoldoutTests.cs`): the real manager in a made-up world where the true effect of each rule is known (useless, useful and harmful rules on a peak that comes back
+  by itself, two rules that always fire together, episodes), seeds, the block and the cooldowns of a held-out rule, safety with the frustration, missing data, and the game identical with
+  the option off or with probability 0.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:

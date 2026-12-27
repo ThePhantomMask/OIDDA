@@ -394,14 +394,107 @@ public readonly struct ControlBaseline
     public readonly float EffectiveCount;
     /// <summary> Controls used. </summary>
     public readonly int Count;
+    /// <summary> <see cref="BaselineSource.Controls"/>, or <see cref="BaselineSource.Holdout"/> when they are holdouts of the rule itself. </summary>
+    public readonly BaselineSource Source;
 
     public ControlBaseline(bool has, float meanChange, float spread, float effectiveCount, int count)
+        : this(has, meanChange, spread, effectiveCount, count, BaselineSource.Controls)
     {
+    }
+
+    public ControlBaseline(bool has, float meanChange, float spread, float effectiveCount, int count, BaselineSource source)
+    {
+        Source = source;
         Has = has;
         MeanChange = meanChange;
         Spread = spread;
         EffectiveCount = effectiveCount;
         Count = count;
+    }
+}
+
+/// <summary>
+/// One case of the holdout experiment: a rule was about to fire, and chance decided if it did.
+/// </summary>
+public readonly struct HoldoutCase
+{
+    /// <summary> Game time (seconds) of the draw. </summary>
+    public readonly float Time;
+    public readonly int RuleIndex;
+    public readonly string RuleName;
+    public readonly DecisionDirection Direction;
+    /// <summary> True when the Director was on: <see cref="DirectorState"/> is then valid. </summary>
+    public readonly bool HasDirector;
+    public readonly DirectorState DirectorState;
+    /// <summary> How strongly the rule acted, or would have. </summary>
+    public readonly float Strength;
+    /// <summary> True when the rule was applied, false when it was held out. </summary>
+    public readonly bool Applied;
+    /// <summary> Probability of a holdout at the draw. </summary>
+    public readonly float HoldoutProbability;
+    /// <summary> Positions of the other rules that fired in the same cycle. </summary>
+    public readonly int[] OtherRules;
+    public readonly HoldoutCaseStatus Status;
+    /// <summary> How far the score moved in the direction of the rule, in score units (positive is better). NaN unless <see cref="Status"/> is Measured. </summary>
+    public readonly float Improvement;
+
+    public HoldoutCase(float time, int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
+        bool applied, float holdoutProbability, int[] otherRules, HoldoutCaseStatus status, float improvement)
+    {
+        Time = time;
+        RuleIndex = ruleIndex;
+        RuleName = ruleName;
+        Direction = direction;
+        HasDirector = hasDirector;
+        DirectorState = directorState;
+        Strength = strength;
+        Applied = applied;
+        HoldoutProbability = holdoutProbability;
+        OtherRules = otherRules ?? System.Array.Empty<int>();
+        Status = status;
+        Improvement = improvement;
+    }
+}
+
+/// <summary>
+/// What a rule really does in one situation, from the holdouts: how much better the score did when the rule was applied than when it was skipped at random.
+/// </summary>
+public readonly struct HoldoutEffect
+{
+    public readonly int RuleIndex;
+    public readonly string RuleName;
+    public readonly DecisionDirection Direction;
+    /// <summary> True when the Director was on: <see cref="DirectorState"/> is then valid. </summary>
+    public readonly bool HasDirector;
+    public readonly DirectorState DirectorState;
+    /// <summary> Mean strength of the cases. Cases of very different strengths are different interventions: they have an effect each. </summary>
+    public readonly float Strength;
+    public readonly int AppliedCount, HeldOutCount;
+    /// <summary> Mean improvement with the rule applied and held out, in score units (NaN with no case). </summary>
+    public readonly float AppliedMean, HeldOutMean;
+    /// <summary> Applied minus held out, in score units: over 0 the rule helps, under 0 it harms. NaN while the data are not sufficient. </summary>
+    public readonly float Effect;
+    /// <summary> Standard error of <see cref="Effect"/>. An effect within about two of them cannot be told from none. NaN while the data are not sufficient. </summary>
+    public readonly float StandardError;
+    /// <summary> False while either kind of case has fewer than <c>MinHoldoutCases</c>: nothing can be said yet. </summary>
+    public readonly bool IsSufficient;
+
+    public HoldoutEffect(int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
+        int appliedCount, int heldOutCount, float appliedMean, float heldOutMean, float effect, float standardError, bool isSufficient)
+    {
+        RuleIndex = ruleIndex;
+        RuleName = ruleName;
+        Direction = direction;
+        HasDirector = hasDirector;
+        DirectorState = directorState;
+        Strength = strength;
+        AppliedCount = appliedCount;
+        HeldOutCount = heldOutCount;
+        AppliedMean = appliedMean;
+        HeldOutMean = heldOutMean;
+        Effect = effect;
+        StandardError = standardError;
+        IsSufficient = isSufficient;
     }
 }
 

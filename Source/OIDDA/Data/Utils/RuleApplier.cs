@@ -12,6 +12,15 @@ namespace OIDDA;
 internal static class RuleApplier
 {
     /// <summary>
+    /// Tells if <see cref="ApplyRule"/> would fire the rule now. Changes nothing.
+    /// </summary>
+    public static bool WouldFire(Rule rule, Dictionary<string, object> currentValues, in DifficultyContext ctx)
+    {
+        foreach (var _ in rule.GetValuesToApply(currentValues, ctx)) return true;
+        return false;
+    }
+
+    /// <summary>
     /// Evaluates a rule and applies every value it produces.
     /// </summary>
     /// <param name="applied">When not null, receives every rule value that was applied (it is not cleared first).</param>

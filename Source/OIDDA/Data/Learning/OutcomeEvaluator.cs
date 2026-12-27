@@ -142,6 +142,17 @@ public class OutcomeEvaluator
     // Director states plus one: the index of a state in the distribution of activations is (int)state + 1, 0 is no Director.
     static readonly int StateCodes = Enum.GetValues(typeof(DirectorState)).Length + 1;
 
+    /// <summary> The holdouts of the same player: once a rule has enough of them, they are its baseline. Null or off: not used. </summary>
+    internal HoldoutExperiment Holdouts { get; set; }
+
+    /// <summary> The score just before a moment, as the attribution sees it (the line through the moment before), or <paramref name="fallback"/> without a baseline. </summary>
+    internal float LevelBefore(float time, bool hasDirector, DirectorState state, float fallback)
+    {
+        if (!_attribution.Enabled) return fallback;
+        var pre = _baseline.GetPreWindow(time, hasDirector, state);
+        return pre.HasBaseline ? Math.Clamp(pre.ValueAt(time), 0f, 1f) : fallback;
+    }
+
     /// <summary> Decisions (or episodes) still being watched. </summary>
     public int PendingCount => _pending.Count + (_open != null ? 1 : 0);
 
@@ -423,7 +434,34 @@ public class OutcomeEvaluator
         return 0f;
     }
 
+    // An episode longer than a control (one window) was not compared with what the score does by itself over that long: no controls for it.
+    bool IsMismatch(Pending p) => p.IsEpisode && (p.Capped || p.LastTime - p.Start > _window * 0.5f);
+
+    bool TryGetHoldouts(in DecisionRecord d, out ControlBaseline baseline)
+    {
+        baseline = default;
+        return Holdouts != null && Holdouts.TryGetBaseline(d.RuleIndex, d.Direction, d.HasDirector, d.DirectorState, out baseline);
+    }
+
     void Evaluate(Pending p, float end, bool partial, float easy, float difficult)
+    {
+        // Rules of one episode share its judgement, unless holdouts say what the score does without one of them: each is then judged against its own.
+        if (p.IsEpisode && p.Rules.Count > 1 && !IsMismatch(p))
+        {
+            var own = false;
+            foreach (var a in p.Rules) own |= TryGetHoldouts(a.First, out _);
+            if (own)
+            {
+                for (int i = 0; i < p.Rules.Count; i++) Judge(p, end, partial, easy, difficult, p.Rules[i], i == 0);
+                return;
+            }
+        }
+
+        Judge(p, end, partial, easy, difficult, null, true);
+    }
+
+    // only: the rule of an episode the verdict is about, null for all of them. count: this is the one judgement of the observation that the counters see.
+    void Judge(Pending p, float end, bool partial, float easy, float difficult, RuleAgg only, bool count)
     {
         var episode = p.IsEpisode;
 
@@ -431,7 +469,7 @@ public class OutcomeEvaluator
         var elapsed = end - p.LastTime;
         if (elapsed <= 0f)
         {
-            Discarded++;
+            if (count) Discarded++;
             return;
         }
 
@@ -492,8 +530,7 @@ public class OutcomeEvaluator
             if (_styleCodes[slot] != styleAtDecision) styleChanged++;
         }
 
-        // An episode longer than a control (one window) was not compared with what the score does by itself over that long: no controls for it.
-        var mismatch = episode && (p.Capped || p.LastTime - p.Start > _window * 0.5f);
+        var mismatch = IsMismatch(p);
 
         // With a baseline the decision is credited only with what the score did beyond what it was expected to do anyway.
         var attributed = _attribution.Enabled && p.Pre.HasBaseline;
@@ -501,7 +538,12 @@ public class OutcomeEvaluator
         float distanceBefore, effectScore, thresholdScore;
 
         var controls = default(ControlBaseline);
-        if (attributed && _attribution.MinControls > 0 && !mismatch)
+        var about = only != null ? only.First : p.Record;
+        var oneRule = !episode || only != null || p.Rules.Count == 1;
+        // The rule's own holdouts come first: chance chose them, so they differ from this decision only in the rule not acting.
+        if (attributed && !mismatch && oneRule && TryGetHoldouts(about, out var holdouts))
+            controls = holdouts;
+        else if (attributed && _attribution.MinControls > 0 && !mismatch)
         {
             // What the score did by itself in situations like the one this decision was made in, if there are enough of them.
             var level = Math.Clamp(p.Pre.ValueAt(p.Start), 0f, 1f);
@@ -640,7 +682,8 @@ public class OutcomeEvaluator
 
             // Effective without controls: what the score does by itself was guessed, not observed. It is reported with limited confidence and cannot act.
             confidenceBeforeCap = confidence;
-            if (outcome == DecisionOutcome.Effective && !(attributed && attribution.Source == BaselineSource.Controls))
+            var observedBaseline = attributed && attribution.Source is BaselineSource.Controls or BaselineSource.Holdout;
+            if (outcome == DecisionOutcome.Effective && !observedBaseline)
                 confidence = Math.Min(confidence, EffectiveWithoutControlsMaxConfidence);
 
             if (insufficient)
@@ -648,7 +691,7 @@ public class OutcomeEvaluator
                 rawOutcome = DecisionOutcome.Inconclusive;
                 confidenceBeforeCap = 0f;
                 confounds |= AttributionConfounds.InsufficientData;
-                InsufficientCount++;
+                if (count) InsufficientCount++;
                 confidence = 0f;
                 outcome = DecisionOutcome.Inconclusive;
 
@@ -680,10 +723,10 @@ public class OutcomeEvaluator
             if (cleanliness < _attribution.MinCleanliness) blocks |= NotActionableReason.LowCleanliness;
             if (p.Pre.Count < MinBaselineSamples) blocks |= NotActionableReason.ThinBaseline;
             if (!insufficient && confidence < MinActionableConfidence) blocks |= NotActionableReason.LowConfidence;
-            if (rawOutcome == DecisionOutcome.Effective && !(attributed && attribution.Source == BaselineSource.Controls)) blocks |= NotActionableReason.NoControls;
+            if (rawOutcome == DecisionOutcome.Effective && !observedBaseline) blocks |= NotActionableReason.NoControls;
         }
 
-        Emit(p, new Verdict
+        Emit(p, only, new Verdict
         {
             Outcome = outcome, Effect = effect, DistanceBefore = distanceBefore, DistanceAfter = distanceAfter, ScoreAfter = scoreAfter, Used = used,
             Partial = partial, End = end, Observed = rawObserved, Expected = rawExpected,
@@ -699,7 +742,7 @@ public class OutcomeEvaluator
     static float Diag(in Verdict v, float value) => v.Measurement == MeasurementStatus.Insufficient ? value : float.NaN;
 
     // Builds the verdicts of a decision on its own (one) or of an episode (one for each rule).
-    void Emit(Pending p, in Verdict v)
+    void Emit(Pending p, RuleAgg only, in Verdict v)
     {
         if (!p.IsEpisode)
         {
@@ -718,6 +761,7 @@ public class OutcomeEvaluator
         var first = p.Record;
         foreach (var a in p.Rules)
         {
+            if (only != null && a != only) continue;
             var share = (float)a.Count / p.DecisionCount;
 
             // What keeps this rule's verdict from acting: the verdict's own reasons, a small share of the episode, activations in other Director states than the first.
@@ -757,7 +801,7 @@ public class OutcomeEvaluator
     void EmitInterrupted(Pending p)
     {
         InterruptedCount++;
-        Emit(p, new Verdict
+        Emit(p, null, new Verdict
         {
             Outcome = DecisionOutcome.Inconclusive, End = Math.Max(p.LastTime, _lastSampleTime), Confidence = 0f, Cleanliness = 1f, Simultaneous = 1,
             Confounds = AttributionConfounds.Interrupted, Source = BaselineSource.None, BaselineSamples = p.Pre.Count, Measurement = MeasurementStatus.None,
