@@ -45,6 +45,9 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   that do not inherit old cases, damaged saves, clearing, half-life and number of sessions, the error when the cases of a session look like each other, short sessions put together,
   and the game identical when it is not used. The stub writes JSON with System.Text.Json; the engine uses Newtonsoft, so the format has to be checked there too.
 
+- Level in the flow (`FlowLevelTests.cs`): the values for some levels, its shape, nothing changed while the skill or the difficulty is not known, how much the adjustment need moves,
+  a game with and without it, and the settings of the model in the fingerprint of the saved holdouts.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:

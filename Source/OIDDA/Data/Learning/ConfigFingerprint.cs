@@ -20,6 +20,13 @@ internal static class ConfigFingerprint
         AddMetrics(b, config, null);
         var experience = config.UseExperienceModel && config.ExperienceSettings != null && config.ExperienceSettings.DdaScoreSource == DdaScoreSource.Model;
         Add(b, easyThreshold, difficultThreshold, windowSeconds, adjustmentCooldown, config.UseDDASmoothing, config.UseDDASmoothing ? config.SmoothingSpeed : 0f, experience);
+        if (experience)
+        {
+            // What the score of the model is made of: it decides when a rule fires.
+            var s = config.ExperienceSettings;
+            Add(b, s.GapWeight, s.FrustrationWeight, s.StressWeight, s.BoredomWeight, s.MeasuredWeight, s.UseSkillEstimate, s.FlowLevelWeight);
+            if (s.FlowLevelWeight > 0f) Add(b, s.FlowLevelReference);
+        }
         return Hash(b);
     }
 

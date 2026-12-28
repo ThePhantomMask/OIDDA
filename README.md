@@ -94,6 +94,7 @@ float frustration = ORS.Instance.GetExperience(ExperienceDimension.Frustration);
 Three more options, all off by default:
 
 * **Skill estimate** (`UseSkillEstimate`): how good the player is, apart from how hard the game is now. The game reports the challenges won and lost. See [Docs/SkillEstimate.md](Docs/SkillEstimate.md).
+  With it, `FlowLevelWeight` lets the flow read how high challenge and skill are, not only their difference. See [Docs/ExperienceModel.md](Docs/ExperienceModel.md).
 * **Holdouts** (`UseHoldouts`): now and then a rule is skipped at random, to measure what it really does. See [Docs/AdaptiveLearning.md](Docs/AdaptiveLearning.md#holdouts-skipping-a-rule-at-random).
 * **Saved learning**: the skill and the holdouts can go on from one session to the next. OIDDA gives the game a text and writes no file. See [Docs/SavedLearning.md](Docs/SavedLearning.md).
 

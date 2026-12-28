@@ -58,7 +58,8 @@ No single event, no name, no device. It is still data about how a person plays: 
 A clock that went back adds nothing. If the Difficulty metrics or `SkillScale` changed, the saved skill is on another scale: it is kept as a starting point with confidence 0, and a warning says so.
 
 **Holdouts.** A rule is found by its **name**, not by its place in the list. Its old cases are **discarded, with a warning**, when something that makes them comparable has changed: the rule itself
-(values, limits, operators, conditions, exceptions, context), any metric, the two thresholds, the observation window, the cooldown, the smoothing, or `DdaScoreSource`. So:
+(values, limits, operators, conditions, exceptions, context), any metric, the two thresholds, the observation window, the cooldown, the smoothing, or `DdaScoreSource`; and, when the rules
+read the score of the experience model, the weights of that score, `MeasuredWeight`, `UseSkillEstimate` and the two `FlowLevel` fields. The other settings of the model are not checked. So:
 
 * rules with **no name**, or with the **same name** as another, are measured but not saved (a warning says so);
 * renaming a rule loses its cases. The old name stays in the state, unused, until its sessions are dropped;

@@ -185,6 +185,23 @@ public class PlayerExperienceModel
     }
 
     /// <summary>
+    /// What the flow is multiplied by for the level of the game (0-1): 1 - FlowLevelWeight x skill confidence x max(0, 1 - L / FlowLevelReference), with L the mean of
+    /// Difficulty and of the skill the gap was made with. Exactly 1 with the option off, or while the skill or the difficulty is not known: a low Performance is not a low skill.
+    /// </summary>
+    internal float FlowLevelFactor
+    {
+        get
+        {
+            float weight = Mathf.Saturate(_settings.FlowLevelWeight);
+            if (!(weight > 0f) || !UsesSkill || !_current.IsActive || _current.DifficultyConfidence <= 0f) return 1f;
+
+            float level = _current.Difficulty - _current.ChallengeGap * 0.5f; // (D + skill) / 2, since the gap is D - skill
+            float low = Mathf.Saturate(1f - level / Math.Max(1f, _settings.FlowLevelReference));
+            return 1f - weight * _current.SkillConfidence * low;
+        }
+    }
+
+    /// <summary>
     /// Counts a failure reported by the game. Every report counts, also several in the same frame: they are applied at the next update.
     /// Ignored while the model is off.
     /// </summary>

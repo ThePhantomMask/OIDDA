@@ -209,14 +209,15 @@ public class DirectorManager
 
     /// <summary>
     /// Engagement with the Player Experience Model: target = 100 x flow x (1 - 0.5 x frustration / 100), plus a bonus while the
-    /// intensity is over 70, limited to 0-100; flow = 1 - |gap| / FlowBandWidth. Moves toward the target with the real elapsed time.
+    /// intensity is over 70, limited to 0-100; flow = 1 - |gap| / FlowBandWidth, lower when challenge and skill
+    /// are both low if <see cref="ExperienceSettings.FlowLevelWeight"/> is over 0. Moves toward the target with the real elapsed time.
     /// </summary>
     void UpdateEngagementFromFlow(float deltaTime)
     {
         var settings = Experience.Settings;
         var experience = Experience.Current;
 
-        float flow = Mathf.Saturate(1f - Mathf.Abs(experience.ChallengeGap) / Mathf.Max(1f, settings.FlowBandWidth));
+        float flow = Mathf.Saturate(1f - Mathf.Abs(experience.ChallengeGap) / Mathf.Max(1f, settings.FlowBandWidth)) * Experience.FlowLevelFactor;
         float target = 100f * flow * (1f - 0.5f * Mathf.Saturate(experience.Frustration / 100f));
         if (CurrentIntensity > EngagementActionIntensity) target += settings.EngagementIntensityBonus;
         target = Mathf.Clamp(target, 0f, 100f);

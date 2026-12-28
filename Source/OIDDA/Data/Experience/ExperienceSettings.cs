@@ -48,6 +48,16 @@ public class ExperienceSettings
     [Range(1f, 100f)]
     public float FlowBandWidth = 40f;
 
+    [Tooltip("How much the flow drops when challenge and skill are both low (an easy game for a beginner is balanced, but may be dull). 0: only the gap counts, as before. " +
+             "It works as much as the skill estimate can be trusted, so it needs UseSkillEstimate, reported attempts and a measured Difficulty. " +
+             "With it a player of low skill is seldom in flow, even when enjoying the game.")]
+    [Range(0f, 1f)]
+    public float FlowLevelWeight = 0f;
+
+    [Tooltip("Mean of challenge and skill (0-100) under which the flow starts to drop. Only used with FlowLevelWeight over 0.")]
+    [Range(1f, 100f)]
+    public float FlowLevelReference = 50f;
+
     [Tooltip("IsInFlowState is true only while the frustration is under this value.")]
     [Range(0f, 100f)]
     public float FlowFrustrationLimit = 50f;

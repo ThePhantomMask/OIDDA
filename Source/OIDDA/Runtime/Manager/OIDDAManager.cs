@@ -119,6 +119,7 @@ public class OIDDAManager : Script
                 WarnIfStyleClausesWithoutProfiling(Director.currentConfig);
                 WarnIfExperienceClausesWithoutModel(Director.currentConfig);
                 WarnIfSkillWithoutModel(Director.currentConfig);
+                WarnIfFlowLevelWithoutSkill(Director.currentConfig);
                 if (_currentGlobal) StartLearningState();
             }
         }
@@ -461,7 +462,7 @@ public class OIDDAManager : Script
         var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
         _holdouts.Import(read.Sessions, dropped);
         if (dropped.Count > 0)
-            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing or the observation window " +
+            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing, the observation window or the score of the model " +
                              "have changed since, so the old cases cannot be compared with the new ones.");
 
         if (read.Skill == null) return true;
@@ -951,6 +952,17 @@ public class OIDDAManager : Script
 
         _warnedSkillWithoutModel = true;
         Debug.LogWarning("[OIDDA] UseSkillEstimate is on, but UseExperienceModel is off: the skill is not estimated. Turn UseExperienceModel on in the OIDDA config.");
+    }
+
+    bool _warnedFlowLevel;
+
+    void WarnIfFlowLevelWithoutSkill(OIDDAConfig config)
+    {
+        var settings = config.ExperienceSettings;
+        if (_warnedFlowLevel || settings == null || !(settings.FlowLevelWeight > 0f) || _isUseExperience && settings.UseSkillEstimate) return;
+
+        _warnedFlowLevel = true;
+        Debug.LogWarning("[OIDDA] FlowLevelWeight is over 0, but the skill is not estimated: the flow keeps reading only the gap. Turn UseExperienceModel and UseSkillEstimate on in the OIDDA config.");
     }
 
     #endregion

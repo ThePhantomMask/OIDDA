@@ -140,6 +140,8 @@ An attempt whose outcome was already certain (`P` near 0 or 1) teaches almost no
 G = Difficulty - lerp(Performance, Skill, c)
 ```
 
+`FlowLevelWeight` can also make the flow read how high skill and difficulty are, not only their gap: see [the experience model](ExperienceModel.md).
+
 With no attempts, or no measured difficulty, it is exactly the old gap. `Performance` does not change and still drives the frustration.
 
 | Field | Default | Meaning |

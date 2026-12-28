@@ -161,6 +161,22 @@ target = 100 x flow x (1 - 0.5 x Frustration / 100), + EngagementIntensityBonus 
 
 and moves toward the target with `1 - e^(-dt x EngagementResponseRate)`.
 
+**The level of the game (optional, off by default).** The flow above reads only the difference: a beginner in a very easy level (10 against 10) is as much in flow as an
+expert in a very hard one (90 against 90). `FlowLevelWeight` over 0 lowers it when challenge and skill are **both low**:
+
+```
+L    = (Difficulty + skill) / 2                                  the same skill the gap was made with
+low  = max(0, 1 - L / FlowLevelReference)
+flow = flow x (1 - FlowLevelWeight x SkillConfidence x low)
+```
+
+* It needs `UseSkillEstimate`, reported attempts and a measured Difficulty. Without them nothing changes: a low performance is not a low skill.
+* With weight 0.5, no frustration and a skill known for certain, the engagement goes to 88 at 38/38, 70 at 20/20 (no longer in flow) and 60 at 10/10, instead of 100. **A real estimate is never
+  certain**: with the confidence of 0.77 reached in the tests, 20/20 goes to 77 and is still in flow. Raise the weight for a stronger effect.
+* The DDA hardly notices: in the tests the adjustment need moved by 0.005 at most, only when the game was both low and too easy. It never pushes the challenge over the skill.
+* **A beginner is then seldom fully in flow**, even when enjoying the game. "Low" also depends on how you set the Difficulty metrics. That is why it is off.
+* The idea has some support in studies ([sources](../REFERENCES.md)); the formula and its numbers are chosen by hand, and were tried only on simulations.
+
 **Transitions.** Safety comes before pacing preferences:
 
 | State | With the model |
@@ -264,6 +280,8 @@ the overall score, and the situations of the learner (rule, direction, Director 
 | `FrustrationPerFailure` | 8 | Added by each `ReportFailure`. |
 | `FrustrationPerSuccess` | 5 | Removed by each `ReportSuccess`. |
 | `FlowBandWidth` | 40 | Gap at which the flow (and the engagement target) drops to 0; `IsInFlowState` needs the gap within it. |
+| `FlowLevelWeight` | 0 | How much the flow drops when challenge and skill are both low. 0: only the gap counts. |
+| `FlowLevelReference` | 50 | Mean of challenge and skill under which it starts to drop. |
 | `FlowFrustrationLimit` | 50 | `IsInFlowState` needs the frustration under this. |
 | `EngagementIntensityBonus` | 15 | Added to the engagement target while the intensity is over 70. |
 | `EngagementResponseRate` | 1 | Speed of the engagement toward its target, per second. |

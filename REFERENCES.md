@@ -1,6 +1,6 @@
 # References
 
-Where the formulas of the **skill estimate**, the **holdouts** and the **saved sessions** come from. "Heuristic" means that we chose it by hand, with no study behind it.
+Where the formulas of the **skill estimate**, the **level in the flow**, the **holdouts** and the **saved sessions** come from. "Heuristic" means that we chose it by hand, with no study behind it.
 The formulas that were in OIDDA before (metrics, Director, experience model, profiling, attribution, adaptive learning) are not covered here.
 
 A source here says where the *method* comes from. It does not say that the method makes a game better: nobody has tested OIDDA on players.
@@ -9,6 +9,7 @@ A source here says where the *method* comes from. It does not say that the metho
 
 * **Read**: the passage with the formula was read in the text of the paper.
 * **Record only**: the title, authors, journal and pages were confirmed in a catalogue or an abstract. The full text was not read.
+* **Abstract only**: known from extracts of the abstract. We tried to open the paper and could not.
 * **Second hand**: known only from other works that describe it.
 
 ## Skill estimate (`SkillEstimator.cs`)
@@ -22,6 +23,14 @@ A source here says where the *method* comes from. It does not say that the metho
 | `confidence = 1 - u / u0` | Heuristic. |
 | Gap `= Difficulty - lerp(Performance, Skill, confidence)` | Heuristic. |
 | Scale 15, initial uncertainty 25, growth 3 a minute and 5 a day | Heuristic. |
+
+## Level in the flow (`PlayerExperienceModel.FlowLevelFactor`)
+
+| Formula | Source |
+| --- | --- |
+| The idea: with the same balance, more flow when challenge and skill are both high | Board gamers [13]. Another study [14] uses challenge, skill and their absolute difference as separate predictors of the experience. Both are about challenge and skill as the person *perceives* them, not as a game measures them. |
+| `flow x (1 - weight x confidence x max(0, 1 - L / reference))` | Heuristic. Neither study gives this formula. |
+| Reference 50, suggested weight 0.5 | Heuristic. |
 
 ## Holdouts (`HoldoutExperiment.cs`)
 
@@ -59,3 +68,5 @@ A source here says where the *method* comes from. It does not say that the metho
 10. L. Kish, *Survey Sampling*, 1965. **Second hand**: a book we did not consult; works that cite it credit it with the effective sample size of weighted samples.
 11. T. F. Chan, G. H. Golub, R. J. LeVeque, *Updating formulae and a pairwise algorithm for computing sample variances*, Stanford report STAN-CS-79-773, 1979. **Record only**.
 12. *The FNV Non-Cryptographic Hash Algorithm*, [RFC 9923](https://www.rfc-editor.org/rfc/rfc9923), 2026 (Informational, not endorsed by the IETF). **Record only**; the two constants match those given by several other sources.
+13. Wojtasinski, Tuznik, Jankowski, Cudo, *Analyzing skill-challenge interaction and flow state: Insights from response surface analysis among board gamers*, Journal of Happiness Studies 26(3), 2025. [doi:10.1007/s10902-024-00846-4](https://doi.org/10.1007/s10902-024-00846-4). **Abstract only**.
+14. G. B. Moneta, M. Csikszentmihalyi, *The effect of perceived challenges and skills on the quality of subjective experience*, Journal of Personality 64, 275-310, 1996. **Abstract only**.
