@@ -11,19 +11,23 @@ A play session is short: often too short to know the [skill](SkillEstimate.md) o
 | --- | --- |
 | `string ExportLearningState()` | The state as JSON (written with `FlaxEngine.Json.JsonSerializer`). **Null** when there is nothing to export from (no manager, or the level is already unloaded): keep the old save. |
 | `bool ImportLearningState(string)` | Goes on from a state. It **replaces** the skill and the holdouts of the level being played, so call it at the start. True when the state was read. |
+| `ExportLearningState(secret)`, `ImportLearningState(state, secret)` | The same, encrypted. See [Encryption](#encryption). |
 | `ClearLearningState()` | Forgets everything learned about the player: skill, holdouts, saved sessions, and also the adaptive learning, the play style and the experience model. The save is yours: overwrite it or delete it. |
 
 ```csharp
 // In a script of every level. SaveGame stands for your own save system.
+// Write your own: long, random, and never changed, or the old saves cannot be read.
+static string Secret => "<your own long random text>" + SaveGame.Current.ProfileId;
+
 public override void OnStart()
 {
-    ORS.Instance.ImportLearningState(SaveGame.Current.OiddaState);   // null or empty is fine: a player with no save
+    ORS.Instance.ImportLearningState(SaveGame.Current.OiddaState, Secret);   // null or empty is fine: a player with no save
 }
 
 // Before unloading the level, before quitting, and at your autosaves.
 public void SaveOidda()
 {
-    string state = ORS.Instance.ExportLearningState();
+    string state = ORS.Instance.ExportLearningState(Secret);
     if (state != null) SaveGame.Current.OiddaState = state;
 }
 
@@ -51,6 +55,20 @@ public void NewGame()
 No single event, no name, no device. It is still data about how a person plays: treat it like the rest of the save.
 
 **Not saved:** the strength and the trust that the adaptive learning gave to the rules, its verdicts, the controls, the decision log, the play style, and the six dimensions of the experience model. They start over with the level.
+
+## Encryption
+
+With a secret, the state is encrypted (AES-256) and signed (HMAC-SHA256): without the secret it cannot be read, and if even one bit was changed it is refused. The two methods without a
+secret still write and read plain JSON, useful while you develop.
+
+* **The secret is yours**, at least 16 characters, long and random. OIDDA has none of its own: this code is public, so it would protect nothing. Do not put it in a public repository.
+* **Do not change it**: the saves made before can no longer be read, and OIDDA starts from zero.
+* With the id of the player profile in the secret, the save of one profile does not work in another.
+* `ImportLearningState(state, secret)` refuses a state that is **not** encrypted, or anyone could get around it by writing plain JSON. If you already have plain saves, import them once with the
+  method without a secret, then export with it.
+* **What it does not do.** The secret is inside your game, and who takes the game apart can find it. It stops reading and editing a save, not a determined attacker. It does not stop
+  a player from putting back an older save of their own either.
+* It covers only the text of OIDDA, not the rest of your save.
 
 ## When it is read again
 
@@ -130,4 +148,4 @@ The skill after six sessions of 15 attempts, one day apart: 4.0 points of mean e
 * The effect is about this player. It says nothing about the others.
 * Any change to a metric or a threshold starts every rule from zero. Settle the config first, then collect.
 * The clock is that of the device: a player who moves it forward makes the old data fade.
-* The text is not signed or encrypted: a player can edit a save. What can be read but was invented is believed.
+* Without a secret the text is plain: a player can edit it, and what can be read but was invented is believed. See [Encryption](#encryption).

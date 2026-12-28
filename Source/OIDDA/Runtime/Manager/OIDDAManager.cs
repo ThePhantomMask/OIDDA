@@ -488,6 +488,7 @@ public class OIDDAManager : Script
     {
         if (string.IsNullOrEmpty(state)) return null;
         var read = LearningState.FromJson(state, out var error);
+        if (LearningCipher.IsEncrypted(state)) error = "it is encrypted: pass the secret to ImportLearningState";
         if (read == null) Debug.LogWarning($"[OIDDA] Saved learning: the state was not used, because {error}. OIDDA starts from zero.");
         return read;
     }

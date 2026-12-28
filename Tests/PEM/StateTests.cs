@@ -172,6 +172,37 @@ static partial class PemTests
             Check("STATE E3 no save yet: nothing to read, and no warning", !a && !b && Debug.Lines.Count == before);
         }
 
+        // ---- Encryption.
+        {
+            const string secret = "a long random secret 7F2k"; const string otherSecret = "a long random secret 7F2K";
+            LearningSession.Renew(); var w = Player(2, 0.5f, new[] { -0.15f, 0f }).Start(); w.Manager.ImportLearningState(save);
+            var ors = ORS.Instance; string a = ors.ExportLearningState(secret), b = ors.ExportLearningState(secret), plain = ors.ExportLearningState();
+            Check("STATE J1 encrypted: nothing of it can be read, and it is different every time", a != b && !a.Contains("Rule") && !Text(a).Contains("Rule") && !Text(a).Contains("Skill"));
+            string Text(string t) => System.Text.Encoding.Latin1.GetString(Convert.FromBase64String(t.Substring(LearningCipher.Header.Length)));
+            w.Manager.ClearLearningState();
+            Check("STATE J2 imported with the same secret: the same state", ors.ImportLearningState(a, secret) && Show(w.Effects) == effects && ors.ExportLearningState() == plain);
+
+            bool Refused(Func<bool> import, string warning) { w.Manager.ImportLearningState(save); Debug.Lines.Clear(); return !import() && w.Effects.Count == 0 && Debug.Lines.Count(l => l.Contains(warning)) == 1 && Debug.Lines.Count == 1; }
+            Check("STATE J3 another secret, a state not encrypted: refused, from zero, one warning", Refused(() => ors.ImportLearningState(a, otherSecret), "another secret") && Refused(() => ors.ImportLearningState(plain, secret), "not encrypted"));
+            Check("STATE J4 encrypted, but imported without the secret: refused, and the warning says why", Refused(() => ors.ImportLearningState(a), "it is encrypted"));
+            Check("STATE J5 a secret that is missing or too short: an error, and null so that the save is not overwritten", Refused(() => ors.ImportLearningState(a, "short"), "at least 16") && ors.ExportLearningState("short") == null && ors.ExportLearningState(null) == null);
+            Debug.Lines.Clear(); Check("STATE J6 no save yet: no warning", !ors.ImportLearningState(null, secret) && !ors.ImportLearningState("", secret) && Debug.Lines.Count == 0);
+
+            // Every byte, one at a time: the whole state is protected.
+            var data = Convert.FromBase64String(a.Substring(LearningCipher.Header.Length)); int accepted = 0, thrown = 0; var r = new Random(9);
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] ^= (byte)(1 << r.Next(8));
+                try { if (LearningCipher.Decrypt(LearningCipher.Header + Convert.ToBase64String(data), secret) != null) accepted++; } catch { thrown++; }
+                data = Convert.FromBase64String(a.Substring(LearningCipher.Header.Length));
+            }
+            for (int i = 0; i < 1000; i++) try { if (LearningCipher.Decrypt(a.Substring(0, r.Next(a.Length)), secret) != null) accepted++; } catch { thrown++; }
+            Check($"STATE J7 one bit changed in each of the {data.Length} bytes, and 1000 cuts: all refused, no exception", accepted == 0 && thrown == 0, $"{accepted} {thrown}");
+
+            var time = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < 200; i++) LearningCipher.Decrypt(LearningCipher.Encrypt(plain, secret), secret);
+            Console.WriteLine($"     encrypting and decrypting {plain.Length} characters: {time.Elapsed.TotalMilliseconds / 200:F2} ms; encrypted {a.Length} characters");
+        }
+
         // ---- Clearing.
         {
             LearningSession.Renew(); var id = LearningSession.Id;

@@ -42,7 +42,7 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   the option off or with probability 0.
 
 - Saved learning (`StateTests.cs`): export and import give the same state, levels of one run are one session, real time and the uncertainty, changed rules, metrics, thresholds and window
-  that do not inherit old cases, damaged saves, clearing, half-life and number of sessions, the error when the cases of a session look like each other, short sessions put together,
+  that do not inherit old cases, damaged saves, encryption, clearing, half-life and number of sessions, the error when the cases of a session look like each other, short sessions put together,
   and the game identical when it is not used. The stub writes JSON with System.Text.Json; the engine uses Newtonsoft, so the format has to be checked there too.
 
 - Level in the flow (`FlowLevelTests.cs`): the values for some levels, its shape, nothing changed while the skill or the difficulty is not known, how much the adjustment need moves,

@@ -52,6 +52,7 @@ A source here says where the *method* comes from. It does not say that the metho
 | `n' = (sum w)^2 / sum w^2` | Effective sample size of Kish [10]. |
 | Putting two means and variances together | Chan, Golub and LeVeque [11]. |
 | Half-life of the sessions, 30 days, 20 sessions, enough cases counted after the age weight | Heuristic. |
+| Encryption of a state: AES-256-CBC, then HMAC-SHA256, keys from HKDF-SHA256 | Standard algorithms, in the implementation of .NET. Their specifications were not consulted. |
 | Fingerprint of the config | FNV-1a, 64 bits [12]. Not cryptographic. |
 
 ## Sources

@@ -109,6 +109,10 @@ public abstract class ORSAgent
 
     public virtual bool ImportLearningState(string state) => false;
 
+    public virtual string ExportLearningState(string secret) => null;
+
+    public virtual bool ImportLearningState(string state, string secret) => false;
+
     public virtual void ClearLearningState() { }
     #endregion
 }
@@ -495,6 +499,43 @@ public class ORS : ORSAgent
         var valid = OIDDAManager.ReadLearningState(state) != null;
         LearningSession.Pending = valid ? state : null;
         return valid;
+    }
+
+    /// <summary>
+    /// <see cref="ExportLearningState()"/>, encrypted: it cannot be read, nor changed without being refused, by who does not have the secret.
+    /// </summary>
+    /// <param name="secret">At least 16 characters, long and random, always the same. It is inside your game, so who takes the game apart can find it.
+    /// Add the id of the player profile to it, and the save of a profile does not work in another.</param>
+    /// <returns>The encrypted state. Null when there is nothing to export or the secret is too short: then keep the save as it is.</returns>
+    public override string ExportLearningState(string secret)
+    {
+        if (!CheckSecret(secret)) return null;
+        var state = ExportLearningState();
+        return state == null ? null : LearningCipher.Encrypt(state, secret);
+    }
+
+    /// <summary>
+    /// <see cref="ImportLearningState(string)"/> of a state encrypted by <see cref="ExportLearningState(string)"/>. One that is not encrypted, was changed, or has another secret
+    /// is refused: OIDDA starts from zero, with a warning.
+    /// </summary>
+    public override bool ImportLearningState(string state, string secret)
+    {
+        if (string.IsNullOrEmpty(state)) return ImportLearningState(null);
+
+        string plain = null;
+        if (CheckSecret(secret))
+        {
+            plain = LearningCipher.Decrypt(state, secret);
+            if (plain == null) Debug.LogWarning("[OIDDA] Saved learning: the state was not used, because it is not encrypted, was changed, or has another secret. OIDDA starts from zero.");
+        }
+        return ImportLearningState(plain);
+    }
+
+    static bool CheckSecret(string secret)
+    {
+        if (LearningCipher.IsValidSecret(secret)) return true;
+        Debug.LogError($"[OIDDA] Saved learning: the secret must have at least {LearningCipher.MinSecretLength} characters. Nothing was exported or imported.");
+        return false;
     }
 
     /// <summary>
