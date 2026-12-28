@@ -116,9 +116,18 @@ public enum StyleClauseMode
     IsStyle,
     /// <summary> The style is known not to count as the player's. </summary>
     IsNotStyle,
-    /// <summary> The style score is at least <see cref="StyleClause.Value"/>. </summary>
+    /// <summary>
+    /// The style score (0-1) is greater than or equal to <see cref="StyleClause.Value"/> (score >= Value).
+    /// Example: with Value 0.6 it is true at 0.6 and at 0.8, false at 0.59.
+    /// Always false while the style is not known: profiling off, or confidence under <see cref="StyleClause.MinConfidence"/>.
+    /// </summary>
     ScoreAtLeast,
-    /// <summary> The style score is at most <see cref="StyleClause.Value"/>. </summary>
+    /// <summary>
+    /// The style score (0-1) is less than or equal to <see cref="StyleClause.Value"/> (score &lt;= Value).
+    /// Example: with Value 0.3 it is true at 0.3 and at 0.1, false at 0.31.
+    /// Always false while the style is not known: profiling off, or confidence under <see cref="StyleClause.MinConfidence"/>.
+    /// With MinConfidence 0 a style with no data yet counts as known, with score 0: keep it over 0 here.
+    /// </summary>
     ScoreAtMost
 }
 
@@ -161,9 +170,18 @@ public class StyleClause
 /// </summary>
 public enum ExperienceClauseMode
 {
-    /// <summary> The dimension is at least <see cref="ExperienceClause.Value"/>. </summary>
+    /// <summary>
+    /// The dimension (0-100) is greater than or equal to <see cref="ExperienceClause.Value"/> (dimension >= Value).
+    /// Example: Frustration with Value 60 is true at 60 and at 85, false at 59.
+    /// Always false while the dimension is not known: model off, no data (confidence 0), or confidence under <see cref="ExperienceClause.MinConfidence"/>.
+    /// </summary>
     AtLeast,
-    /// <summary> The dimension is at most <see cref="ExperienceClause.Value"/>. </summary>
+    /// <summary>
+    /// The dimension (0-100) is less than or equal to <see cref="ExperienceClause.Value"/> (dimension &lt;= Value).
+    /// Example: Engagement with Value 30 is true at 30 and at 10, false at 31.
+    /// Always false while the dimension is not known: model off, no data (confidence 0), or confidence under <see cref="ExperienceClause.MinConfidence"/>.
+    /// An unknown dimension is not a low one.
+    /// </summary>
     AtMost
 }
 
