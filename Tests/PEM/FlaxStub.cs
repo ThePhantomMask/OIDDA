@@ -4,6 +4,18 @@ using System.Collections.Generic;
 
 namespace FlaxEditor.Content.Settings { public class GameSettings { public string CompanyName = "C", ProductName = "P"; public static GameSettings Load() => new(); } }
 
+namespace FlaxEngine.Json
+{
+    // The engine uses Newtonsoft: public fields, invariant numbers, an exception for a text that cannot be read, null for an empty one.
+    public static class JsonSerializer
+    {
+        static readonly System.Text.Json.JsonSerializerOptions O = new() { IncludeFields = true, IgnoreReadOnlyProperties = true, WriteIndented = true,
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+        public static string Serialize(object obj, bool isManagedOnly = false) => System.Text.Json.JsonSerializer.Serialize(obj, obj.GetType(), O);
+        public static T Deserialize<T>(string json) => string.IsNullOrEmpty(json) ? default : System.Text.Json.JsonSerializer.Deserialize<T>(json, O);
+    }
+}
+
 namespace FlaxEngine.Utilities { public static class RandomUtil { public static Random Random = new(1); } public static class RandomExt { public static float NextFloat(this Random r) => (float)r.NextDouble(); } }
 
 namespace FlaxEngine
@@ -55,13 +67,14 @@ namespace FlaxEngine
         public void ResetValues() { }
         public object GetValue(string n) => Values.TryGetValue(n, out var v) ? v : null;
         public T GetValue<T>(string n) => Values.TryGetValue(n, out var v) && v is T t ? t : default;
-        public void SetValue(string n, object v) => Values[n] = v;
+        // The engine has no Vector type of its own: what goes in as a Vector3 comes out as a Float3 (Variant.h, MUtils.cpp).
+        public void SetValue(string n, object v) => Values[n] = v switch { Vector2 a => (Float2)a, Vector3 b => (Float3)b, Vector4 c => (Float4)c, _ => v };
     }
     public class SettingsBase { }
     public class Actor : Object { public string Name = "A"; }
-    public class Scene : Actor { public bool HasTag(Tag t) => false; public T FindScript<T>() where T : Script => null; }
-    public struct Tag { }
-    public static class Tags { public static Tag Get(string s) => default; }
+    public class Scene : Actor { public string SceneTag; public Script Found; public bool HasTag(Tag t) => SceneTag != null && SceneTag == t.Name; public T FindScript<T>() where T : Script => Found as T; }
+    public struct Tag { public string Name; }
+    public static class Tags { public static Tag Get(string s) => new Tag { Name = s }; }
     public class Script : Object
     {
         public virtual void OnStart() { } public virtual void OnEnable() { } public virtual void OnDisable() { }
@@ -69,7 +82,7 @@ namespace FlaxEngine
     }
     public static class Level
     {
-        public static event Action<Scene, Guid> SceneLoaded;
+        public static event Action<Scene, Guid> SceneLoaded, SceneUnloaded;
         public static T[] GetScripts<T>(Actor a) where T : Script => Array.Empty<T>();
     }
     public static class Engine { public static JsonAsset GetCustomSettings(string k) => null; }
@@ -141,7 +154,45 @@ namespace FlaxEngine
         public static Vector4 Min(Vector4 a, Vector4 b) => new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Min(a.Z, b.Z), Math.Min(a.W, b.W));
         public static Vector4 Max(Vector4 a, Vector4 b) => new(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y), Math.Max(a.Z, b.Z), Math.Max(a.W, b.W));
     }
-    public struct Float3 { public float X, Y, Z; public float Length => MathF.Sqrt(X * X + Y * Y + Z * Z); }
+    public struct Float3
+    {
+        public float X, Y, Z; public Float3(float x, float y, float z) { X = x; Y = y; Z = z; }
+        public float Length => MathF.Sqrt(X * X + Y * Y + Z * Z);
+        public static implicit operator Float3(Vector3 v) => new(v.X, v.Y, v.Z); public static implicit operator Vector3(Float3 v) => new(v.X, v.Y, v.Z);
+    }
+    public struct Float2
+    {
+        public float X, Y; public Float2(float x, float y) { X = x; Y = y; }
+        public float Length => (float)Math.Sqrt(X * X + Y * Y);
+        public static implicit operator Float2(Vector2 v) => new((float)v.X, (float)v.Y); public static implicit operator Vector2(Float2 v) => new((float)v.X, (float)v.Y);
+    }
+    public struct Double2
+    {
+        public double X, Y; public Double2(double x, double y) { X = x; Y = y; }
+        public double Length => (double)Math.Sqrt(X * X + Y * Y);
+        public static implicit operator Double2(Vector2 v) => new(v.X, v.Y); public static implicit operator Vector2(Double2 v) => new((float)v.X, (float)v.Y);
+        public static implicit operator Float2(Double2 v) => new((float)v.X, (float)v.Y); public static implicit operator Double2(Float2 v) => new(v.X, v.Y);
+    }
+    public struct Double3
+    {
+        public double X, Y, Z; public Double3(double x, double y, double z) { X = x; Y = y; Z = z; }
+        public double Length => (double)Math.Sqrt(X * X + Y * Y + Z * Z);
+        public static implicit operator Double3(Vector3 v) => new(v.X, v.Y, v.Z); public static implicit operator Vector3(Double3 v) => new((float)v.X, (float)v.Y, (float)v.Z);
+        public static implicit operator Float3(Double3 v) => new((float)v.X, (float)v.Y, (float)v.Z); public static implicit operator Double3(Float3 v) => new(v.X, v.Y, v.Z);
+    }
+    public struct Float4
+    {
+        public float X, Y, Z, W; public Float4(float x, float y, float z, float w) { X = x; Y = y; Z = z; W = w; }
+        public float Length => (float)Math.Sqrt(X * X + Y * Y + Z * Z + W * W);
+        public static implicit operator Float4(Vector4 v) => new((float)v.X, (float)v.Y, (float)v.Z, (float)v.W); public static implicit operator Vector4(Float4 v) => new((float)v.X, (float)v.Y, (float)v.Z, (float)v.W);
+    }
+    public struct Double4
+    {
+        public double X, Y, Z, W; public Double4(double x, double y, double z, double w) { X = x; Y = y; Z = z; W = w; }
+        public double Length => (double)Math.Sqrt(X * X + Y * Y + Z * Z + W * W);
+        public static implicit operator Double4(Vector4 v) => new(v.X, v.Y, v.Z, v.W); public static implicit operator Vector4(Double4 v) => new((float)v.X, (float)v.Y, (float)v.Z, (float)v.W);
+        public static implicit operator Float4(Double4 v) => new((float)v.X, (float)v.Y, (float)v.Z, (float)v.W); public static implicit operator Double4(Float4 v) => new(v.X, v.Y, v.Z, v.W);
+    }
     public struct Quaternion
     {
         public float X, Y, Z, W; public Quaternion(float x, float y, float z, float w) { X = x; Y = y; Z = z; W = w; }

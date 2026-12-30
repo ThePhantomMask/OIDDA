@@ -100,7 +100,7 @@ public class ConditionClause
 
     public bool Evaluate(Dictionary<string, object> metrics)
     {
-        if (!metrics.TryGetValue(MetricName, out var rawValue)) return false;
+        if (string.IsNullOrEmpty(MetricName) || !metrics.TryGetValue(MetricName, out var rawValue)) return false;
 
         var metricValue = GameplayValue.ConvertObject(rawValue);
         return GameplayValueOperations.Compare(metricValue, CompareValue, Operator);
@@ -116,9 +116,18 @@ public enum StyleClauseMode
     IsStyle,
     /// <summary> The style is known not to count as the player's. </summary>
     IsNotStyle,
-    /// <summary> The style score is at least <see cref="StyleClause.Value"/>. </summary>
+    /// <summary>
+    /// The style score (0-1) is greater than or equal to <see cref="StyleClause.Value"/> (score >= Value).
+    /// Example: with Value 0.6 it is true at 0.6 and at 0.8, false at 0.59.
+    /// Always false while the style is not known: profiling off, or confidence under <see cref="StyleClause.MinConfidence"/>.
+    /// </summary>
     ScoreAtLeast,
-    /// <summary> The style score is at most <see cref="StyleClause.Value"/>. </summary>
+    /// <summary>
+    /// The style score (0-1) is less than or equal to <see cref="StyleClause.Value"/> (score &lt;= Value).
+    /// Example: with Value 0.3 it is true at 0.3 and at 0.1, false at 0.31.
+    /// Always false while the style is not known: profiling off, or confidence under <see cref="StyleClause.MinConfidence"/>.
+    /// With MinConfidence 0 a style with no data yet counts as known, with score 0: keep it over 0 here.
+    /// </summary>
     ScoreAtMost
 }
 
@@ -161,9 +170,18 @@ public class StyleClause
 /// </summary>
 public enum ExperienceClauseMode
 {
-    /// <summary> The dimension is at least <see cref="ExperienceClause.Value"/>. </summary>
+    /// <summary>
+    /// The dimension (0-100) is greater than or equal to <see cref="ExperienceClause.Value"/> (dimension >= Value).
+    /// Example: Frustration with Value 60 is true at 60 and at 85, false at 59.
+    /// Always false while the dimension is not known: model off, no data (confidence 0), or confidence under <see cref="ExperienceClause.MinConfidence"/>.
+    /// </summary>
     AtLeast,
-    /// <summary> The dimension is at most <see cref="ExperienceClause.Value"/>. </summary>
+    /// <summary>
+    /// The dimension (0-100) is less than or equal to <see cref="ExperienceClause.Value"/> (dimension &lt;= Value).
+    /// Example: Engagement with Value 30 is true at 30 and at 10, false at 31.
+    /// Always false while the dimension is not known: model off, no data (confidence 0), or confidence under <see cref="ExperienceClause.MinConfidence"/>.
+    /// An unknown dimension is not a low one.
+    /// </summary>
     AtMost
 }
 
@@ -310,14 +328,40 @@ public class RuleValue
     /// <param name="strength">How far the rule moves the value, as a multiple of normal (1 = as the rule says).</param>
     public void ApplyToGlobals(float strength = 1f)
     {
-        var currentValue = GameplayValue.ConvertObject(ORS.Instance.QuickReceiver<object>(TargetGlobal));
-        var newValue = GameplayValueOperations.Apply(currentValue, Value, Operator);
-        if (strength != 1f) newValue = StrengthScaler.Scale(currentValue, newValue, strength);
-        newValue = ClampResult(newValue);
-
         // Internal write: must not trigger a new analysis while rules are being applied.
-        ORS.Instance.WriteValue(TargetGlobal, newValue.Value);
+        if (!string.IsNullOrEmpty(TargetGlobal) && TryRead(ORS.Instance.QuickReceiver<object>(TargetGlobal), out var from) && TryChange(from, strength, out var to))
+            ORS.Instance.WriteValue(TargetGlobal, to.Value);
     }
+
+    /// <summary> The value of the variable, as this rule value can use it. False, with a warning, when it cannot. </summary>
+    internal bool TryRead(object raw, out GameplayValue current)
+    {
+        if (!GameplayValue.TryConvert(raw, Value.Type, out current))
+            WarnOnce(TargetGlobal, raw == null ? "it has no value, or it does not exist" : $"its type ({raw.GetType().Name}) is not supported");
+        else if (Operator != AdjustmentOperator.Toggle && current.Type != Value.Type)
+            WarnOnce(TargetGlobal, $"it is {current.Type}, but the value of the rule is {Value.Type}");
+        else return true;
+        return false;
+    }
+
+    /// <summary> Where this rule value moves the variable to. False when it would stay as it is (already at its limit, for example). </summary>
+    internal bool TryChange(in GameplayValue from, float strength, out GameplayValue to)
+    {
+        to = GameplayValueOperations.Apply(from, Value, Operator);
+        if (strength != 1f) to = StrengthScaler.Scale(from, to, strength);
+        to = ClampResult(to);
+        return !Equals(from.Value, to.Value);
+    }
+
+    static readonly HashSet<string> _warned = new();
+
+    // A rule that cannot act is asked again at every analysis: the reason is said once.
+    static void WarnOnce(string variable, string reason)
+    {
+        if (_warned.Add(variable + "|" + reason)) Debug.LogWarning($"[OIDDA] The variable '{variable}' was not changed: {reason}.");
+    }
+
+    internal static void ForgetWarnings() => _warned.Clear();
 }
 
 public readonly struct DifficultyContext

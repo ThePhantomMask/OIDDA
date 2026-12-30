@@ -38,7 +38,7 @@ public class OIDDAConfig
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director")]
     public bool UseDirector = true;
-    [EditorOrder(2), EditorDisplay("Config")]
+    [EditorOrder(2), EditorDisplay("Config"), Range(0, 1), Tooltip("Share of a change done in one second, when the smoothing is on. 0: nothing changes. 1: all at once.")]
     public float SmoothingSpeed = 0.1f;
     /// <summary>
     /// Turns on player profiling (play styles with score and confidence). Off by default: nothing changes without it.
@@ -53,7 +53,8 @@ public class OIDDAConfig
     [EditorDisplay("Profiling")]
     public PlayerProfilerSettings ProfileSettings = new();
     /// <summary>
-    /// Turns on adaptive learning. For now it only keeps a log of the DDA decisions (read it with the ORS); it changes nothing in the game.
+    /// Turns on adaptive learning. It logs the DDA decisions and judges their outcome (read them with the ORS). It changes the rules only with
+    /// <c>LearningSettings.ApplyLearning</c>, and skips some at random only with <c>LearningSettings.UseHoldouts</c>.
     /// Off by default: nothing runs and nothing changes without it.
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Learning")]
@@ -64,11 +65,11 @@ public class OIDDAConfig
     /// Turns on the Player Experience Model: six separate dimensions (Difficulty, Performance, Stress, Engagement, Fatigue, Frustration)
     /// read with the ORS. With the Director on it changes the pacing: the stress follows the challenge gap, the engagement follows the flow,
     /// the frustration can send the Director to Relax, block Peak and new encounters, and <c>IsInFlowState</c> uses the PEM definition
-    /// (engagement, frustration and challenge gap). The DDA rules still use the overall score. Off by default: nothing runs and nothing changes without it.
+    /// (engagement, frustration and challenge gap). The DDA rules read what <c>ExperienceSettings.DdaScoreSource</c> says. Off by default: nothing runs and nothing changes without it.
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Experience")]
     [Tooltip("Turns on the Player Experience Model (six dimensions read with the ORS). With the Director on it changes stress, engagement, flow, " +
-             "pacing transitions and encounters through the frustration and the challenge gap. The DDA rules still use the overall score. Off by default.")]
+             "pacing transitions and encounters through the frustration and the challenge gap. The DDA rules read the score chosen by DdaScoreSource. Off by default.")]
     public bool UseExperienceModel = false;
     [EditorDisplay("Experience")]
     public ExperienceSettings ExperienceSettings = new();

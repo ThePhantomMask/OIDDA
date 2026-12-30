@@ -71,10 +71,28 @@ EnemyPos *= Vector3.One;
 ORS.Instance.QuickSender("Enemy Pos", EnemyPos);
 
 // Static Disconnection:
-ORS.Instance.DisconnectORSAgent("Difficulty Level");
-// Dynamic Disconnection:
 ORS.Instance.DisconnectORSAgent();
+// Dynamic Disconnection:
+ORS.Instance.DisconnectORSAgent(ORSType.ReceiverSender);
 ```
+
+## Scenes
+Each level has one `OIDDAManager`, with the variables and the config of its scene.
+
+* A scene **without** an `OIDDAManager` loaded on top of a level (a piece of it, the UI) changes nothing: the level goes on.
+* A scene **with** its own `OIDDAManager` loaded on top takes its place: the ORS talks to the new one, and the level below waits. It goes on when the scene on top is unloaded.
+* When a level is unloaded, its variables go back to their default values. With `GlobalType` = `Single` every scene shares the same variables, so this also resets those of a scene that is still loaded.
+
+## Variables and smoothing
+* A vector can be read and sent as `Vector`, `Float` or `Double` (`Vector3`, `Float3`, `Double3`): the variable keeps the type it has in the `GameplayGlobals`.
+* A rule on a variable of any other unknown type leaves it as it is, with a warning.
+* With the smoothing on, a rule reaches its value a little at a time: `SmoothingSpeed` (0 to 1) is the share of the change done in one second. Rules that act together on one variable add up.
+  A rule that acts again before the end starts from the value of that moment: what was left of the earlier change is not done.
+* A variable is moved by one system at a time. If the DDA and the Director both act on it, the last one that acted wins.
+* A DDA rule that has nothing to change (its variable is already at `MinValue` or `MaxValue`, is of another type, or does not exist) has not fired: no decision, no cooldown, no holdout, and nothing to learn from.
+  A Director rule keeps holding its variable at the limit.
+* `Divide`, `Toggle` and `Append` act only with `IgnoreScoreFilter` on, or in the values of an exception: otherwise OIDDA says so in the log.
+* A metric, a condition or a rule value with no name is left out, with a warning.
 
 # Player Experience Model
 Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate
@@ -89,6 +107,24 @@ ORS.Instance.ReportSuccess("checkpoint");
 var experience = ORS.Instance.Experience;           // six dimensions, the challenge gap and their confidence
 float frustration = ORS.Instance.GetExperience(ExperienceDimension.Frustration);
 ```
+
+# Measuring instead of guessing
+Three more options, all off by default:
+
+* **Skill estimate** (`UseSkillEstimate`): how good the player is, apart from how hard the game is now. The game reports the challenges won and lost. See [Docs/SkillEstimate.md](Docs/SkillEstimate.md).
+  With it, `FlowLevelWeight` lets the flow read how high challenge and skill are, not only their difference. See [Docs/ExperienceModel.md](Docs/ExperienceModel.md).
+* **Holdouts** (`UseHoldouts`): now and then a rule is skipped at random, to measure what it really does. See [Docs/AdaptiveLearning.md](Docs/AdaptiveLearning.md#holdouts-skipping-a-rule-at-random).
+* **Saved learning**: the skill and the holdouts can go on from one session to the next. OIDDA gives the game a text, encrypted if you want, and writes no file. See [Docs/SavedLearning.md](Docs/SavedLearning.md).
+
+```csharp
+ORS.Instance.BeginAttempt("boss");                               // a challenge starts ...
+ORS.Instance.EndAttempt("boss", playerWon);                      // ... and is won or lost
+string state = ORS.Instance.ExportLearningState(secret);         // before unloading the level; null: nothing to save
+ORS.Instance.ImportLearningState(state, secret);                 // at the start of the next one
+ORS.Instance.ClearLearningState();                               // new game, or another player
+```
+
+They were tested on simulations, not on players. The sources of the formulas, and which ones are only heuristics, are in [REFERENCES.md](REFERENCES.md).
 
 Other documents: [Player profiling](Docs/PlayerProfiling.md), [Adaptive learning](Docs/AdaptiveLearning.md).
 

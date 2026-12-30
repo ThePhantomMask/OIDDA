@@ -8,6 +8,8 @@
     <LangVersion>latest</LangVersion>
     <NoWarn>CS0067;CS0414;CS0169;CS0649;CS1591;CS0108;CS8981</NoWarn>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- The traces of master are written with a decimal point: without this they fail on a system with another culture (for example Italian). -->
+    <InvariantGlobalization>true</InvariantGlobalization>
     <!-- The repository root; pass -p:SrcRoot=... to test another checkout (for example master, to write its traces). -->
     <SrcRoot Condition="'$(SrcRoot)'==''">$(MSBuildThisFileDirectory)../../</SrcRoot>
     <!-- PEM: build the tests. Pass -p:DefineConstants= to build only the scripted game (for a tree without PEM). -->

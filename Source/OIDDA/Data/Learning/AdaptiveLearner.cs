@@ -360,7 +360,8 @@ public sealed class AdaptiveLearner
                 return false;
             case CounterproductivePolicy.ControlsRequired:
                 // Controls: the evaluator only uses them when there are at least MinControls of the same situation, as long as the window; ControlCount > 0 says it again.
-                return e.BaselineSource == BaselineSource.Controls && e.ControlCount > 0 && IsStrong(e, StrongConfidence);
+                // Holdouts are controls chosen by chance: at least as good.
+                return e.BaselineSource is BaselineSource.Controls or BaselineSource.Holdout && e.ControlCount > 0 && IsStrong(e, StrongConfidence);
             case CounterproductivePolicy.HighConfidenceException:
                 return IsStrong(e, _exceptionConfidence);
             default:

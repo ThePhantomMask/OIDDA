@@ -12,11 +12,24 @@ namespace OIDDA;
 internal static class RuleApplier
 {
     /// <summary>
+    /// Tells if <see cref="ApplyRule"/> would fire the rule now, with the same arguments. Changes nothing.
+    /// </summary>
+    public static bool WouldFire(Rule rule, Dictionary<string, object> currentValues, in DifficultyContext ctx,
+        bool useSmoothing = false, SmoothingManager smoothing = null, float strength = 1f)
+    {
+        foreach (var rv in rule.GetValuesToApply(currentValues, ctx))
+            if (TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out _, out _, out var changes) && changes) return true;
+        return false;
+    }
+
+    /// <summary>
     /// Evaluates a rule and applies every value it produces.
     /// </summary>
-    /// <param name="applied">When not null, receives every rule value that was applied (it is not cleared first).</param>
+    /// <param name="applied">When not null, receives every rule value that changed something (it is not cleared first).</param>
     /// <param name="strength">How far the rule moves each value, as a multiple of normal (1 = as the rule says).</param>
-    /// <returns><see langword="true"/> if the rule produced at least one value.</returns>
+    /// <param name="hold">A value that changes nothing counts too, and keeps the variable where it is. For the Director, which asks again at every step:
+    /// when the game moves a variable that is at its limit, it goes back at once. The DDA counts what fires and learns from it: there it must be off.</param>
+    /// <returns><see langword="true"/> if the rule changed at least one variable: one that has nothing to do has not fired.</returns>
     public static bool ApplyRule(
         Rule rule,
         Dictionary<string, object> currentValues,
@@ -26,40 +39,61 @@ internal static class RuleApplier
         float smoothingSpeed,
         bool debug,
         List<RuleValue> applied = null,
-        float strength = 1f)
+        float strength = 1f,
+        bool hold = false)
     {
         var anyApplied = false;
 
         foreach (var rv in rule.GetValuesToApply(currentValues, ctx))
         {
+            if (!TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out var from, out var to, out var changes) || !changes && !hold) continue;
+
             anyApplied = true;
             applied?.Add(rv);
 
-            if (useSmoothing) ApplySmooth(rv, currentValues, smoothing, smoothingSpeed, debug, strength);
-            else rv.ApplyToGlobals(strength);
+            if (useSmoothing)
+            {
+                smoothing.SetTarget(rv.TargetGlobal, to, smoothingSpeed);
+                if (debug)
+                    Debug.Log($"[OIDDA] Smoothing: {rv.TargetGlobal} {from.Value} -> {to.Value} (speed: {smoothingSpeed})");
+            }
+            else
+            {
+                // Changed at once: a smoothing that was still going on would take the change back.
+                smoothing?.Release(rv.TargetGlobal);
+                // Internal write: must not trigger a new analysis while rules are being applied.
+                ORS.Instance.WriteValue(rv.TargetGlobal, to.Value);
+            }
         }
 
         return anyApplied;
     }
 
-    static void ApplySmooth(RuleValue rv, Dictionary<string, object> currentValues, SmoothingManager smoothing, float smoothingSpeed, bool debug, float strength)
+    // False when the value cannot be computed at all.
+    static bool TryCompute(RuleValue rv, Dictionary<string, object> currentValues, bool useSmoothing, SmoothingManager smoothing, float strength,
+        out GameplayValue from, out GameplayValue to, out bool changes)
     {
-        if (string.IsNullOrEmpty(rv.TargetGlobal)) return;
+        from = to = default;
+        changes = false;
+        if (string.IsNullOrEmpty(rv.TargetGlobal)) return false;
 
         try
         {
-            var targetValue = GameplayValue.ConvertObject(currentValues[rv.TargetGlobal]);
-            var newValue = GameplayValueOperations.Apply(targetValue, rv.Value, rv.Operator);
-            if (strength != 1f) newValue = StrengthScaler.Scale(targetValue, newValue, strength);
-            newValue = rv.ClampResult(newValue);
-            smoothing.SetTarget(rv.TargetGlobal, newValue, smoothingSpeed);
+            // Rules of the same cycle add up: the second one starts from what the first one wrote or, with smoothing, from where the first one is going.
+            if (!useSmoothing || !smoothing.TryGetCycleTarget(rv.TargetGlobal, out from))
+            {
+                object raw = null;
+                if (currentValues.TryGetValue(rv.TargetGlobal, out var read)) raw = useSmoothing ? read : ORS.Instance.QuickReceiver<object>(rv.TargetGlobal);
+                if (!rv.TryRead(raw, out from)) return false;
+            }
 
-            if (debug)
-                Debug.Log($"[OIDDA] Smoothing: {rv.TargetGlobal} {targetValue.Value} -> {newValue.Value} (speed: {smoothingSpeed})");
+            changes = rv.TryChange(from, strength, out to) && !(useSmoothing && smoothing.IsSettled(rv.TargetGlobal, from, to));
+            return true;
         }
         catch (Exception e)
         {
-            Debug.LogError($"[OIDDA] Error in smooth apply ({rv.TargetGlobal}): {e.Message}");
+            Debug.LogError($"[OIDDA] Error while applying a rule ({rv.TargetGlobal}): {e.Message}");
+            return false;
         }
     }
 }

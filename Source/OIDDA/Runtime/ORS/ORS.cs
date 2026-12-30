@@ -86,6 +86,35 @@ public abstract class ORSAgent
 
     public abstract void ReportSuccess(string reason = "");
     #endregion
+
+    // Virtual, not abstract: agents written before these methods existed keep compiling.
+    #region Skill estimate API methods
+    public virtual void ReportAttempt(bool success, float? difficulty = null) { }
+
+    public virtual void BeginAttempt(string challengeId) { }
+
+    public virtual void EndAttempt(string challengeId, bool success) { }
+
+    public virtual void CancelAttempt(string challengeId) { }
+    #endregion
+
+    #region Holdout API methods
+    public virtual void GetHoldoutEffects(List<HoldoutEffect> result) => result?.Clear();
+
+    public virtual void GetHoldoutCases(List<HoldoutCase> result) => result?.Clear();
+    #endregion
+
+    #region Saved learning API methods
+    public virtual string ExportLearningState() => null;
+
+    public virtual bool ImportLearningState(string state) => false;
+
+    public virtual string ExportLearningState(string secret) => null;
+
+    public virtual bool ImportLearningState(string state, string secret) => false;
+
+    public virtual void ClearLearningState() { }
+    #endregion
 }
 
 /// <summary>
@@ -101,11 +130,12 @@ public class ORS : ORSAgent
     #region DDA API methods
 
     private string ORSID, ORSName;
-    private bool CanReceiveDynamic() => IsDynamicConnected && _oiddaManager.VerifyIsReceiver(ORSID);
-    private bool CanSendDynamic() => IsDynamicConnected && _oiddaManager.VerifyIsSender(ORSID);
-    private bool CanReceiveStatic() => IsStaticConnected && _oiddaManager.VerifyIsStaticReceiver(ORSName);
-    private bool CanSendStatic() => IsStaticConnected && _oiddaManager.VerifyIsStaticSender(ORSName);
+    private bool CanReceiveDynamic() => HasGlobals && IsDynamicConnected && _oiddaManager.VerifyIsReceiver(ORSID);
+    private bool CanSendDynamic() => HasGlobals && IsDynamicConnected && _oiddaManager.VerifyIsSender(ORSID);
+    private bool CanReceiveStatic() => HasGlobals && IsStaticConnected && _oiddaManager.VerifyIsStaticReceiver(ORSName);
+    private bool CanSendStatic() => HasGlobals && IsStaticConnected && _oiddaManager.VerifyIsStaticSender(ORSName);
 
+    private static bool HasGlobals => _oiddaManager && _oiddaManager.HasGlobals;
     private bool IsDynamicConnected => _oiddaManager && !string.IsNullOrEmpty(ORSID) && _oiddaManager.ORSIsConnected(ORSID);
     private bool IsStaticConnected => _oiddaManager && !string.IsNullOrEmpty(ORSName) && _oiddaManager.StaticORSIsConnected(ORSName);
 
@@ -419,6 +449,142 @@ public class ORS : ORSAgent
     {
         if (!_oiddaManager) return;
         _oiddaManager.ReportSuccess(reason);
+    }
+
+    #endregion
+
+    #region Holdout API methods
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with what each rule really does in each situation (rule, direction, Director state): how much better the score
+    /// did when the rule was applied than when it was skipped at random, with its standard error. Check <c>IsSufficient</c> first: <c>Effect</c> is NaN without enough cases.
+    /// Empty without a manager or with <c>UseHoldouts</c> off. Read only.
+    /// </summary>
+    public override void GetHoldoutEffects(List<HoldoutEffect> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetHoldoutEffects(result);
+        else result?.Clear();
+    }
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the latest cases (a rule about to fire, applied or held out by chance), oldest first.
+    /// Empty without a manager or with <c>UseHoldouts</c> off.
+    /// </summary>
+    public override void GetHoldoutCases(List<HoldoutCase> result)
+    {
+        if (_oiddaManager) _oiddaManager.GetHoldoutCases(result);
+        else result?.Clear();
+    }
+
+    #endregion
+
+    #region Saved learning API methods
+
+    /// <summary>
+    /// What OIDDA has learned about this player, as a text the game can save where and when it wants: the estimated skill and, for the holdouts, a summary of each session.
+    /// It has no single event and nothing that says who the player is. Keep one for each player. The plugin writes no file.
+    /// </summary>
+    /// <returns>The state, or null when there is nothing to export from (no manager, or the level is already unloaded): then keep the save as it is.
+    /// Call it before unloading the level.</returns>
+    public override string ExportLearningState() => (_oiddaManager) ? _oiddaManager.ExportLearningState() : LearningSession.Pending;
+
+    /// <summary>
+    /// Goes on from a state made by <see cref="ExportLearningState"/>. Call it at the start of every level (what OIDDA knows is lost when a level is unloaded), or before the first one:
+    /// it then waits for the manager. It replaces the skill and the holdouts measured so far.
+    /// </summary>
+    /// <param name="state">The saved text. Null or empty: a player with no save.</param>
+    /// <returns><see langword="true"/> when the state was read. A damaged, incomplete or unknown one never throws: OIDDA starts from zero, with a warning.</returns>
+    public override bool ImportLearningState(string state)
+    {
+        if (_oiddaManager) return _oiddaManager.ImportLearningState(state);
+        var valid = OIDDAManager.ReadLearningState(state) != null;
+        LearningSession.Pending = valid ? state : null;
+        return valid;
+    }
+
+    /// <summary>
+    /// <see cref="ExportLearningState()"/>, encrypted: it cannot be read, nor changed without being refused, by who does not have the secret.
+    /// </summary>
+    /// <param name="secret">At least 16 characters, long and random, always the same. It is inside your game, so who takes the game apart can find it.
+    /// Add the id of the player profile to it, and the save of a profile does not work in another.</param>
+    /// <returns>The encrypted state. Null when there is nothing to export or the secret is too short: then keep the save as it is.</returns>
+    public override string ExportLearningState(string secret)
+    {
+        if (!CheckSecret(secret)) return null;
+        var state = ExportLearningState();
+        return state == null ? null : LearningCipher.Encrypt(state, secret);
+    }
+
+    /// <summary>
+    /// <see cref="ImportLearningState(string)"/> of a state encrypted by <see cref="ExportLearningState(string)"/>. One that is not encrypted, was changed, or has another secret
+    /// is refused: OIDDA starts from zero, with a warning.
+    /// </summary>
+    public override bool ImportLearningState(string state, string secret)
+    {
+        if (string.IsNullOrEmpty(state)) return ImportLearningState(null);
+
+        string plain = null;
+        if (CheckSecret(secret))
+        {
+            plain = LearningCipher.Decrypt(state, secret);
+            if (plain == null) Debug.LogWarning("[OIDDA] Saved learning: the state was not used, because it is not encrypted, was changed, or has another secret. OIDDA starts from zero.");
+        }
+        return ImportLearningState(plain);
+    }
+
+    static bool CheckSecret(string secret)
+    {
+        if (LearningCipher.IsValidSecret(secret)) return true;
+        Debug.LogError($"[OIDDA] Saved learning: the secret must have at least {LearningCipher.MinSecretLength} characters. Nothing was exported or imported.");
+        return false;
+    }
+
+    /// <summary>
+    /// Forgets everything learned about the player, for a new game or another player. The save belongs to the game: overwrite it or delete it.
+    /// </summary>
+    public override void ClearLearningState()
+    {
+        if (_oiddaManager) _oiddaManager.ClearLearningState();
+        else LearningSession.Renew();
+    }
+
+    #endregion
+
+    #region Skill estimate API methods
+
+    /// <summary>
+    /// Reports that the player has just won or lost a challenge (a fight, a boss, the section between two checkpoints), so the skill estimate learns from it.
+    /// Report both the won and the lost ones: only one kind makes the estimate wrong. It does not touch the frustration: that is <see cref="ReportFailure"/> and <see cref="ReportSuccess"/>.
+    /// Does nothing without a manager or unless <c>UseExperienceModel</c> and <c>UseSkillEstimate</c> are on.
+    /// </summary>
+    /// <param name="difficulty">Difficulty of the challenge, 0-100, on the same scale as the Difficulty of the model. Without it the measured Difficulty of now is used; when there is none either, nothing is learned.</param>
+    public override void ReportAttempt(bool success, float? difficulty = null)
+    {
+        if (_oiddaManager) _oiddaManager.ReportAttempt(success, difficulty);
+    }
+
+    /// <summary>
+    /// Starts a challenge and remembers the measured Difficulty of now. End it with <see cref="EndAttempt"/>, or give it up with <see cref="CancelAttempt"/>.
+    /// Several can be open at once, each with its own id.
+    /// </summary>
+    public override void BeginAttempt(string challengeId)
+    {
+        if (_oiddaManager) _oiddaManager.BeginAttempt(challengeId);
+    }
+
+    /// <summary>
+    /// Ends a challenge started with <see cref="BeginAttempt"/>: the skill estimate learns from it once, with the difficulty it started with.
+    /// Ignored when it is not open (a warning says so with DebugMode on).
+    /// </summary>
+    public override void EndAttempt(string challengeId, bool success)
+    {
+        if (_oiddaManager) _oiddaManager.EndAttempt(challengeId, success);
+    }
+
+    /// <summary> Gives up a challenge started with <see cref="BeginAttempt"/>: it counts neither as a success nor as a failure. </summary>
+    public override void CancelAttempt(string challengeId)
+    {
+        if (_oiddaManager) _oiddaManager.CancelAttempt(challengeId);
     }
 
     #endregion

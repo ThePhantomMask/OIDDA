@@ -33,6 +33,29 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   a DDA rule in the game and the one-time warning), the learning records (N and the snapshot, also through episodes),
   and the Struggling evidence of the profiler (Performance and Frustration instead of the overall score).
 
+- Skill estimate (`SkillTests.cs`): players simulated from the Rasch model with a known skill (convergence, a difficulty that changes while the skill does not,
+  a player who improves), uncertainty and confidence, attempts ended twice, cancelled or never started, the gap in every place it is used, and the game identical to
+  today with the option off or with no attempts.
+
+- Holdouts (`HoldoutTests.cs`): the real manager in a made-up world where the true effect of each rule is known (useless, useful and harmful rules on a peak that comes back
+  by itself, two rules that always fire together, episodes), seeds, the block and the cooldowns of a held-out rule (also in the Director, for rules of both systems), safety with the frustration, holdouts interrupted by it and what that does to the comparison, missing data, and the game identical with
+  the option off or with probability 0.
+
+- Saved learning (`StateTests.cs`): export and import give the same state, levels of one run are one session, real time and the uncertainty, changed rules, metrics, thresholds and window
+  that do not inherit old cases, damaged saves, encryption, clearing, half-life and number of sessions, the error when the cases of a session look like each other, short sessions put together,
+  and the game identical when it is not used. The stub writes JSON with System.Text.Json; the engine uses Newtonsoft, so the format has to be checked there too.
+
+- Level in the flow (`FlowLevelTests.cs`): the values for some levels, its shape, nothing changed while the skill or the difficulty is not known, how much the adjustment need moves,
+  a game with and without it, and the settings of the model in the fingerprint of the saved holdouts.
+
+- Scenes and connections (`SceneTests.cs`): levels one after the other and on top of each other, with the events in the order of the engine, values sent before the first update of the manager,
+  a level with no variables, agents disconnected twice or never connected.
+
+- Values and smoothing (`ValueTests.cs`): variables that the engine keeps as Float or Double vectors, types OIDDA does not know, how much of a small change gets done, speeds out of range,
+  several rules on one variable, the DDA and the Director on the same one.
+- When a rule counts as fired (`RuleTests.cs`): rules with nothing to do (at their limit, wrong type, missing variable), operators that never act, a game that acts inside `OnDecisionEvaluated`,
+  configs that are not filled in yet.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:
