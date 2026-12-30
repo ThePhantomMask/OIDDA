@@ -38,7 +38,7 @@ public class OIDDAConfig
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director")]
     public bool UseDirector = true;
-    [EditorOrder(2), EditorDisplay("Config")]
+    [EditorOrder(2), EditorDisplay("Config"), Range(0, 1), Tooltip("Share of a change done in one second, when the smoothing is on. 0: nothing changes. 1: all at once.")]
     public float SmoothingSpeed = 0.1f;
     /// <summary>
     /// Turns on player profiling (play styles with score and confidence). Off by default: nothing changes without it.

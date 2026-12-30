@@ -122,6 +122,7 @@ public class OIDDAManager : Script
                 Director.isDirectorSmoothing = Director.currentConfig.OverrideDirectorSmoothing
                     ? Director.currentConfig.UseDirectorSmoothing
                     : _isUseSmoothing;
+                Director.ShareSmoothing(_smoothingManager);
                 _isUseDirector = Director.currentConfig.UseDirector;
                 _isUseProfiling = Director.currentConfig.UseProfiling;
                 _profiler.Configure(Director.currentConfig.ProfileRules, Director.currentConfig.ProfileSettings);
@@ -304,6 +305,7 @@ public class OIDDAManager : Script
         int rulesApplied = 0;
         var now = Time.GameTime;
         if (_useHoldouts) _firedRules.Clear();
+        _smoothingManager.BeginCycle();
 
         for (int i = 0; i < config.Rules.Count; i++)
         {
@@ -1130,11 +1132,25 @@ public class OIDDAManager : Script
         _pendingSends[name] = value;
     }
 
+    // The engine keeps a vector as a Float or Double one: it is read as the type the game asks for, and written as the type the variable has.
+    private T Read<T>(string name)
+    {
+        var value = _currentGlobal.GetValue(name);
+        return value is T typed ? typed : OIDDAValue.VectorAs(value, typeof(T)) is T vector ? vector : default;
+    }
+
+    private void Write(string name, object value)
+    {
+        if (OIDDAValue.VectorAs(value, value?.GetType()) != null)
+            value = OIDDAValue.VectorAs(value, _currentGlobal.GetValue(name)?.GetType()) ?? value;
+        _currentGlobal.SetValue(name, value);
+    }
+
     private void SendNow(string name, object value, float now)
     {
         _lastSendTime[name] = now;
         AnalyzeAndApply();
-        _currentGlobal.SetValue(name, value);
+        Write(name, value);
     }
 
     private void FlushPendingSends()
@@ -1163,7 +1179,7 @@ public class OIDDAManager : Script
             _receiveCache.TryGetValue(name, out var cached) && cached is T cachedValue)
             return cachedValue;
 
-        var value = _currentGlobal.GetValue<T>(name);
+        var value = Read<T>(name);
         _receiveCache[name] = value;
         _lastReceiveTime[name] = now;
         return value;
@@ -1181,7 +1197,7 @@ public class OIDDAManager : Script
     {
         if (!_currentGlobal) return;
         if (_delay != 0f) DelaySender(name, value);
-        else _currentGlobal.SetValue(name, value);
+        else Write(name, value);
     }
 
     public void SetStaticGlobal(string NameAgent, object value)
@@ -1196,13 +1212,13 @@ public class OIDDAManager : Script
         }
 
         AnalyzeAndApply();
-        _currentGlobal.SetValue(variable, value);
+        Write(variable, value);
     }
 
     public void QuickSender(string name, object value)
     {
         if (!_currentGlobal) return;
-        _currentGlobal.SetValue(name, value);
+        Write(name, value);
         AnalyzeAndApply();
     }
 
@@ -1211,14 +1227,14 @@ public class OIDDAManager : Script
     /// </summary>
     internal void WriteGlobal(string name, object value)
     {
-        if (_currentGlobal) _currentGlobal.SetValue(name, value);
+        if (_currentGlobal) Write(name, value);
     }
 
-    public T GetGlobal<T>(string name) => !_currentGlobal ? default : (_delay != 0f) ? DelayReceiver<T>(name) : _currentGlobal.GetValue<T>(name);
+    public T GetGlobal<T>(string name) => !_currentGlobal ? default : (_delay != 0f) ? DelayReceiver<T>(name) : Read<T>(name);
 
     public T GetStaticGlobal<T>(string NameAgent) => GetGlobal<T>(_staticORSDB[NameAgent].GlobalVariable);
 
-    public T QuickReceiver<T>(string name) => !_currentGlobal ? default : _currentGlobal.GetValue<T>(name);
+    public T QuickReceiver<T>(string name) => !_currentGlobal ? default : Read<T>(name);
     #endregion
 
     public override void OnUpdate()

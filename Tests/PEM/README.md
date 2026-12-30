@@ -51,6 +51,9 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - Scenes and connections (`SceneTests.cs`): levels one after the other and on top of each other, with the events in the order of the engine, values sent before the first update of the manager,
   a level with no variables, agents disconnected twice or never connected.
 
+- Values and smoothing (`ValueTests.cs`): variables that the engine keeps as Float or Double vectors, types OIDDA does not know, how much of a small change gets done, speeds out of range,
+  several rules on one variable, the DDA and the Director on the same one.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:

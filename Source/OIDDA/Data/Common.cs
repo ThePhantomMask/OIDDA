@@ -328,7 +328,13 @@ public class RuleValue
     /// <param name="strength">How far the rule moves the value, as a multiple of normal (1 = as the rule says).</param>
     public void ApplyToGlobals(float strength = 1f)
     {
-        var currentValue = GameplayValue.ConvertObject(ORS.Instance.QuickReceiver<object>(TargetGlobal));
+        var raw = ORS.Instance.QuickReceiver<object>(TargetGlobal);
+        if (!GameplayValue.TryConvert(raw, Value.Type, out var currentValue))
+        {
+            WarnUnknown(TargetGlobal, raw);
+            return;
+        }
+
         var newValue = GameplayValueOperations.Apply(currentValue, Value, Operator);
         if (strength != 1f) newValue = StrengthScaler.Scale(currentValue, newValue, strength);
         newValue = ClampResult(newValue);
@@ -336,6 +342,9 @@ public class RuleValue
         // Internal write: must not trigger a new analysis while rules are being applied.
         ORS.Instance.WriteValue(TargetGlobal, newValue.Value);
     }
+
+    internal static void WarnUnknown(string variable, object value) =>
+        Debug.LogWarning($"[OIDDA] The variable '{variable}' was not changed: {(value == null ? "it has no value" : $"its type ({value.GetType().Name}) is not supported")}.");
 }
 
 public readonly struct DifficultyContext

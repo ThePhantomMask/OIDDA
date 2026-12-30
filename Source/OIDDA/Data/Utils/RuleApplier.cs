@@ -45,7 +45,12 @@ internal static class RuleApplier
             applied?.Add(rv);
 
             if (useSmoothing) ApplySmooth(rv, currentValues, smoothing, smoothingSpeed, debug, strength);
-            else rv.ApplyToGlobals(strength);
+            else
+            {
+                // Changed at once: a smoothing that was still going on would take the change back.
+                smoothing?.Release(rv.TargetGlobal);
+                rv.ApplyToGlobals(strength);
+            }
         }
 
         return anyApplied;
@@ -57,7 +62,13 @@ internal static class RuleApplier
 
         try
         {
-            var targetValue = GameplayValue.ConvertObject(currentValues[rv.TargetGlobal]);
+            // Rules of the same cycle add up, as they do without smoothing: the second one starts from where the first one is going.
+            if (!smoothing.TryGetCycleTarget(rv.TargetGlobal, out var targetValue) && !GameplayValue.TryConvert(currentValues[rv.TargetGlobal], rv.Value.Type, out targetValue))
+            {
+                RuleValue.WarnUnknown(rv.TargetGlobal, currentValues[rv.TargetGlobal]);
+                return;
+            }
+
             var newValue = GameplayValueOperations.Apply(targetValue, rv.Value, rv.Operator);
             if (strength != 1f) newValue = StrengthScaler.Scale(targetValue, newValue, strength);
             newValue = rv.ClampResult(newValue);

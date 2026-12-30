@@ -14,6 +14,7 @@ static partial class PemTests
     sealed class Levels
     {
         public readonly OIDDAPlugin Plugin = new();
+        public float Cooldown = 5f;
         readonly Dictionary<Scene, (Guid id, OIDDAManager manager)> _loaded = new();
 
         public Levels(GlobalType type)
@@ -48,7 +49,7 @@ static partial class PemTests
 
         public Scene Load(string tag, bool withManager = true)
         {
-            var m = withManager ? new OIDDAManager { AdjustmentCooldown = 5f } : null; var s = new Scene { SceneTag = tag, Found = m }; var id = Guid.NewGuid();
+            var m = withManager ? new OIDDAManager { AdjustmentCooldown = Cooldown } : null; var s = new Scene { SceneTag = tag, Found = m }; var id = Guid.NewGuid();
             _loaded[s] = (id, m);
             m?.OnEnable(); m?.OnStart();
             Raise("OnSceneLoaded", s, id);

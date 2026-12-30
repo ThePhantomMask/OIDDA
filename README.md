@@ -83,6 +83,13 @@ Each level has one `OIDDAManager`, with the variables and the config of its scen
 * A scene **with** its own `OIDDAManager` loaded on top takes its place: the ORS talks to the new one, and the level below waits. It goes on when the scene on top is unloaded.
 * When a level is unloaded, its variables go back to their default values. With `GlobalType` = `Single` every scene shares the same variables, so this also resets those of a scene that is still loaded.
 
+## Variables and smoothing
+* A vector can be read and sent as `Vector`, `Float` or `Double` (`Vector3`, `Float3`, `Double3`): the variable keeps the type it has in the `GameplayGlobals`.
+* A rule on a variable of any other unknown type leaves it as it is, with a warning.
+* With the smoothing on, a rule reaches its value a little at a time: `SmoothingSpeed` (0 to 1) is the share of the change done in one second. Rules that act together on one variable add up.
+  A rule that acts again before the end starts from the value of that moment: what was left of the earlier change is not done.
+* A variable is moved by one system at a time. If the DDA and the Director both act on it, the last one that acted wins.
+
 # Player Experience Model
 Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate
 dimensions, each 0-100 with a confidence: objective **Difficulty**, **Performance**, **Stress**, **Engagement**, **Fatigue**

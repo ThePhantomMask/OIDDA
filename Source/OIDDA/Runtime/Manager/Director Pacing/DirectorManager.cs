@@ -382,6 +382,13 @@ public class DirectorManager
     /// </summary>
     public void ResetSmoothing() => smoothingManager.Clear();
 
+    /// <summary> The DDA and the Director do not pull the same variable two ways. </summary>
+    internal void ShareSmoothing(SmoothingManager dda)
+    {
+        smoothingManager.Other = dda;
+        dda.Other = smoothingManager;
+    }
+
     /// <summary>
     /// Records the current intensity event and adds it to the intensity history if sufficient time has elapsed since the last event.
     /// </summary>
@@ -415,6 +422,7 @@ public class DirectorManager
         var difficult = Mathf.Max(stressRate, fatigueRate);
 
         int rulesApplied = 0;
+        smoothingManager.BeginCycle();
         for (int i = 0; i < currentConfig.Rules.Count; i++)
         {
             var rule = currentConfig.Rules[i];
