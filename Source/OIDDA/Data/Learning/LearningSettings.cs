@@ -116,6 +116,35 @@ public class LearningSettings
     [Range(0f, 900f)]
     public float MaxEpisodeSeconds = 0f;
 
+    [Tooltip("Holdouts: now and then a DDA rule that is about to fire is skipped at random, to measure what it really does against what the score does by itself. " +
+             "It also tells apart rules that always fire together. Read the effects with ORS.GetHoldoutEffects. Needs UseAdaptiveLearning; " +
+             "rules that make the game easier are held out only with UseExperienceModel on (it measures the frustration). Off by default: nothing changes.")]
+    public bool UseHoldouts = false;
+
+    [Tooltip("Probability that a rule about to fire is held out, for one observation window. Higher: the effects are known sooner, but the player goes without the rules more often.")]
+    [Range(0f, HoldoutExperiment.MaxProbability)]
+    public float HoldoutProbability = 0.1f;
+
+    [Tooltip("Seed of the draws. The same seed and the same game give the same holdouts (for tests). 0 (default): different every time.")]
+    public int HoldoutSeed = 0;
+
+    [Tooltip("Safety: over this frustration (0-100) a rule that makes the game easier is never held out, and a holdout already started is interrupted. " +
+             "An interrupted holdout still counts as one, so the comparison stays fair (the effect only looks smaller).")]
+    [Range(0f, 100f)]
+    public float HoldoutMaxFrustration = 50f;
+
+    [Tooltip("Cases, both applied and held out, that a rule needs in a situation before its effect is stated. Fewer: the effect is declared not sufficient.")]
+    [Range(2, 100)]
+    public int MinHoldoutCases = 8;
+
+    [Tooltip("Saved sessions (ORS.ExportLearningState, ImportLearningState): days of real time after which the cases of a session count half. 0: they never fade.")]
+    [Range(0f, 3650f)]
+    public float SessionHalfLifeDays = 30f;
+
+    [Tooltip("Most sessions kept in a saved state. The oldest are dropped.")]
+    [Range(1, 200)]
+    public int MaxSavedSessions = 20;
+
     [Tooltip("Optional. Game variables that tell if a decision helped (deaths per minute, time alive...), besides the score. Numbers, bool and vectors only.")]
     public List<OutcomeVariable> OutcomeVariables = new();
 }

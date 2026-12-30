@@ -1,4 +1,4 @@
-﻿using FlaxEngine;
+using FlaxEngine;
 using FlaxEngine.Utilities;
 using OIDDA.Data;
 using System.Collections.Generic;
@@ -93,6 +93,11 @@ public class DirectorManager
     /// Once it has a snapshot it drives the stress load, the engagement, the frustration rules of the pacing and the encounters.
     /// </summary>
     internal PlayerExperienceModel Experience { get; set; }
+
+    /// <summary>
+    /// Tells if a rule, by its place in the list, is held out now: the Director must not run it either. Set by the manager (null when holdouts are off); not serialized.
+    /// </summary>
+    internal System.Func<int, bool> IsHeldOut { get; set; }
 
     // The model is used only when on and after its first update: before that, everything runs as without it.
     bool UsesExperience => Experience != null && Experience.IsReady;
@@ -336,14 +341,15 @@ public class DirectorManager
 
     /// <summary>
     /// Engagement with the Player Experience Model: target = 100 x flow x (1 - 0.5 x frustration / 100), plus a bonus while the
-    /// intensity is over 70, limited to 0-100; flow = 1 - |gap| / FlowBandWidth. Moves toward the target with the real elapsed time.
+    /// intensity is over 70, limited to 0-100; flow = 1 - |gap| / FlowBandWidth, lower when challenge and skill
+    /// are both low if <see cref="ExperienceSettings.FlowLevelWeight"/> is over 0. Moves toward the target with the real elapsed time.
     /// </summary>
     void UpdateEngagementFromFlow(float deltaTime)
     {
         var settings = Experience.Settings;
         var experience = Experience.Current;
 
-        float flow = Mathf.Saturate(1f - Mathf.Abs(experience.ChallengeGap) / Mathf.Max(1f, settings.FlowBandWidth));
+        float flow = Mathf.Saturate(1f - Mathf.Abs(experience.ChallengeGap) / Mathf.Max(1f, settings.FlowBandWidth)) * Experience.FlowLevelFactor;
         float target = 100f * flow * (1f - 0.5f * Mathf.Saturate(experience.Frustration / 100f));
         if (CurrentIntensity > EngagementActionIntensity) target += settings.EngagementIntensityBonus;
         target = Mathf.Clamp(target, 0f, 100f);
@@ -502,6 +508,13 @@ public class DirectorManager
     /// </summary>
     public void ResetSmoothing() => smoothingManager.Clear();
 
+    /// <summary> The DDA and the Director do not pull the same variable two ways. </summary>
+    internal void ShareSmoothing(SmoothingManager dda)
+    {
+        smoothingManager.Other = dda;
+        dda.Other = smoothingManager;
+    }
+
     /// <summary>
     /// Records the current intensity event and adds it to the intensity history if sufficient time has elapsed since the last event.
     /// </summary>
@@ -535,14 +548,18 @@ public class DirectorManager
         var difficult = Mathf.Max(stressRate, fatigueRate);
 
         int rulesApplied = 0;
-        foreach (var rule in currentConfig.Rules)
+        smoothingManager.BeginCycle();
+        for (int i = 0; i < currentConfig.Rules.Count; i++)
         {
+            var rule = currentConfig.Rules[i];
             if (rule == null || !rule.RunsIn(RuleTypes)) continue;
+            // A rule of both systems is held out as a whole, or its holdouts would measure nothing.
+            if (IsHeldOut != null && IsHeldOut(i)) continue;
 
             var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult, Profile, UsesExperience ? Experience.Current : default);
 
-            if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, _store, smoothingManager, currentConfig.SmoothingSpeed, false))
+            if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, _store, smoothingManager, currentConfig.SmoothingSpeed, false, hold: true))
                 rulesApplied++;
         }
         return rulesApplied;
@@ -622,7 +639,8 @@ public class DirectorManager
        $"Stress: {StressLevel:F1} | Fatigue: {FatigueLevel:F1} | " +
        $"Engagement: {EngagementLevel:F1} | Time in State: {timeInCurrentState:F1}s" +
        (Experience != null && Experience.IsActive
-           ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}"
+           ? $" | Frustration: {Experience.Current.Frustration:F1} | Gap: {Experience.Current.ChallengeGap:F1}" +
+             (Experience.Current.SkillConfidence > 0f ? $" | Skill: {Experience.Current.Skill:F1} ({Experience.Current.SkillConfidence:F2})" : "")
            : _hasGroupFrustration ? $" | Frustration: {_groupFrustration:F1}" : "");
 
     /// <summary>
@@ -720,6 +738,6 @@ public struct DirectorStatistics
     public int EventCount;
     /// <summary> Frustration of the Player Experience Model (0-100). 0 with the model off. </summary>
     public float FrustrationLevel;
-    /// <summary> Difficulty minus Performance of the Player Experience Model (-100..100). 0 with the model off. </summary>
+    /// <summary> Challenge gap of the Player Experience Model (-100..100): see <see cref="PlayerExperience.ChallengeGap"/>. 0 with the model off. </summary>
     public float ChallengeGap;
 }

@@ -42,7 +42,7 @@ int count = ORS.Instance.DecisionCount;
 Both return nothing (0 / empty list) without a manager or with `UseAdaptiveLearning` off. Reuse the list to avoid
 allocations. With `DebugMode` on, each decision is also written to the log.
 
-The log lives in the session: it is cleared when the manager is disabled.
+The log lives in the session: it is cleared when the manager is disabled, and is never saved.
 
 ## Judging the outcome (step 2)
 
@@ -112,7 +112,7 @@ and the Director state. A rule can work in one situation and not in another.
 - A verdict whose window was cut short (`IsPartial`) can keep or lower the strength, but never makes a rule act stronger or lose trust.
 - What was learned fades: after `HalfLifeSeconds` it counts half, so the strategy follows a player who changes.
 - The learning only changes the strength and the cooldown of the rules in `Rules` when the DDA runs them (`Type` with `DDA`). Thresholds, the Director and what the Director does with a rule (`Type` with `Director`) are not touched.
-- It lives in the session: it is cleared when the manager is disabled.
+- It lives in the session: it is cleared when the manager is disabled. Strength and trust are not in the [saved state](SavedLearning.md).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ the verdict compares what was **observed** with what was **expected without the 
 - **Worse than expected is not harm by itself.** A verdict is `Counterproductive` only if the score really got worse (or an outcome variable did),
   or crossed over the band, not just because it did less well than a bet predicted.
 
-`BaselineSource` in the verdict says what the expectation came from: `None` (no baseline), `PreWindowOnly`, `TrendOnly`, `TrendAndLevel` or `Controls`.
+`BaselineSource` in the verdict says what the expectation came from: `None` (no baseline), `PreWindowOnly`, `TrendOnly`, `TrendAndLevel`, `Controls` or `Holdout`.
 
 ### The two bets, and why they are off
 
@@ -312,7 +312,7 @@ What the numbers say:
   They make what is learned **steadier** (fewer changes of strategy, a rule that works is wrongly dropped 2.4% of the time instead of 7.1%).
 - **Credit shared by activations cannot tell rules apart.** When a rule that works and one that does nothing fire in the same episodes, the one that does nothing gets the same verdict
   (in the scenarios with rules in rotation or firing together, 84–100% of the verdicts of the inert rule were `Effective`). A harmful rule that fires together with a good one is hidden by it (0% caught). This is not a defect
-  of the code: with these data the effects of rules that always fire together cannot be separated. What would separate them is a rule firing without the others, which is what holdouts (E3, not built) would create.
+  of the code: with these data the effects of rules that always fire together cannot be separated. What would separate them is a rule firing without the others, which is what [holdouts](#holdouts-skipping-a-rule-at-random) create.
 - The block on `Effective` for a long episode is what keeps false credit low: without it (tried only in the simulation) 50.3% of the verdicts on rules that do nothing or harm would have been `Effective`, against 11.9%.
 - Results depend on how the simulated world works (effects that last about 90 s after a rule fires, rules in rotation every 10 s, natural recoveries of 15 to 120 s). Treat them as a comparison between methods, not as a forecast.
 
@@ -370,7 +370,7 @@ A verdict is actionable only if **all** of these hold. Each one that fails is a 
 | Confidence is at least 0.5 (`MinActionableConfidence`) | `LowConfidence` |
 | The rule's share of the episode's credit is at least 0.25 (`MinActionableShare`) | `LowShare` |
 | All the rule's activations in the episode were in the Director state of its first one | `MixedState` |
-| An `Effective` verdict has its expectation from controls | `NoControls` |
+| An `Effective` verdict has its expectation from controls or holdouts | `NoControls` |
 
 - **Diagnostic outcome.** `DiagnosticOutcome` is what the judgement concluded before the verdict was made `Inconclusive` for a reason other than missing data: a long episode that looked `Effective`, a continuation, too little
   cleanliness. In every other case it is the same as `Outcome` (a thin baseline, low confidence, a small share or mixed Director states change nothing). When nothing was measured (`Measurement` is not `Valid`, or the observation was
@@ -418,7 +418,7 @@ put together by hand with fields that disagree is never taken as strong. Every m
 | --- | --- | --- |
 | `Standard` (default, value 0) | confidence >= 0.8, cleanliness 1, credit share >= 0.5. Exactly step S3 as delivered. `ExceptionConfidence` is not used | as before |
 | `Conservative` | never: a Counterproductive verdict needs a second independent one, like every other | later, with fewer false retreats |
-| `ControlsRequired` | as `Standard`, and the baseline of the verdict comes from controls (`BaselineSource.Controls`, with `ControlCount` above 0) | like `Conservative` where there are no controls: attribution off, `MinControls` 0, rules that keep firing |
+| `ControlsRequired` | as `Standard`, and the baseline of the verdict comes from controls or holdouts (`BaselineSource.Controls` or `Holdout`, with `ControlCount` above 0) | like `Conservative` where there are no controls: attribution off, `MinControls` 0, rules that keep firing |
 | `HighConfidenceException` | as `Standard`, with confidence >= `ExceptionConfidence` (0.9 by default, kept between 0.5 and 1) | with 0.8 it is `Standard`; below 0.8 it accepts less evidence than `Standard` |
 
 - `Conservative`, `ControlsRequired` and `HighConfidenceException` with 0.8 or more are never more permissive than `Standard`.
@@ -428,6 +428,102 @@ put together by hand with fields that disagree is never taken as strong. Every m
 - With attribution off, confidence, cleanliness and credit share are always 1: `Standard` and `HighConfidenceException` act on every Counterproductive verdict, `Conservative` and `ControlsRequired` do not.
 - `AdaptiveLearner.ExceptionChanges` counts the changes of strategy made by the exception, only when it really changed a strength, a cooldown or the trust of a rule (not when a strong verdict was only recognised, or came in the 60 seconds).
   `Clear()` resets it. `LastChangeWasException` tells about the last `Learn`. With `DebugMode` each logged change says `alone` or `confirmed`.
+
+## Holdouts: skipping a rule at random
+
+A rule fires when the score is at a peak, and peaks come down by themselves. Controls measure that only when the rules happen to be silent, and rules that always
+fire together share one verdict. **Holdouts** solve both by chance: now and then a rule that is about to fire is skipped, and what the score does then is compared with what
+it does when the rule is applied. Since only chance decides, the two groups differ in nothing else, on average ([sources](../REFERENCES.md)).
+
+Off by default (`UseHoldouts`). It needs `UseAdaptiveLearning`; it does not need `ApplyLearning`.
+**With the Director on, first set its `UpdateInterval` to a fixed value** (for example 0.5): at 0 its rules act once per frame, so the game and the data depend on the frame rate
+(see [Rules the Director runs too](SavedLearning.md#rules-the-director-runs-too)).
+
+### How it works
+
+- **When.** A DDA rule has its conditions met and its cooldowns over. OIDDA checks that it would fire, without changing any value, and draws.
+- **One draw for each window of each rule.** *Applied*: the rule acts as usual, and may fire again in the window with no new draw. *Held out*: the rule is blocked for the whole
+  window (`OutcomeWindowSeconds`), whatever its conditions and direction. So the effect measured is that of **leaving the rule free for one window against switching it off for one window**,
+  not that of a single firing.
+- **A rule the Director runs too** (`Type` = `All`) is blocked there as well, so the effect is that of the whole rule. The draw is still made when the DDA is about to fire it, after the Director
+  has run in that frame. A smoothing already under way when the holdout starts is finished: it was decided before. Rules of the Director alone are never held out, and have no effect measured.
+- **Each rule has its own draw**, so rules that fire together are told apart.
+- **A holdout counts as a firing for the cooldowns**, or the other rules would act sooner after a skipped rule than after an applied one.
+- **Safety.** A rule that makes the game easier is never held out while the frustration is over `HoldoutMaxFrustration`, nor while it is not known (`UseExperienceModel` off: then only the rules
+  that make the game harder are measured, and a warning says so). The same goes for rules that fire inside the band, whose direction is not known,
+  and for every rule the Director runs too: it has its own thresholds, and may be easing the game with a rule the DDA uses to make it harder. Those cases are left out of the applied group too.
+- **Interruption.** If the frustration goes over `HoldoutMaxFrustration` during a holdout (or is no longer known), the rule is free again at once, and gets back the firing it was denied without waiting
+  for the cooldown, if it would make the game easier. Only holdouts of rules that are always safe to skip go on: those that the DDA alone runs, to make the game harder.
+  **The case still counts as held out**, and is measured to the end. Dropping it would keep only the holdouts that went well: in the simulations a useless rule then looked useful in every game.
+  The price is that the effect looked **smaller than it is** in the simulations, with the right sign on average: `HoldoutEffect.InterruptedCount` says how many there were.
+- **The measure** is the same for both: how far the score moved, in the direction of the rule, from the draw to the mean of the second half of the window.
+- **Nothing that happens later takes a case out** (another decision, a change of the Director state). Only missing samples and a reset do, for both groups alike.
+
+```
+effect         = mean(applied) - mean(held out)                          over 0: the rule helps
+standard error = sqrt(var(applied) / n(applied) + var(held out) / n(held out))
+```
+
+There is one effect for each rule, direction, Director state and class of strength (a rule that acts at half or one and a half times its strength is another intervention).
+With fewer than `MinHoldoutCases` in either group the effect is **not sufficient**: `IsSufficient` is false and the numbers are NaN.
+
+```csharp
+var effects = new List<HoldoutEffect>();
+ORS.Instance.GetHoldoutEffects(effects);
+foreach (var e in effects)
+{
+    if (!e.IsSufficient) continue;
+    // Within about two standard errors an effect cannot be told from none.
+    bool helps = e.Effect > 2f * e.StandardError, harms = e.Effect < -2f * e.StandardError;
+}
+
+var cases = new List<HoldoutCase>();   // every draw: applied or not, probability, strength, Director state, the other rules of the cycle
+ORS.Instance.GetHoldoutCases(cases);   // the latest DecisionLogSize
+```
+
+### Holdouts as a baseline
+
+When a rule has `MinHoldoutCases` holdouts in a situation, its verdicts use them as the expected change (`BaselineSource.Holdout`), before the controls. A verdict of this kind can be actionable, like one with
+controls. Every other rule of steps S2 and S3 stays: cleanliness, confidence, share, two verdicts, 60 seconds. An episode with several rules is then judged once for each rule, against its own holdouts;
+one longer than half a window still uses none (`HorizonMismatch`).
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `UseHoldouts` | off | Turns the holdouts on. |
+| `HoldoutProbability` | 0.1 | Probability of a holdout at each draw (0 to 0.5). |
+| `HoldoutSeed` | 0 | The same seed and the same game give the same holdouts. 0: different every time. |
+| `HoldoutMaxFrustration` | 50 | Over this frustration a rule that makes the game easier is never held out, and a holdout already started is interrupted. |
+| `MinHoldoutCases` | 8 | Cases each group needs before an effect is stated (those of old saved sessions count less). |
+| `SessionHalfLifeDays`, `MaxSavedSessions` | 30, 20 | Only for [saved sessions](SavedLearning.md). |
+
+### What the simulations say
+
+A made-up world where the score jumps to a peak every 90 s and comes back by itself, and the true effect of each rule is known (`Tests/PEM`, `HoldoutTests.cs`). One hour, probability 0.5, 100 games:
+
+| Rule | True effect | Mean effect | Told from zero |
+| --- | --- | --- | --- |
+| Useless | 0 | 0.000 | 2% of the games (false alarms) |
+| Useful | 0.086 | 0.086 | 100% |
+| Harmful | -0.086 | -0.085 | 100% |
+| Useful, always with a useless one | 0.086 | 0.084 | 100% |
+| Useless, always with a useful one | 0 | 0.000 | 6% (false alarms) |
+
+The world is simple and its noise is small: on real players the effects will be noisier and need more cases.
+
+### Limits
+
+- **It is slow.** With probability 0.1 and a case every 90 s, one hour gave enough holdouts in 2 games out of 30, three hours in 29. Each direction and each Director state needs its own cases.
+- **The learning is still careful, and so partly blind.** A harmful rule that fires with a good one was found by its *effect* in 40 games out of 40, but its *verdicts* were almost all `Neutral`: one by one, a
+  small harm hidden by a larger good is within the noise. Holdouts stop such a rule from being called `Effective` (99% of its verdicts before), but the learner does not weaken it. Read `GetHoldoutEffects` and decide.
+- In a verdict on a rule that fired with another, the other had fired for sure; in the holdouts it had fired with probability `1 - HoldoutProbability`. So with holdouts as a baseline a rule still gets up to that small share
+  (0.1 by default) of the other's credit. The effects do not have this problem.
+- In one session the standard error takes the cases as independent. Cases close in time are not quite, so it can be a little too small. With several saved sessions the session is the unit.
+- **Many interruptions hide an effect.** In a world where the worst peaks frustrate the player, with about half of the holdouts interrupted a useful rule measured 0.040 instead of 0.087 and was told from zero in
+  63% of the games instead of all; a harmful one, with 68% interrupted, -0.020 instead of -0.084 and 43%. The useless one stayed at 0.000 (5% false alarms). Before calling a rule useless, look at `InterruptedCount`.
+  The verdicts that use holdouts as a baseline become more careful for the same reason.
+- Interactions are not measured: the effect of a rule is an average over what the others were doing.
+- A holdout is a moment in which the player goes without a rule you wrote. Keep the probability low in a released game.
+- The cases are cleared when the manager is disabled. To add up those of several sessions, export and import them: [Saving what OIDDA has learned](SavedLearning.md).
 
 ## Several players (multiplayer)
 
@@ -442,8 +538,8 @@ It all runs where the manager runs (single player, host or server) and uses the 
 - **Remote client:** nothing runs on a client (the state is replicated from the server), so the lists are empty and `OnDecisionEvaluated` never fires.
   The learning is not replicated.
 - **Clock:** the time of the learning is the age of the player, which only runs while the player is in the game. A player kept aside after
-  leaving (`ReconnectGraceSeconds`) does not age, and comes back with the log and what was learned. It is not saved across sessions
-  (a restored profile does not include it).
+  leaving (`ReconnectGraceSeconds`) does not age, and comes back with the log and what was learned. The log and the learner are not saved across sessions
+  (a restored profile does not include them); the skill and the holdouts are, for each player: see [Saving what OIDDA has learned](SavedLearning.md#several-players-multiplayer).
 - **Attribution, controls and episodes** are per player too: each player has their own baseline, controls and episodes, built from their own score,
   Director state and play style. With attribution on (`UseAttribution`, on by default) every player's score is sampled once a second even when no
   decision is being watched, because the baseline and the controls need it; with the learning off nothing is sampled.
@@ -451,3 +547,6 @@ It all runs where the manager runs (single player, host or server) and uses the 
   did not run in between). Applying the configuration again, or a reset, ends what was being watched with an `Interrupted` verdict, as in single player.
 - **Group:** the rules of a group and the group Director are not part of the learning. Only the rules of the config (`Rules`) of each player that run in
   the DDA (`Type` `DDA` or `All`) are.
+- **Holdouts** are per player too: each player has their own draws, cases and effects, on their own clock. `ORS.Instance.GetHoldoutEffects(list)` and
+  `GetHoldoutCases(list)` follow the default player; `GetHoldoutEffects(playerId, list)` and `GetHoldoutCases(playerId, list)` (or the same members of `OIDDAContext`) any other.
+  The safety limit (`HoldoutMaxFrustration`) reads the frustration of that player. With the same `HoldoutSeed` every player draws the same sequence of holdouts.

@@ -46,7 +46,7 @@ public static class AttributionModel
         {
             // What the score did over stretches of time that started like this one and had no decision: that is what is expected.
             expected = before + controls.MeanChange;
-            source = BaselineSource.Controls;
+            source = controls.Source == BaselineSource.Holdout ? BaselineSource.Holdout : BaselineSource.Controls;
         }
         else if (pre.HasLevel && options.ReversionSeconds > 0f)
         {

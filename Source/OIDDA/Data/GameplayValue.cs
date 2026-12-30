@@ -185,6 +185,12 @@ public struct GameplayValue
             float f => new GameplayValue(f),
             int i => new GameplayValue(i),
             bool b => new GameplayValue(b),
+            Float2 f2 => new GameplayValue((Vector2)f2),
+            Float3 f3 => new GameplayValue((Vector3)f3),
+            Float4 f4 => new GameplayValue((Vector4)f4),
+            Double2 d2 => new GameplayValue((Vector2)d2),
+            Double3 d3 => new GameplayValue((Vector3)d3),
+            Double4 d4 => new GameplayValue((Vector4)d4),
             Vector2 v2 => new GameplayValue(v2),
             Vector3 v3 => new GameplayValue(v3),
             Vector4 v4 => new GameplayValue(v4),
@@ -200,6 +206,20 @@ public struct GameplayValue
             CubeTexture ct => new GameplayValue(ct),
             _ => default
         };
+    }
+
+    // The value a rule starts from. False when there is none, or OIDDA does not know its type: then the variable must be left as it is.
+    // Only a text or a texture can be null in the game: a rule can still set it.
+    internal static bool TryConvert(object value, ValueType wanted, out GameplayValue result)
+    {
+        if (value == null && (wanted is ValueType.String or ValueType.Texture or ValueType.CubeTexture))
+        {
+            result = new GameplayValue(string.Empty) { Type = wanted };
+            return true;
+        }
+
+        result = ConvertObject(value);
+        return result.Type != ValueType.Float || value is float;
     }
 
     /// <summary>

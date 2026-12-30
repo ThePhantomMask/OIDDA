@@ -1,6 +1,7 @@
-﻿using FlaxEngine;
+using FlaxEngine;
 using OIDDA.Data;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace OIDDA;
 
@@ -481,13 +482,30 @@ public class OIDDAManager : Script
         Delay = OIDDASettings.Delay;
     }
 
+    private bool _isEnabled, _mustStart = true; // _mustStart: enabled, but the variables of its scene were not there yet
+
+    // The plugin uses one manager at a time. OnEnable runs before the plugin knows the new scene: until then it holds what the previous one used.
+    private bool IsInUse => _pluginInstance && ReferenceEquals(_pluginInstance.Manager, this);
+
+    // False when the level has no variables: then there is nothing to send, read or change.
+    internal bool HasGlobals => DefaultContext.HasStore;
+
+    /// <summary> Called by the plugin when the variables and the config of this scene are known, and when the scene is in use again. </summary>
+    internal void OnSceneReady()
+    {
+        if (_isEnabled && _mustStart) Initialize();
+    }
+
     public override void OnEnable()
     {
+        _isEnabled = _mustStart = true;
+        RuleValue.ForgetWarnings();
         Initialize();
     }
 
     public override void OnDisable()
     {
+        _isEnabled = false;
         OIDDAReset();
     }
 
@@ -498,7 +516,7 @@ public class OIDDAManager : Script
         var context = DefaultContext;
         context.BindDirector(Director);
 
-        if (_pluginInstance)
+        if (IsInUse)
         {
             if (_pluginInstance.CurrentStaticORSAgents != null && _pluginInstance.CurrentStaticORSAgents.Count > 0)
                 _pluginInstance.CurrentStaticORSAgents.ForEach(kv => _staticORSDB[kv.Key] = kv.Value);
@@ -506,10 +524,10 @@ public class OIDDAManager : Script
             var globals = _pluginInstance.CurrentGlobals;
             context.SetStore(globals ? new GameplayGlobalsStore(globals) : null);
             _initialValues = globals ? new Dictionary<string, object>(globals.Values) : null;
+            _mustStart = !globals;
 
             if (_pluginInstance.CurrentConfig != null)
-                context.ApplyConfig(_pluginInstance.CurrentConfig);
-        }
+                context.ApplyConfig(_pluginInstance.CurrentConfig);        }
         context.ResetTimers();
 
         // Players registered before this point get the variables and configuration that were not available yet.
@@ -538,13 +556,16 @@ public class OIDDAManager : Script
         // A remote client does not run OIDDA: the server does, and its state reaches the ORS through the state provider.
         if (ORS.IsRemoteClient) return;
 
+        // Another scene with its own manager is on top of this one: wait until it is unloaded.
+        if (_pluginInstance && !IsInUse) return;
+
         var context = DefaultContext;
 
         // The plugin fills CurrentGlobals on scene load, possibly after this script's OnEnable: retry until available.
-        if (!context.HasStore)
+        if (_mustStart)
         {
             Initialize();
-            if (!context.HasStore) return;
+            if (_mustStart) return;
         }
 
         var deltaTime = Time.DeltaTime;
@@ -587,6 +608,79 @@ public class OIDDAManager : Script
         add => DefaultContext.OnDecisionEvaluated += value;
         remove => DefaultContext.OnDecisionEvaluated -= value;
     }
+    /// <summary> Replaces the content of <paramref name="result"/> with the effect of each rule measured with the holdouts of the default player. See <see cref="OIDDAContext.GetHoldoutEffects"/>. </summary>
+    public void GetHoldoutEffects(List<HoldoutEffect> result) => DefaultContext.GetHoldoutEffects(result);
+
+    /// <summary> Replaces the content of <paramref name="result"/> with the latest holdout cases of the default player. See <see cref="OIDDAContext.GetHoldoutCases"/>. </summary>
+    public void GetHoldoutCases(List<HoldoutCase> result) => DefaultContext.GetHoldoutCases(result);
+
+    private bool _warnedHoldouts, _warnedUnsavedRules;
+
+    // Said once for every player: they all share the config.
+    internal void WarnIfHoldoutsCannotRun(LearningSettings settings, bool isUseLearning, bool useHoldouts, bool isUseExperience)
+    {
+        if (_warnedHoldouts || settings == null || !settings.UseHoldouts) return;
+        if (!isUseLearning)
+        {
+            _warnedHoldouts = true;
+            Debug.LogWarning("[OIDDA] UseHoldouts is on, but UseAdaptiveLearning is off: no rule is held out. Turn UseAdaptiveLearning on in the OIDDA config.");
+        }
+        else if (useHoldouts && !isUseExperience)
+        {
+            _warnedHoldouts = true;
+            Debug.LogWarning("[OIDDA] UseHoldouts is on, but UseExperienceModel is off: the frustration is not known, so rules that make the game easier, and those the Director runs too, are never held out " +
+                             "and their effect is not measured. Turn UseExperienceModel on in the OIDDA config.");
+        }
+    }
+
+    internal void WarnUnsavedRules()
+    {
+        if (_warnedUnsavedRules) return;
+
+        _warnedUnsavedRules = true;
+        Debug.LogWarning("[OIDDA] Some DDA rules have no name, or the same name as another: their holdouts are measured, but ExportLearningState leaves them out. Give each rule its own name.");
+    }
+
+    #endregion
+
+    #region Saved learning
+
+    // These follow the default player, who plays the level in single player. For another player use GetContext(playerId): the same members are on OIDDAContext.
+
+    /// <summary>
+    /// What OIDDA has learned about the default player, to be saved by the game: the skill and the holdouts of each session. Null when there is nothing to export from
+    /// (the manager is off, or not started yet): then do not overwrite the save.
+    /// </summary>
+    public string ExportLearningState() => DefaultContext.ExportLearningState();
+
+    /// <summary> What OIDDA has learned about a player. Null when the player is not registered, or there is nothing to export. </summary>
+    public string ExportLearningState(uint playerId) => GetContext(playerId)?.ExportLearningState();
+
+    /// <summary>
+    /// The default player goes on from a state made by <see cref="ExportLearningState()"/>. Before the manager has started the state is kept, and read then.
+    /// Data that cannot be read never throw: OIDDA starts from zero, with a warning.
+    /// </summary>
+    /// <returns><see langword="true"/> when the state was read.</returns>
+    public bool ImportLearningState(string state) => DefaultContext.ImportLearningState(state);
+
+    /// <summary> A player goes on from a state made by <see cref="ExportLearningState(uint)"/>. False when the player is not registered, or the state cannot be read. </summary>
+    public bool ImportLearningState(uint playerId, string state) => GetContext(playerId)?.ImportLearningState(state) ?? false;
+
+    /// <summary> Forgets everything learned about the default player. See <see cref="OIDDAContext.ClearLearningState"/>. </summary>
+    public void ClearLearningState() => DefaultContext.ClearLearningState();
+
+    /// <summary> Forgets everything learned about a player. See <see cref="OIDDAContext.ClearLearningState"/>. </summary>
+    public void ClearLearningState(uint playerId) => GetContext(playerId)?.ClearLearningState();
+
+    /// <summary> Reads a state, with a warning when something is wrong. No state at all is a player who starts now. </summary>
+    internal static LearningState ReadLearningState(string state)
+    {
+        if (string.IsNullOrEmpty(state)) return null;
+        var read = LearningState.FromJson(state, out var error);
+        if (LearningCipher.IsEncrypted(state)) error = "it is encrypted: pass the secret to ImportLearningState";
+        if (read == null) Debug.LogWarning($"[OIDDA] Saved learning: the state was not used, because {error}. OIDDA starts from zero.");
+        return read;
+    }
 
     #endregion
 
@@ -620,6 +714,35 @@ public class OIDDAManager : Script
 
         _warnedStyleClauses = true;
         Debug.LogWarning("[OIDDA] The config has rules with style conditions, but UseProfiling is off: those conditions are never met. Turn UseProfiling on in the OIDDA config.");
+    }
+
+    private bool _warnedNames, _warnedOperators;
+
+    // A new metric, condition or value that is not filled in yet: it is left out, the rest works.
+    internal void WarnIfNamesAreMissing(OIDDAConfig config)
+    {
+        if (_warnedNames) return;
+        if (!(config.Metrics?.Any(m => m != null && string.IsNullOrEmpty(m.MetricName)) ?? false) &&
+            !RulesUse(config.Rules, c => c?.Clauses?.Any(x => x != null && string.IsNullOrEmpty(x.MetricName)) ?? false) &&
+            !(config.Rules?.Any(r => r != null && r.Type != RuleType.None && (HasNoTarget(r) || (r.RuleExceptions?.Any(HasNoTarget) ?? false))) ?? false)) return;
+
+        _warnedNames = true;
+        Debug.LogWarning("[OIDDA] The config has metrics, conditions or rule values with no name of a variable: they are left out (a condition with no name is never met).");
+    }
+
+    static bool HasNoTarget(Rule rule) => rule?.Values?.Any(v => v != null && string.IsNullOrEmpty(v.TargetGlobal)) ?? false;
+
+    // The score filter lets only Add, Multiply, Subtract and Set through. The values of an exception are not filtered.
+    internal void WarnIfOperatorsNeverAct(OIDDAConfig config)
+    {
+        if (_warnedOperators || config.Rules == null) return;
+
+        var names = config.Rules.Where(r => r != null && r.Type != RuleType.None && !r.IgnoreScoreFilter && (r.Values?.Any(v => v != null &&
+            v.Operator is AdjustmentOperator.Divide or AdjustmentOperator.Toggle or AdjustmentOperator.Append) ?? false)).Select(r => $"'{r.RuleName}'").ToList();
+        if (names.Count == 0) return;
+
+        _warnedOperators = true;
+        Debug.LogWarning($"[OIDDA] Divide, Toggle and Append never act in these rules: {string.Join(", ", names)}. Turn IgnoreScoreFilter on in the rule, and choose with Context when it acts.");
     }
 
     static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;
@@ -715,11 +838,67 @@ public class OIDDAManager : Script
 
     #endregion
 
+    #region Skill estimate
+
+    // The members without a player act on the default player; each player has an estimate of their own (see OIDDAContext).
+
+    /// <summary> Tells the skill estimate of the default player that they won or lost a challenge. See <see cref="OIDDAContext.ReportAttempt"/>. </summary>
+    public void ReportAttempt(bool success, float? difficulty = null) => DefaultContext.ReportAttempt(success, difficulty);
+
+    /// <summary> Starts a challenge for the default player. See <see cref="OIDDAContext.BeginAttempt"/>. </summary>
+    public void BeginAttempt(string challengeId) => DefaultContext.BeginAttempt(challengeId);
+
+    /// <summary> Ends a challenge of the default player. See <see cref="OIDDAContext.EndAttempt"/>. </summary>
+    public void EndAttempt(string challengeId, bool success) => DefaultContext.EndAttempt(challengeId, success);
+
+    /// <summary> Abandons a challenge of the default player. See <see cref="OIDDAContext.CancelAttempt"/>. </summary>
+    public void CancelAttempt(string challengeId) => DefaultContext.CancelAttempt(challengeId);
+
+    private bool _warnedNoAttempts, _warnedNoDifficulty, _warnedSkillWithoutModel, _warnedFlowLevel;
+
+    internal void WarnNoDifficulty(string name, string what)
+    {
+        if (_warnedNoDifficulty) return;
+
+        _warnedNoDifficulty = true;
+        Debug.LogWarning($"[OIDDA] Skill: attempt{name} {what}, but there is no measured Difficulty and none was given, so nothing is learned from it. " +
+                         "Add a metric with Dimension = Difficulty, or pass the difficulty to ReportAttempt. (Said once.)");
+    }
+
+    // The estimate is on but the game never reports an attempt: said once, by the first player who waited long enough.
+    internal void WarnNoAttempts()
+    {
+        if (_warnedNoAttempts) return;
+
+        _warnedNoAttempts = true;
+        Debug.LogWarning("[OIDDA] UseSkillEstimate is on, but the game has not reported any attempt: the challenge gap is still Difficulty - Performance. " +
+                         "Call ORS.Instance.BeginAttempt and EndAttempt (or ReportAttempt): see Docs/SkillEstimate.md.");
+    }
+
+    internal void WarnIfSkillWithoutModel(OIDDAConfig config)
+    {
+        if (config.UseExperienceModel || _warnedSkillWithoutModel || config.ExperienceSettings == null || !config.ExperienceSettings.UseSkillEstimate) return;
+
+        _warnedSkillWithoutModel = true;
+        Debug.LogWarning("[OIDDA] UseSkillEstimate is on, but UseExperienceModel is off: the skill is not estimated. Turn UseExperienceModel on in the OIDDA config.");
+    }
+
+    internal void WarnIfFlowLevelWithoutSkill(OIDDAConfig config)
+    {
+        var settings = config.ExperienceSettings;
+        if (_warnedFlowLevel || settings == null || !(settings.FlowLevelWeight > 0f) || config.UseExperienceModel && settings.UseSkillEstimate) return;
+
+        _warnedFlowLevel = true;
+        Debug.LogWarning("[OIDDA] FlowLevelWeight is over 0, but the skill is not estimated: the flow keeps reading only the gap. Turn UseExperienceModel and UseSkillEstimate on in the OIDDA config.");
+    }
+
+    #endregion
+
     #region ORS Agent Management
 
     public bool Connect(string AgentName)
     {
-        if (_staticORSDB.ContainsKey(AgentName))
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName))
         {
             var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected++;
@@ -741,7 +920,8 @@ public class OIDDAManager : Script
 
     public bool Disconnect(string AgentName)
     {
-        if (_staticORSDB.ContainsKey(AgentName))
+        // Never under zero: a disconnection too many would make the next connection count for nothing.
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName) && _staticORSDB[AgentName].TotalORSAgentsConnected > 0)
         {
             var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected--;
@@ -753,7 +933,7 @@ public class OIDDAManager : Script
 
     public bool Disconnect(string ID, ORSType type)
     {
-        if (_orsAgentDB.ContainsKey(ID))
+        if (!string.IsNullOrEmpty(ID) && _orsAgentDB.ContainsKey(ID))
         {
             _orsAgentDB.Remove(ID);
             return true;

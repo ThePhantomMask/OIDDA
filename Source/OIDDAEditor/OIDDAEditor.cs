@@ -39,11 +39,16 @@ public class OIDDAEditor : EditorPlugin
         _settingsProxy = new CustomSettingsProxy(typeof(OIDDASettings), _settingName);
         Editor.ContentDatabase.AddProxy(_settingsProxy);
 
-        _pluginButton = Editor.UI.MainMenu.GetButton("Plugins") ?? Editor.UI.MainMenu.AddButton("Plugins");
-        _openButton = _pluginButton.ContextMenu.AddButton("Open OIDDA Settings", () =>
+        // There is no menu when the editor runs without a window (-headless, as build servers do).
+        var menu = Editor.UI?.MainMenu;
+        if (menu != null)
         {
-            Editor.ContentEditing.Open(_jsonAsset);
-        });
+            _pluginButton = menu.GetButton("Plugins") ?? menu.AddButton("Plugins");
+            _openButton = _pluginButton.ContextMenu.AddButton("Open OIDDA Settings", () =>
+            {
+                Editor.ContentEditing.Open(_jsonAsset);
+            });
+        }
 
         Editor.ContentDatabase.Rebuild(true);
     }
@@ -51,7 +56,7 @@ public class OIDDAEditor : EditorPlugin
     public override void DeinitializeEditor()
     {
         Editor.ContentDatabase.RemoveProxy(_settingsProxy);
-        _openButton.Dispose();
+        _openButton?.Dispose();
         _openButton = null;
         _pluginButton = null;
         Content.UnloadAsset(_jsonAsset);

@@ -1,0 +1,4 @@
+bin/
+obj/
+# The root .gitignore drops *.csproj (Flax generates them); this one is hand-written.
+!OIDDA.PemTests.csproj

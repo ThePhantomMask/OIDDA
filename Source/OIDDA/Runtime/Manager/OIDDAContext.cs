@@ -1,4 +1,4 @@
-﻿using FlaxEngine;
+using FlaxEngine;
 using OIDDA.Data;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,11 +20,18 @@ public sealed class OIDDAContext
     readonly DecisionLog _decisionLog = new();
     readonly OutcomeEvaluator _outcomes = new();
     readonly AdaptiveLearner _learner = new();
-    readonly List<DecisionEvaluation> _evaluations = new(), _evaluationScratch = new();
+    readonly HoldoutExperiment _holdouts = new();
+    readonly List<int> _firedRules = new(), _interrupted = new();
+    readonly List<DecisionEvaluation> _evaluations = new(), _evaluationQueue = new();
     readonly List<RuleValue> _appliedValues = new();
     DirectorManager _director;
 
-    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseExperience, _isUseLearning, _applyLearning, _isAnalyzing;
+    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseExperience, _isUseLearning, _applyLearning, _useHoldouts, _isAnalyzing;
+
+    // Saved learning: ready once the config is known. The skill of an imported state is kept while the estimate is off, so the next save still has it.
+    bool _learningReady;
+    SavedSkill _savedSkill;
+    float _timeWithoutAttempts;
     float _timeSinceLastUpdate, _timeSinceLastAdjustment, _outcomeTimer;
     readonly List<string> _outcomeVariableNames = new();
     readonly List<float> _outcomeVariables = new();
@@ -116,6 +123,7 @@ public sealed class OIDDAContext
         _director.currentConfig = config;
         _isUseSmoothing = config.UseDDASmoothing;
         _director.isDirectorSmoothing = config.OverrideDirectorSmoothing ? config.UseDirectorSmoothing : _isUseSmoothing;
+        _director.ShareSmoothing(_smoothing);
         _isUseDirector = config.UseDirector;
         _isUseProfiling = config.UseProfiling;
         _profiler.Configure(config.ProfileRules, config.ProfileSettings);
@@ -126,8 +134,14 @@ public sealed class OIDDAContext
         _isUseLearning = config.UseAdaptiveLearning;
         _decisionLog.Resize(config.LearningSettings?.DecisionLogSize ?? DecisionLog.DefaultCapacity);
         ConfigureOutcomes(config.LearningSettings);
+        ConfigureHoldouts(config.LearningSettings);
         _owner.WarnIfStyleClausesWithoutProfiling(config);
         _owner.WarnIfExperienceClausesWithoutModel(config);
+        _owner.WarnIfSkillWithoutModel(config);
+        _owner.WarnIfFlowLevelWithoutSkill(config);
+        _owner.WarnIfNamesAreMissing(config);
+        _owner.WarnIfOperatorsNeverAct(config);
+        if (HasStore) StartLearningState();
     }
 
     internal void ResetTimers() => _timeSinceLastUpdate = _timeSinceLastAdjustment = 0f;
@@ -140,6 +154,8 @@ public sealed class OIDDAContext
 
     internal void Reset()
     {
+        _learningReady = false;
+        _savedSkill = null;
         if (HasStore) Store.ResetValues();
         _smoothing.Clear();
         _director.ResetSmoothing();
@@ -151,6 +167,7 @@ public sealed class OIDDAContext
         _outcomes.Clear();
         CollectEvaluations();
         _learner.Clear();
+        _holdouts.Clear();
         _outcomeTimer = 0f;
         _lastSendTime.Clear();
         _lastReceiveTime.Clear();
@@ -167,6 +184,8 @@ public sealed class OIDDAContext
         if (_isUseSmoothing) _smoothing.SmoothUpdate(deltaTime);
         if (_isUseDirector) _director.OnDirectorUpdate(deltaTime, Effective);
         if (_isUseExperience && _experience.ShouldUpdate(deltaTime)) UpdateExperience();
+        if (_useHoldouts) InterruptUnsafeHoldouts();
+        if (_isUseExperience) WarnIfNoAttempts(deltaTime);
         if (_isUseProfiling && _profiler.ShouldUpdate(deltaTime)) UpdateProfiler();
         if (_isUseLearning) UpdateOutcomes(deltaTime);
         _timeSinceLastUpdate += deltaTime;
@@ -234,8 +253,11 @@ public sealed class OIDDAContext
         if (config == null || config.Metrics == null || config.Metrics.Count == 0 ||
             !config.HasRulesFor(RuleType.DDA)) return;
 
+        // A rule set free by the interruption of its holdout does not wait for the cooldown that the holdout itself started.
+        bool postponed = _useHoldouts && _holdouts.HasPostponed(Age);
+
         // Cheap early exit: nothing below can use a cooldown shorter than the smallest multiplier.
-        if (_timeSinceLastAdjustment < _owner.AdjustmentCooldown * MinCooldownFactor) return;
+        if (!postponed && _timeSinceLastAdjustment < _owner.AdjustmentCooldown * MinCooldownFactor) return;
 
         // GameplayGlobals.Values can be a marshalled copy: read it once per cycle.
         var values = Effective.Values;
@@ -265,7 +287,12 @@ public sealed class OIDDAContext
 
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
         var cooldown = dynamicCooldown(score);
-        if (_timeSinceLastAdjustment < cooldown) return;
+        if (_timeSinceLastAdjustment < cooldown)
+        {
+            // Only those rules, and no cooldown starts over: the holdout has already counted as this firing, for every other rule.
+            if (postponed) ApplyRules(values, score, baseScore, cooldown, usesModelScore, modelScore, onlyPostponed: true);
+            return;
+        }
 
         int rulesApplied = ApplyRules(values, score, baseScore, cooldown, usesModelScore, modelScore);
 
@@ -335,11 +362,14 @@ public sealed class OIDDAContext
     bool UsesModelScore => _isUseExperience && _experience.IsReady && _experience.Settings.DdaScoreSource == DdaScoreSource.Model;
 
     int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown,
-        bool hasModelScore = false, float modelScore = 0f)
+        bool hasModelScore = false, float modelScore = 0f, bool onlyPostponed = false)
     {
         var config = _director.currentConfig;
         var ctx = new DifficultyContext(overallScore, _owner.EasyThreshold, _owner.DifficultThreshold, _isUseProfiling ? _profiler : null, _experience.Current);
         int rulesApplied = 0;
+        var now = Age;
+        if (_useHoldouts) _firedRules.Clear();
+        _smoothing.BeginCycle();
 
         for (int i = 0; i < config.Rules.Count; i++)
         {
@@ -347,26 +377,241 @@ public sealed class OIDDAContext
             if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
 
             if (_isUseLearning) _appliedValues.Clear();
+            if (_useHoldouts && _holdouts.IsBlocked(i, now)) continue;
 
+            // What was learned about this rule in this situation: it can fire less often, and act weaker or stronger.
             float strength = 1f;
             var direction = DirectionOf(overallScore);
             var state = _director.CurrentState;
+            // What is owed is relief: a rule that would now make the game harder waits for its cooldown as usual.
+            bool owed = _useHoldouts && direction == DecisionDirection.Easier && _holdouts.IsPostponed(i, now);
+            if (onlyPostponed && !owed) continue;
             if (_applyLearning)
             {
-                if (!_learner.CanFire(i, direction, _isUseDirector, state, Age, cooldown)) continue;
-                strength = _learner.GetStrength(i, direction, _isUseDirector, state, Age);
+                if (!owed && !_learner.CanFire(i, direction, _isUseDirector, state, now, cooldown)) continue;
+                strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
+            }
+
+            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, strength) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
+            {
+                // For every cooldown a holdout is a firing: otherwise the other rules would act sooner after a skipped rule than after an applied one.
+                rulesApplied++;
+                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
+                continue;
             }
 
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, config.SmoothingSpeed, _owner.DebugMode,
                     _isUseLearning ? _appliedValues : null, strength))
             {
                 rulesApplied++;
-                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, Age);
+                if (_useHoldouts)
+                {
+                    _firedRules.Add(i);
+                    _holdouts.NoteFired(i, now);
+                }
+                if (_applyLearning && !onlyPostponed) _learner.NoteFired(i, direction, _isUseDirector, state, now);
                 if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
             }
         }
+        if (_useHoldouts) _holdouts.EndCycle(_firedRules);
         return rulesApplied;
     }
+
+    #region Holdouts
+
+    // The clock of the holdouts is Age too, like the rest of the learning: a player kept aside after leaving does not age.
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the effect of each rule measured with the holdouts of this player, in each situation. Empty with holdouts off.
+    /// </summary>
+    public void GetHoldoutEffects(List<HoldoutEffect> result) => _holdouts.GetEffects(result);
+
+    /// <summary>
+    /// Replaces the content of <paramref name="result"/> with the latest cases of the holdouts of this player (as many as <c>DecisionLogSize</c>), oldest first. Empty with holdouts off.
+    /// </summary>
+    public void GetHoldoutCases(List<HoldoutCase> result) => _holdouts.GetCases(result);
+
+    void ConfigureHoldouts(LearningSettings settings)
+    {
+        _holdouts.Configure(_isUseLearning && settings != null && settings.UseHoldouts, settings?.HoldoutProbability ?? 0f, settings?.HoldoutSeed ?? 0,
+            _outcomes.WindowSeconds, settings?.MinHoldoutCases ?? 8, _decisionLog.Capacity);
+        _useHoldouts = _holdouts.Enabled;
+        _outcomes.Holdouts = _useHoldouts ? _holdouts : null;
+        _director.IsHeldOut = _useHoldouts ? rule => _holdouts.IsBlocked(rule, Age) : null;
+        _owner.WarnIfHoldoutsCannotRun(settings, _isUseLearning, _useHoldouts, _isUseExperience);
+    }
+
+    // Known, and within the limit of the holdouts.
+    bool IsFrustrationLow
+    {
+        get
+        {
+            var experience = _experience.Current;
+            return _isUseExperience && experience.IsActive && experience.FrustrationConfidence > 0f &&
+                   experience.Frustration <= _director.currentConfig.LearningSettings.HoldoutMaxFrustration;
+        }
+    }
+
+    // What made a holdout safe at the draw must stay true until its end.
+    void InterruptUnsafeHoldouts()
+    {
+        if (!_holdouts.NeedsSamples || IsFrustrationLow) return;
+
+        _interrupted.Clear();
+        _holdouts.Interrupt(Age, _interrupted);
+        if (!_owner.DebugMode) return;
+        foreach (var rule in _interrupted)
+            Debug.Log($"[OIDDA] Holdout: rule {rule} '{_director.currentConfig.Rules[rule]?.RuleName}' of player {PlayerId} is free again, the frustration is over the limit or not known. The case still counts as held out");
+    }
+
+    // False when chance holds the rule out: now, or since earlier in this window.
+    bool PassesHoldout(int index, Rule rule, DecisionDirection direction, DirectorState state, float strength, float baseScore, float now)
+    {
+        // Only a rule that makes the game harder is always safe to skip, and only if the DDA alone runs it: the Director has its own thresholds, and may be
+        // making the game easier with the same rule. Any other (also in the band, where the direction is not known) needs a frustration
+        // that is known and low.
+        bool alwaysSafe = direction == DecisionDirection.Harder && !(_isUseDirector && rule.RunsIn(RuleType.Director));
+
+        bool allowed = _holdouts.Allow(index, rule.RuleName, direction, _isUseDirector, state, strength, now,
+            baseScore, _outcomes.LevelBefore(now, _isUseDirector, state, baseScore), _owner.EasyThreshold, _owner.DifficultThreshold,
+            alwaysSafe || IsFrustrationLow, !alwaysSafe);
+
+        if (_owner.DebugMode && !allowed)
+            Debug.Log($"[OIDDA] Holdout: rule {index} '{rule.RuleName}' ({direction}) of player {PlayerId} skipped at random, blocked for {_outcomes.WindowSeconds:F0} s");
+        return allowed;
+    }
+
+    #endregion
+
+    #region Saved learning
+
+    // The config is known: a state imported before there was a manager can be read (only by the default player, who plays the level).
+    void StartLearningState()
+    {
+        var config = _director.currentConfig;
+        _holdouts.ConfigureSessions(IdentifyRules(config), LearningSession.Id, LearningSession.Now,
+            config.LearningSettings?.SessionHalfLifeDays ?? 30f, config.LearningSettings?.MaxSavedSessions ?? 20);
+        _learningReady = true;
+
+        if (PlayerId != OIDDAManager.DefaultPlayerId) return;
+
+        var pending = LearningSession.Pending;
+        LearningSession.Pending = null;
+        if (pending != null) ImportLearningState(pending);
+    }
+
+    // A rule is known by its name, never by its position. Without a name of its own it cannot be found again.
+    (string, string)?[] IdentifyRules(OIDDAConfig config)
+    {
+        var count = new Dictionary<string, int>();
+        var rules = config.Rules ?? new List<Rule>();
+        foreach (var rule in rules)
+            if (rule != null && !string.IsNullOrEmpty(rule.RuleName)) count[rule.RuleName] = count.GetValueOrDefault(rule.RuleName) + 1;
+
+        var result = new (string, string)?[rules.Count];
+        var unsaved = false;
+        for (int i = 0; i < result.Length; i++)
+        {
+            var rule = rules[i];
+            if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
+            if (string.IsNullOrEmpty(rule.RuleName) || count[rule.RuleName] > 1) unsaved = true;
+            else result[i] = (rule.RuleName, ConfigFingerprint.OfRule(rule, config, _owner.EasyThreshold, _owner.DifficultThreshold, _outcomes.WindowSeconds, _owner.AdjustmentCooldown, _director));
+        }
+
+        if (unsaved && _useHoldouts) _owner.WarnUnsavedRules();
+        return result;
+    }
+
+    /// <summary>
+    /// What OIDDA has learned about this player, to be saved by the game: the skill and the holdouts of each session. Null when there is nothing to export from
+    /// (the manager is off, or not started yet): then do not overwrite the save.
+    /// </summary>
+    public string ExportLearningState()
+    {
+        if (!_learningReady) return PlayerId == OIDDAManager.DefaultPlayerId ? LearningSession.Pending : null;
+
+        var skill = _savedSkill;
+        if (_experience.UsesSkill)
+        {
+            var s = _experience.Skill;
+            skill = s.AttemptCount == 0 ? null : new SavedSkill
+            {
+                Skill = s.Skill, Uncertainty = s.Uncertainty, Attempts = s.AttemptCount, EndedAt = System.Math.Max(0, LearningSession.Now()),
+                Fingerprint = ConfigFingerprint.OfDifficulty(_director.currentConfig)
+            };
+        }
+        return new LearningState { Version = LearningState.CurrentVersion, Skill = skill, Sessions = _holdouts.Export() }.ToJson();
+    }
+
+    /// <summary>
+    /// Goes on from a state made by <see cref="ExportLearningState"/>. It replaces the skill and the holdouts of this player, also those of the level being played:
+    /// call it when the player starts. Data that cannot be read never throw: OIDDA starts from zero, with a warning.
+    /// Before the manager has started, only the default player keeps the state, to read it then.
+    /// </summary>
+    /// <returns><see langword="true"/> when the state was read.</returns>
+    public bool ImportLearningState(string state)
+    {
+        var read = OIDDAManager.ReadLearningState(state);
+        if (!_learningReady)
+        {
+            if (PlayerId != OIDDAManager.DefaultPlayerId) return false;
+            LearningSession.Pending = read != null ? state : null;
+            return read != null;
+        }
+
+        _savedSkill = null;
+        if (_experience.UsesSkill) _experience.Skill.Reset();
+        if (read == null)
+        {
+            _holdouts.Clear();
+            return false;
+        }
+
+        var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
+        _holdouts.Import(read.Sessions, dropped);
+        if (dropped.Count > 0)
+            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing, the observation window, the score of the model or (Type All) the Director " +
+                             "have changed since, so the old cases cannot be compared with the new ones.");
+
+        if (read.Skill == null) return true;
+        if (!_experience.UsesSkill)
+        {
+            _savedSkill = read.Skill;
+            return true;
+        }
+
+        var settings = _experience.Settings;
+        var extra = settings.SkillUncertaintyGrowthPerDay * System.Math.Sqrt(System.Math.Max(0L, LearningSession.Now() - read.Skill.EndedAt) / 86400.0);
+        if (read.Skill.Fingerprint != ConfigFingerprint.OfDifficulty(_director.currentConfig))
+        {
+            extra = settings.SkillInitialUncertainty;
+            Debug.LogWarning("[OIDDA] Saved learning: the Difficulty metrics or SkillScale have changed since, so the saved skill is only a starting point (confidence 0).");
+        }
+        _experience.Skill.Restore((float)read.Skill.Skill, (float)read.Skill.Uncertainty, read.Skill.Attempts, (float)extra);
+        return true;
+    }
+
+    /// <summary>
+    /// Forgets everything learned about this player: the skill, the holdouts and the saved sessions, the adaptive learning, the play style and the experience model.
+    /// For a new game or another player. The save itself belongs to the game: overwrite it or delete it.
+    /// </summary>
+    public void ClearLearningState()
+    {
+        // The session id belongs to the run: only the default player, who stands for a new game, starts a new one.
+        if (PlayerId == OIDDAManager.DefaultPlayerId) LearningSession.Renew();
+        _savedSkill = null;
+        _experience.Reset();
+        _profiler.Reset();
+        _decisionLog.Clear();
+        _outcomes.Clear();
+        CollectEvaluations();
+        _evaluations.Clear();
+        _learner.Clear();
+        _holdouts.Clear();
+        if (_learningReady) StartLearningState();
+    }
+
+    #endregion
 
     #region Adaptive Learning
 
@@ -436,7 +681,7 @@ public sealed class OIDDAContext
     void UpdateOutcomes(float deltaTime)
     {
         // The attribution needs the score all the time (the moment before a decision, the typical level of a Director state).
-        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling) return;
+        if (_outcomes.PendingCount == 0 && !_outcomes.ContinuousSampling && !_holdouts.NeedsSamples) return;
 
         _outcomeTimer += deltaTime;
         if (_outcomeTimer < OutcomeEvaluator.SampleIntervalSeconds) return;
@@ -446,25 +691,35 @@ public sealed class OIDDAContext
         if (metrics == null || metrics.Count == 0) return;
 
         var values = Effective.Values;
+        bool hasScore = MetricsAggregator.HasOverallKey(metrics, values);
+
+        // Also without a score: a case whose samples are missing must end, and give its rule back.
+        if (_useHoldouts && !hasScore) _holdouts.Update(Age);
 
         // No metric of the score has a value yet: the score would be a neutral 0.5 that means nothing.
-        if (!MetricsAggregator.HasOverallKey(metrics, values)) return;
+        if (!hasScore) return;
 
         ReadOutcomeVariables(values);
         var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
-        _outcomes.Sample(Age, MetricsAggregator.CalculateOverallScore(metrics, values), _outcomeVariables, _isUseDirector, _director.CurrentState,
+        float score = MetricsAggregator.CalculateOverallScore(metrics, values);
+        if (_useHoldouts) _holdouts.Sample(Age, score);
+        _outcomes.Sample(Age, score, _outcomeVariables, _isUseDirector, _director.CurrentState,
             hasStyle, hasStyle ? _profiler.DominantStyles[0] : default);
         _outcomes.Update(Age, _owner.EasyThreshold, _owner.DifficultThreshold);
+        if (_useHoldouts) _holdouts.Update(Age);
         CollectEvaluations();
     }
 
     void CollectEvaluations()
     {
-        _evaluationScratch.Clear();
-        _outcomes.TakeResults(_evaluationScratch);
+        // The game can act while it is told of a verdict (send a value, clear the learning, turn the manager off), and that brings us here again:
+        // each verdict leaves the queue before it is told, so the inner call goes on with the next ones and none is lost or told twice.
+        _outcomes.TakeResults(_evaluationQueue);
 
-        foreach (var evaluation in _evaluationScratch)
+        while (_evaluationQueue.Count > 0)
         {
+            var evaluation = _evaluationQueue[0];
+            _evaluationQueue.RemoveAt(0);
             _evaluations.Add(evaluation);
             while (_evaluations.Count > _decisionLog.Capacity) _evaluations.RemoveAt(0);
 
@@ -482,6 +737,7 @@ public sealed class OIDDAContext
                           (evaluation.EpisodeId >= 0 ? $", episode {evaluation.EpisodeId} (chain {evaluation.EpisodeRootId}, segment {evaluation.SegmentIndex}; {evaluation.EpisodeDecisionCount} decisions, {evaluation.DistinctRuleCount} rule(s), in {evaluation.EpisodeSeconds:F0} s, share {evaluation.CreditShare:F2})" : ""));
             }
 
+            // Learn first, so the subscribers see the strategy that follows from this verdict.
             if (_applyLearning)
             {
                 var change = _learner.Learn(evaluation);
@@ -618,6 +874,62 @@ public sealed class OIDDAContext
 
     #endregion
 
+    #region Skill estimate
+
+    // Every player has an estimate of their own, and their own open challenges: the same challenge id can be open for two players at once.
+
+    /// <summary>
+    /// Tells this player's skill estimate that the player has just won or lost a challenge. Without a difficulty (0-100) the measured Difficulty is used;
+    /// when there is none either, nothing is learned. Does nothing unless UseExperienceModel and UseSkillEstimate are on.
+    /// </summary>
+    public void ReportAttempt(bool success, float? difficulty = null) =>
+        LogAttempt(_experience.ReportAttempt(success, difficulty), success ? "won" : "lost", "");
+
+    /// <summary>
+    /// Starts a challenge and remembers how hard the game is now for this player. Starting again a challenge that is still open abandons the first one.
+    /// </summary>
+    public void BeginAttempt(string challengeId) => LogAttempt(_experience.BeginAttempt(challengeId), "started", challengeId);
+
+    /// <summary>
+    /// Ends a challenge: the skill estimate learns from it, with the difficulty it started with. Ignored when it was not started, or already ended or cancelled.
+    /// </summary>
+    public void EndAttempt(string challengeId, bool success) =>
+        LogAttempt(_experience.EndAttempt(challengeId, success), success ? "won" : "lost", challengeId);
+
+    /// <summary> Abandons a challenge: it counts neither as a success nor as a failure. </summary>
+    public void CancelAttempt(string challengeId) => LogAttempt(_experience.CancelAttempt(challengeId), "cancelled", challengeId);
+
+    /// <summary> This player's skill estimate. Its confidence is 0 while the estimate is off or has not learned anything yet. </summary>
+    public float Skill => _experience.Current.Skill;
+
+    void LogAttempt(PlayerExperienceModel.AttemptResult result, string what, string challengeId)
+    {
+        if (result == PlayerExperienceModel.AttemptResult.Off) return;
+        string name = string.IsNullOrEmpty(challengeId) ? "" : $" '{challengeId}'";
+
+        if (result == PlayerExperienceModel.AttemptResult.NoDifficulty) _owner.WarnNoDifficulty(name, what);
+
+        if (!_owner.DebugMode) return;
+        if (result == PlayerExperienceModel.AttemptResult.NotOpen)
+            Debug.LogWarning($"[OIDDA] Skill: attempt{name} of player {PlayerId} {what}, but no such attempt is open (never started, already ended or cancelled): ignored");
+        else if (result == PlayerExperienceModel.AttemptResult.Counted)
+            Debug.Log($"[OIDDA] Skill: attempt{name} of player {PlayerId} {what}, skill {_experience.Skill.Skill:F1} +/- {_experience.Skill.Uncertainty:F1} (confidence {_experience.Skill.Confidence:F2})");
+    }
+
+    /// <summary> Seconds of game without a single attempt after which the skill estimate says it has nothing to learn from. </summary>
+    const float NoAttemptsWarningSeconds = 120f;
+
+    // The estimate is on but the game never reports an attempt for this player: the manager says it once for all of them.
+    void WarnIfNoAttempts(float deltaTime)
+    {
+        if (!_experience.UsesSkill || _experience.AttemptsReceived > 0 || _timeWithoutAttempts >= NoAttemptsWarningSeconds) return;
+
+        _timeWithoutAttempts += deltaTime;
+        if (_timeWithoutAttempts >= NoAttemptsWarningSeconds) _owner.WarnNoAttempts();
+    }
+
+    #endregion
+
     #region Values
 
     // Each variable has its own clock (game time, so it does not depend on how many calls are made per frame).
@@ -678,6 +990,7 @@ public sealed class OIDDAContext
 
     public void SetGlobal(string name, object value)
     {
+        if (!HasStore) return;
         if (_owner.Delay != 0f) DelaySender(name, value);
         else Store.SetValue(name, value);
     }
@@ -687,6 +1000,7 @@ public sealed class OIDDAContext
     /// </summary>
     public void SetStaticGlobal(string variable, object value)
     {
+        if (!HasStore) return;
         if (_owner.Delay != 0f)
         {
             DelaySender(variable, value);
@@ -697,16 +1011,25 @@ public sealed class OIDDAContext
         Store.SetValue(variable, value);
     }
 
-    public void QuickSender(string name, object value) { Store.SetValue(name, value); AnalyzeAndApply(); }
+    public void QuickSender(string name, object value)
+    {
+        if (!HasStore) return;
+        Store.SetValue(name, value);
+        AnalyzeAndApply();
+    }
 
     /// <summary>
     /// Writes a value without triggering an analysis (internal use by rules and smoothing).
     /// </summary>
-    internal void WriteGlobal(string name, object value) => Store.SetValue(name, value);
+    internal void WriteGlobal(string name, object value)
+    {
+        if (HasStore) Store.SetValue(name, value);
+    }
 
-    public T GetGlobal<T>(string name) => (_owner.Delay != 0f) ? DelayReceiver<T>(name) : Store.GetValue<T>(name);
+    // Without the variables of the level there is nothing to read: default, as for a name that does not exist.
+    public T GetGlobal<T>(string name) => !HasStore ? default : (_owner.Delay != 0f) ? DelayReceiver<T>(name) : Store.GetValue<T>(name);
 
-    public T QuickReceiver<T>(string name) => Store.GetValue<T>(name);
+    public T QuickReceiver<T>(string name) => !HasStore ? default : Store.GetValue<T>(name);
 
     #endregion
 

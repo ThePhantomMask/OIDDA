@@ -1,4 +1,5 @@
-﻿using FlaxEngine;
+using FlaxEngine;
+using OIDDA.Data;
 using System.Collections.Generic;
 
 namespace OIDDA;
@@ -47,10 +48,14 @@ public sealed class DictionaryValueStore : IValueStore
 
     public Dictionary<string, object> Values => _values;
 
-    /// <summary> Same contract as GameplayGlobals: a missing name or a different type gives the default value. </summary>
-    public T GetValue<T>(string name) => _values.TryGetValue(name, out var value) && value is T typed ? typed : default;
+    /// <summary>
+    /// Same contract as GameplayGlobals: a missing name or a different type gives the default value. A vector is read as the vector type
+    /// asked for (Vector3, Float3 or Double3), as the engine keeps it as one or the other.
+    /// </summary>
+    public T GetValue<T>(string name) => _values.TryGetValue(name, out var value) ? ValueConversion.Read<T>(value) : default;
 
-    public void SetValue(string name, object value) => _values[name] = value;
+    /// <summary> A vector keeps the vector type the variable already has. </summary>
+    public void SetValue(string name, object value) => _values[name] = ValueConversion.Write(value, _values.TryGetValue(name, out var current) ? current : null);
 
     public void ResetValues()
     {
@@ -87,9 +92,19 @@ public sealed class GameplayGlobalsStore : IValueStore
 
     public Dictionary<string, object> Values => Globals.Values;
 
-    public T GetValue<T>(string name) => Globals.GetValue<T>(name);
+    // The engine keeps a vector as a Float or Double one: it is read as the type the game asks for, and written as the type the variable has.
+    public T GetValue<T>(string name) => ValueConversion.Read<T>(Globals.GetValue(name));
 
-    public void SetValue(string name, object value) => Globals.SetValue(name, value);
+    public void SetValue(string name, object value) => Globals.SetValue(name, ValueConversion.Write(value, Globals.GetValue(name)));
 
     public void ResetValues() => Globals.ResetValues();
+}
+
+/// <summary> The vector conversions shared by the stores. </summary>
+internal static class ValueConversion
+{
+    public static T Read<T>(object value) => value is T typed ? typed : OIDDAValue.VectorAs(value, typeof(T)) is T vector ? vector : default;
+
+    public static object Write(object value, object current) =>
+        OIDDAValue.VectorAs(value, value?.GetType()) != null ? OIDDAValue.VectorAs(value, current?.GetType()) ?? value : value;
 }

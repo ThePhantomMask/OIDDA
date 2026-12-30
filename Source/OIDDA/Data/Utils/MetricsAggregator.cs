@@ -9,6 +9,9 @@ namespace OIDDA;
 /// </summary>
 public static class MetricsAggregator
 {
+    // A metric that is not filled in yet, or has no name, is not there.
+    static bool Counts(Metrics metric) => metric != null && !string.IsNullOrEmpty(metric.MetricName) && metric.CountsInOverallScore;
+
     public static float CalculateOverallScore(List<Metrics> metrics, Dictionary<string, object> currentValues)
     {
         if (metrics == null || metrics.Count == 0) return 0.5f;
@@ -19,7 +22,7 @@ public static class MetricsAggregator
         foreach (var metric in metrics)
         {
             // Metrics of a Player Experience Model dimension stay out unless they ask to count (all metrics of older configs are Overall).
-            if (!metric.CountsInOverallScore) continue;
+            if (!Counts(metric)) continue;
 
             if (currentValues.TryGetValue(metric.MetricName, out object value))
             {
@@ -43,7 +46,7 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
-            if (metric == null || !metric.CountsInOverallScore) continue;
+            if (!Counts(metric)) continue;
             if (currentValues.TryGetValue(metric.MetricName, out var value) && value != null) return true;
         }
 
@@ -60,7 +63,7 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
-            if (metric == null || !metric.CountsInOverallScore) continue;
+            if (!Counts(metric)) continue;
             if (currentValues.ContainsKey(metric.MetricName)) return true;
         }
 
@@ -78,7 +81,7 @@ public static class MetricsAggregator
         float total = 0f, used = 0f;
         foreach (var metric in metrics)
         {
-            if (metric == null || !metric.CountsInOverallScore || metric.Weight <= 0f) continue;
+            if (!Counts(metric) || metric.Weight <= 0f) continue;
 
             total += metric.Weight;
             if (currentValues.TryGetValue(metric.MetricName, out var value) && value != null) used += metric.Weight;
@@ -98,7 +101,7 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
-            if (!metric.CountsInOverallScore) continue;
+            if (!Counts(metric)) continue;
             if (!currentValues.TryGetValue(metric.MetricName, out var value)) continue;
             analysis.MetricInfos.Add(metric.GetInfo(value));
         }
@@ -115,7 +118,7 @@ public static class MetricsAggregator
 
         foreach (var metric in metrics)
         {
-            if (!metric.CountsInOverallScore) continue;
+            if (!Counts(metric)) continue;
             if (!currentValues.TryGetValue(metric.MetricName, out var currentValue)) continue;
 
             if (metric.IndicatesDifficulty(currentValue, threshold))

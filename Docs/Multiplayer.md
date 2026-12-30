@@ -292,6 +292,8 @@ player (id 0: the host in a listen server, or single player) has none, because i
   smoothing, ORS delays and timers. Texture and cube texture values are saved as the asset id and loaded again on restore; a texture
   made at run time, or one that no longer exists, is left out. Numbers are stored as floats (a position keeps float precision even
   with large worlds). At most 256 values, names up to 64 characters, strings up to 4096 characters, 64 KB in all.
+  The skill estimate and the holdouts are not in the profile: save them with `ORS.Instance.ExportLearningState(playerId)` and load them
+  with `ImportLearningState(playerId, state)` (see [Saving what OIDDA has learned](SavedLearning.md#several-players-multiplayer)).
 - **When it is saved:** when the player leaves, every `ProfileAutosaveSeconds` (a few players at a time, with each state update, so many players
   never stall a frame), and when the `OIDDANetworkSync` stops (the server stops or the scene ends).
 - **When it is loaded:** when a player identifies and the server has nothing waiting for them in memory (see Reconnection). The

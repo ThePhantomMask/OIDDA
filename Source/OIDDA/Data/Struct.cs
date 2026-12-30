@@ -394,14 +394,116 @@ public readonly struct ControlBaseline
     public readonly float EffectiveCount;
     /// <summary> Controls used. </summary>
     public readonly int Count;
+    /// <summary> <see cref="BaselineSource.Controls"/>, or <see cref="BaselineSource.Holdout"/> when they are holdouts of the rule itself. </summary>
+    public readonly BaselineSource Source;
 
     public ControlBaseline(bool has, float meanChange, float spread, float effectiveCount, int count)
+        : this(has, meanChange, spread, effectiveCount, count, BaselineSource.Controls)
     {
+    }
+
+    public ControlBaseline(bool has, float meanChange, float spread, float effectiveCount, int count, BaselineSource source)
+    {
+        Source = source;
         Has = has;
         MeanChange = meanChange;
         Spread = spread;
         EffectiveCount = effectiveCount;
         Count = count;
+    }
+}
+
+/// <summary>
+/// One case of the holdout experiment: a rule was about to fire, and chance decided if it did.
+/// </summary>
+public readonly struct HoldoutCase
+{
+    /// <summary> Game time (seconds) of the draw. </summary>
+    public readonly float Time;
+    public readonly int RuleIndex;
+    public readonly string RuleName;
+    public readonly DecisionDirection Direction;
+    /// <summary> True when the Director was on: <see cref="DirectorState"/> is then valid. </summary>
+    public readonly bool HasDirector;
+    public readonly DirectorState DirectorState;
+    /// <summary> How strongly the rule acted, or would have. </summary>
+    public readonly float Strength;
+    /// <summary> True when the rule was applied, false when it was held out. </summary>
+    public readonly bool Applied;
+    /// <summary> Probability of a holdout at the draw. </summary>
+    public readonly float HoldoutProbability;
+    /// <summary> Positions of the other rules that fired in the same cycle. </summary>
+    public readonly int[] OtherRules;
+    public readonly HoldoutCaseStatus Status;
+    /// <summary> How far the score moved in the direction of the rule, in score units (positive is better). NaN unless <see cref="Status"/> is Measured. </summary>
+    public readonly float Improvement;
+    /// <summary> True when the rule was held out and then set free before the end of the window, because the frustration went over the limit. It still counts as held out. </summary>
+    public readonly bool Interrupted;
+
+    public HoldoutCase(float time, int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
+        bool applied, float holdoutProbability, int[] otherRules, HoldoutCaseStatus status, float improvement, bool interrupted = false)
+    {
+        Time = time;
+        RuleIndex = ruleIndex;
+        RuleName = ruleName;
+        Direction = direction;
+        HasDirector = hasDirector;
+        DirectorState = directorState;
+        Strength = strength;
+        Applied = applied;
+        HoldoutProbability = holdoutProbability;
+        OtherRules = otherRules ?? System.Array.Empty<int>();
+        Status = status;
+        Improvement = improvement;
+        Interrupted = interrupted;
+    }
+}
+
+/// <summary>
+/// What a rule really does in one situation, from the holdouts: how much better the score did when the rule was applied than when it was skipped at random.
+/// </summary>
+public readonly struct HoldoutEffect
+{
+    public readonly int RuleIndex;
+    public readonly string RuleName;
+    public readonly DecisionDirection Direction;
+    /// <summary> True when the Director was on: <see cref="DirectorState"/> is then valid. </summary>
+    public readonly bool HasDirector;
+    public readonly DirectorState DirectorState;
+    /// <summary> Mean strength of the cases. Cases of very different strengths are different interventions: they have an effect each. </summary>
+    public readonly float Strength;
+    public readonly int AppliedCount, HeldOutCount;
+    /// <summary> Mean improvement with the rule applied and held out, in score units (NaN with no case). </summary>
+    public readonly float AppliedMean, HeldOutMean;
+    /// <summary> Applied minus held out, in score units: over 0 the rule helps, under 0 it harms. NaN while the data are not sufficient. </summary>
+    public readonly float Effect;
+    /// <summary> Standard error of <see cref="Effect"/>. An effect within about two of them cannot be told from none. NaN while the data are not sufficient. </summary>
+    public readonly float StandardError;
+    /// <summary> False while either kind of case has fewer than <c>MinHoldoutCases</c> (old sessions count less): nothing can be said yet. </summary>
+    public readonly bool IsSufficient;
+    /// <summary> Sessions the cases come from: 1 unless a saved state was imported. </summary>
+    public readonly int SessionCount;
+    /// <summary> How many of the <see cref="HeldOutCount"/> were interrupted for the frustration. The more they are, the smaller the effect looks than it is. </summary>
+    public readonly int InterruptedCount;
+
+    public HoldoutEffect(int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
+        int appliedCount, int heldOutCount, float appliedMean, float heldOutMean, float effect, float standardError, bool isSufficient, int sessionCount = 1, int interruptedCount = 0)
+    {
+        RuleIndex = ruleIndex;
+        RuleName = ruleName;
+        Direction = direction;
+        HasDirector = hasDirector;
+        DirectorState = directorState;
+        Strength = strength;
+        AppliedCount = appliedCount;
+        HeldOutCount = heldOutCount;
+        AppliedMean = appliedMean;
+        HeldOutMean = heldOutMean;
+        Effect = effect;
+        StandardError = standardError;
+        IsSufficient = isSufficient;
+        SessionCount = sessionCount;
+        InterruptedCount = interruptedCount;
     }
 }
 
@@ -499,8 +601,16 @@ public readonly struct PlayerExperience
     public readonly float Fatigue;
     public readonly float Frustration;
 
-    /// <summary> Difficulty minus Performance (-100..100): over 0 the game asks more than the player gives. </summary>
+    /// <summary>
+    /// Difficulty minus Performance (-100..100): over 0 the game asks more than the player gives.
+    /// With <c>UseSkillEstimate</c> on it moves toward Difficulty minus <see cref="Skill"/>, as much as <see cref="SkillConfidence"/> says.
+    /// </summary>
     public readonly float ChallengeGap;
+
+    /// <summary> Estimated skill (0-100): the difficulty at which the player wins half of the attempts. 0 with <c>UseSkillEstimate</c> off, 50 before any attempt. </summary>
+    public readonly float Skill;
+    /// <summary> How much <see cref="Skill"/> can be trusted (0-1). 0 with <c>UseSkillEstimate</c> off and before any attempt. </summary>
+    public readonly float SkillConfidence;
 
     public readonly float DifficultyConfidence;
     public readonly float PerformanceConfidence;
@@ -511,7 +621,8 @@ public readonly struct PlayerExperience
 
     internal PlayerExperience(float difficulty, float difficultyConfidence, float performance, float performanceConfidence,
         float stress, float stressConfidence, float engagement, float engagementConfidence,
-        float fatigue, float fatigueConfidence, float frustration, float frustrationConfidence)
+        float fatigue, float fatigueConfidence, float frustration, float frustrationConfidence,
+        float? challengeGap = null, float skill = 0f, float skillConfidence = 0f)
     {
         IsActive = true;
         Difficulty = difficulty;
@@ -526,7 +637,9 @@ public readonly struct PlayerExperience
         FatigueConfidence = fatigueConfidence;
         Frustration = frustration;
         FrustrationConfidence = frustrationConfidence;
-        ChallengeGap = difficulty - performance;
+        ChallengeGap = challengeGap ?? difficulty - performance;
+        Skill = skill;
+        SkillConfidence = skillConfidence;
     }
 
     /// <summary> Value (0-100) of a dimension. 0 for <see cref="ExperienceDimension.Overall"/>, which is not a dimension of the model. </summary>
