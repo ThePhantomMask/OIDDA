@@ -71,10 +71,17 @@ EnemyPos *= Vector3.One;
 ORS.Instance.QuickSender("Enemy Pos", EnemyPos);
 
 // Static Disconnection:
-ORS.Instance.DisconnectORSAgent("Difficulty Level");
-// Dynamic Disconnection:
 ORS.Instance.DisconnectORSAgent();
+// Dynamic Disconnection:
+ORS.Instance.DisconnectORSAgent(ORSType.ReceiverSender);
 ```
+
+## Scenes
+Each level has one `OIDDAManager`, with the variables and the config of its scene.
+
+* A scene **without** an `OIDDAManager` loaded on top of a level (a piece of it, the UI) changes nothing: the level goes on.
+* A scene **with** its own `OIDDAManager` loaded on top takes its place: the ORS talks to the new one, and the level below waits. It goes on when the scene on top is unloaded.
+* When a level is unloaded, its variables go back to their default values. With `GlobalType` = `Single` every scene shares the same variables, so this also resets those of a scene that is still loaded.
 
 # Player Experience Model
 Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate

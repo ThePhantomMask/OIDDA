@@ -71,9 +71,9 @@ namespace FlaxEngine
     }
     public class SettingsBase { }
     public class Actor : Object { public string Name = "A"; }
-    public class Scene : Actor { public bool HasTag(Tag t) => false; public T FindScript<T>() where T : Script => null; }
-    public struct Tag { }
-    public static class Tags { public static Tag Get(string s) => default; }
+    public class Scene : Actor { public string SceneTag; public Script Found; public bool HasTag(Tag t) => SceneTag != null && SceneTag == t.Name; public T FindScript<T>() where T : Script => Found as T; }
+    public struct Tag { public string Name; }
+    public static class Tags { public static Tag Get(string s) => new Tag { Name = s }; }
     public class Script : Object
     {
         public virtual void OnStart() { } public virtual void OnEnable() { } public virtual void OnDisable() { }
@@ -81,7 +81,7 @@ namespace FlaxEngine
     }
     public static class Level
     {
-        public static event Action<Scene, Guid> SceneLoaded;
+        public static event Action<Scene, Guid> SceneLoaded, SceneUnloaded;
         public static T[] GetScripts<T>(Actor a) where T : Script => Array.Empty<T>();
     }
     public static class Engine { public static JsonAsset GetCustomSettings(string k) => null; }

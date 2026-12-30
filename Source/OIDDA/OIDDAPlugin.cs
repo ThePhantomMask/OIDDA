@@ -26,6 +26,18 @@ public class OIDDAPlugin : GamePlugin
     public List<StaticORSAgentEntry> CurrentStaticORSAgents;
     public JsonAssetReference<OIDDAConfig> CurrentOIDDAConfig;
 
+    // What a loaded scene with an OIDDAManager uses. The Current... fields are those of the last one loaded: the others wait until it is unloaded.
+    private sealed class SceneBinding
+    {
+        public Guid Scene;
+        public OIDDAManager Manager;
+        public GameplayGlobals Globals;
+        public List<StaticORSAgentEntry> StaticORSAgents;
+        public JsonAssetReference<OIDDAConfig> Config;
+    }
+
+    private readonly List<SceneBinding> _scenes = new();
+
     public OIDDAPlugin()
     {
         const string description =
@@ -72,35 +84,58 @@ public class OIDDAPlugin : GamePlugin
         if (!Directory.Exists(path)) Directory.CreateDirectory(path);
         
         Level.SceneLoaded += OnSceneLoaded;
+        Level.SceneUnloaded += OnSceneUnloaded;
     }
 
     public override void Deinitialize()
     {
         Level.SceneLoaded -= OnSceneLoaded;
+        Level.SceneUnloaded -= OnSceneUnloaded;
+        _scenes.Clear();
+        Activate();
         _instance = null;
         base.Deinitialize();
     }
 
     private void OnSceneLoaded(Scene currentscene, Guid guid)
     {
-        // Never keep state from the previous scene.
-        Manager = null;
-        CurrentGlobals = null;
-        CurrentStaticORSAgents = null;
-        CurrentOIDDAConfig = default;
+        _scenes.RemoveAll(s => s.Scene == guid || !s.Manager);
 
-        if (Settings == null) return;
-
-        Manager = currentscene.FindScript<OIDDAManager>();
-
-        if (!Manager)
+        var manager = Settings != null ? currentscene.FindScript<OIDDAManager>() : null;
+        if (!manager)
         {
+            // A piece of a level loaded on top of it: the level below goes on. With nothing below, nothing of the previous scene is kept.
+            Activate();
             #if FLAX_EDITOR
-                Debug.LogError("No actor with OIDDAManager script found in scene!");
+                if (Settings != null && !Manager) Debug.LogError("No actor with OIDDAManager script found in scene!");
             #endif
             return;
         }
 
+        var binding = new SceneBinding { Scene = guid, Manager = manager };
+        Bind(binding, currentscene);
+        _scenes.Add(binding);
+        Activate();
+    }
+
+    private void OnSceneUnloaded(Scene scene, Guid guid)
+    {
+        if (_scenes.RemoveAll(s => s.Scene == guid) > 0) Activate();
+    }
+
+    // The last scene loaded is the one in use. Its scripts were enabled before the engine said that it is loaded, so the manager starts from here.
+    private void Activate()
+    {
+        var binding = _scenes.Count > 0 ? _scenes[^1] : null;
+        Manager = binding?.Manager;
+        CurrentGlobals = binding?.Globals;
+        CurrentStaticORSAgents = binding?.StaticORSAgents;
+        CurrentOIDDAConfig = binding != null ? binding.Config : default;
+        if (Manager) Manager.OnSceneReady();
+    }
+
+    private void Bind(SceneBinding binding, Scene currentscene)
+    {
         // One OIDDAManager for each scene: with more, the plugin uses only the one found first and the others would never be connected.
         if (Level.GetScripts<OIDDAManager>(currentscene).Length > 1)
             Debug.LogWarning($"[OIDDA] Scene '{currentscene.Name}' has more than one OIDDAManager. Only one is used: remove the others.");
@@ -110,12 +145,12 @@ public class OIDDAPlugin : GamePlugin
 
         bool single = Settings.GlobalType == GlobalType.Single;
 
-        CurrentStaticORSAgents = HasIndex(Settings.StaticORSGroup, currentIndex) ? Settings.StaticORSGroup[currentIndex] : null;
+        binding.StaticORSAgents = HasIndex(Settings.StaticORSGroup, currentIndex) ? Settings.StaticORSGroup[currentIndex] : null;
 
-        CurrentGlobals = single ? Settings.Global
+        binding.Globals = single ? Settings.Global
             : HasIndex(Settings.Globals, currentIndex) ? Settings.Globals[currentIndex].GlobalValue : null;
 
-        if (!CurrentGlobals)
+        if (!binding.Globals)
         {
            #if FLAX_EDITOR
                 Debug.LogError($"No OIDDA {(single ? "Global" : "Globals")} found.\nPlease check your OIDDA settings.");
@@ -123,10 +158,10 @@ public class OIDDAPlugin : GamePlugin
             return;
         }
 
-        CurrentOIDDAConfig = single ? Settings.Config
+        binding.Config = single ? Settings.Config
             : HasIndex(Settings.Configs, currentIndex) ? Settings.Configs[currentIndex] : default;
 
-        if (!CurrentOIDDAConfig)
+        if (!binding.Config)
         {
            #if FLAX_EDITOR
                 Debug.LogError($"No OIDDA {(single ? "Config" : "Configs")} found.\nPlease check your OIDDA settings.");

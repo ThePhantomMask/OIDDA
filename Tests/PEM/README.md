@@ -48,6 +48,9 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - Level in the flow (`FlowLevelTests.cs`): the values for some levels, its shape, nothing changed while the skill or the difficulty is not known, how much the adjustment need moves,
   a game with and without it, and the settings of the model in the fingerprint of the saved holdouts.
 
+- Scenes and connections (`SceneTests.cs`): levels one after the other and on top of each other, with the events in the order of the engine, values sent before the first update of the manager,
+  a level with no variables, agents disconnected twice or never connected.
+
 ## Traces of master
 
 The traces were written from master 92849e1 with this program built without PEM:

@@ -130,11 +130,12 @@ public class ORS : ORSAgent
     #region DDA API methods
 
     private string ORSID, ORSName;
-    private bool CanReceiveDynamic() => IsDynamicConnected && _oiddaManager.VerifyIsReceiver(ORSID);
-    private bool CanSendDynamic() => IsDynamicConnected && _oiddaManager.VerifyIsSender(ORSID);
-    private bool CanReceiveStatic() => IsStaticConnected && _oiddaManager.VerifyIsStaticReceiver(ORSName);
-    private bool CanSendStatic() => IsStaticConnected && _oiddaManager.VerifyIsStaticSender(ORSName);
+    private bool CanReceiveDynamic() => HasGlobals && IsDynamicConnected && _oiddaManager.VerifyIsReceiver(ORSID);
+    private bool CanSendDynamic() => HasGlobals && IsDynamicConnected && _oiddaManager.VerifyIsSender(ORSID);
+    private bool CanReceiveStatic() => HasGlobals && IsStaticConnected && _oiddaManager.VerifyIsStaticReceiver(ORSName);
+    private bool CanSendStatic() => HasGlobals && IsStaticConnected && _oiddaManager.VerifyIsStaticSender(ORSName);
 
+    private static bool HasGlobals => _oiddaManager && _oiddaManager.HasGlobals;
     private bool IsDynamicConnected => _oiddaManager && !string.IsNullOrEmpty(ORSID) && _oiddaManager.ORSIsConnected(ORSID);
     private bool IsStaticConnected => _oiddaManager && !string.IsNullOrEmpty(ORSName) && _oiddaManager.StaticORSIsConnected(ORSName);
 

@@ -79,13 +79,29 @@ public class OIDDAManager : Script
         _delay = OIDDASettings.Delay;
     }
 
+    private bool _isEnabled, _mustStart = true; // _mustStart: enabled, but the variables of its scene were not there yet
+
+    // The plugin uses one manager at a time. OnEnable runs before the plugin knows the new scene: until then it holds what the previous one used.
+    private bool IsInUse => _pluginInstance && ReferenceEquals(_pluginInstance.Manager, this);
+
+    // False when the level has no variables: then there is nothing to send, read or change.
+    internal bool HasGlobals => _currentGlobal;
+
+    /// <summary> Called by the plugin when the variables and the config of this scene are known, and when the scene is in use again. </summary>
+    internal void OnSceneReady()
+    {
+        if (_isEnabled && _mustStart) Initialize();
+    }
+
     public override void OnEnable()
     {
+        _isEnabled = _mustStart = true;
         Initialize();
     }
 
     public override void OnDisable()
     {
+        _isEnabled = false;
         OIDDAReset();
     }
 
@@ -93,11 +109,12 @@ public class OIDDAManager : Script
     {
         LoadSettings();
 
-        if (_pluginInstance)
+        if (IsInUse)
         {
             if (_pluginInstance.CurrentStaticORSAgents != null && _pluginInstance.CurrentStaticORSAgents.Count > 0)
                 _pluginInstance.CurrentStaticORSAgents.ForEach(kv => _staticORSDB[kv.Key] = kv.Value);
             _currentGlobal = _pluginInstance.CurrentGlobals;
+            _mustStart = !_currentGlobal;
             if (_pluginInstance.CurrentOIDDAConfig)
             {
                 Director.currentConfig = _pluginInstance.CurrentOIDDAConfig.Instance;
@@ -176,7 +193,7 @@ public class OIDDAManager : Script
         if (!postponed && _timeSinceLastAdjustment < AdjustmentCooldown * MinCooldownFactor) return;
 
         // GameplayGlobals.Values can be a marshalled copy: read it once per cycle.
-        var values = _pluginInstance.CurrentGlobals.Values;
+        var values = _currentGlobal.Values;
         float score, baseScore;
 
         if (DebugMode)
@@ -769,11 +786,14 @@ public class OIDDAManager : Script
 
     void OIDDAUpdate()
     {
+        // Another scene with its own manager is on top of this one: wait until it is unloaded.
+        if (_pluginInstance && !IsInUse) return;
+
         // The plugin fills CurrentGlobals on scene load, possibly after this script's OnEnable: retry until available.
-        if (!_currentGlobal)
+        if (_mustStart)
         {
             Initialize();
-            if (!_currentGlobal) return;
+            if (_mustStart) return;
         }
 
         Director.DebugMode = DebugMode;
@@ -1046,7 +1066,7 @@ public class OIDDAManager : Script
 
     public bool Connect(string AgentName)
     {
-        if (_staticORSDB.ContainsKey(AgentName))
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName))
         {
             var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected++;
@@ -1068,7 +1088,8 @@ public class OIDDAManager : Script
 
     public bool Disconnect(string AgentName)
     {
-        if (_staticORSDB.ContainsKey(AgentName))
+        // Never under zero: a disconnection too many would make the next connection count for nothing.
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName) && _staticORSDB[AgentName].TotalORSAgentsConnected > 0)
         {
             var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected--;
@@ -1080,7 +1101,7 @@ public class OIDDAManager : Script
 
     public bool Disconnect(string ID, ORSType type)
     {
-        if (_orsAgentDB.ContainsKey(ID))
+        if (!string.IsNullOrEmpty(ID) && _orsAgentDB.ContainsKey(ID))
         {
             _orsAgentDB.Remove(ID);
             return true;
@@ -1158,12 +1179,14 @@ public class OIDDAManager : Script
 
     public void SetGlobal(string name, object value)
     {
+        if (!_currentGlobal) return;
         if (_delay != 0f) DelaySender(name, value);
         else _currentGlobal.SetValue(name, value);
     }
 
     public void SetStaticGlobal(string NameAgent, object value)
     {
+        if (!_currentGlobal) return;
         var variable = _staticORSDB[NameAgent].GlobalVariable;
 
         if (_delay != 0f)
@@ -1176,18 +1199,26 @@ public class OIDDAManager : Script
         _currentGlobal.SetValue(variable, value);
     }
 
-    public void QuickSender(string name, object value) { _currentGlobal.SetValue(name, value); AnalyzeAndApply(); }
+    public void QuickSender(string name, object value)
+    {
+        if (!_currentGlobal) return;
+        _currentGlobal.SetValue(name, value);
+        AnalyzeAndApply();
+    }
 
     /// <summary>
     /// Writes a value without triggering an analysis (internal use by rules and smoothing).
     /// </summary>
-    internal void WriteGlobal(string name, object value) => _currentGlobal.SetValue(name, value);
+    internal void WriteGlobal(string name, object value)
+    {
+        if (_currentGlobal) _currentGlobal.SetValue(name, value);
+    }
 
-    public T GetGlobal<T>(string name) => (_delay != 0f) ? DelayReceiver<T>(name) : _currentGlobal.GetValue<T>(name);
+    public T GetGlobal<T>(string name) => !_currentGlobal ? default : (_delay != 0f) ? DelayReceiver<T>(name) : _currentGlobal.GetValue<T>(name);
 
     public T GetStaticGlobal<T>(string NameAgent) => GetGlobal<T>(_staticORSDB[NameAgent].GlobalVariable);
 
-    public T QuickReceiver<T>(string name) => _currentGlobal.GetValue<T>(name);
+    public T QuickReceiver<T>(string name) => !_currentGlobal ? default : _currentGlobal.GetValue<T>(name);
     #endregion
 
     public override void OnUpdate()
