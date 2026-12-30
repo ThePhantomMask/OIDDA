@@ -68,6 +68,11 @@ public class DirectorManager
     /// </summary>
     internal PlayerExperienceModel Experience { get; set; }
 
+    /// <summary>
+    /// Tells if a rule, by its place in the list, is held out now: the Director must not run it either. Set by the manager (null when holdouts are off); not serialized.
+    /// </summary>
+    internal System.Func<int, bool> IsHeldOut { get; set; }
+
     // The model is used only when on and after its first update: before that, everything runs as without it.
     bool UsesExperience => Experience != null && Experience.IsReady;
 
@@ -410,9 +415,12 @@ public class DirectorManager
         var difficult = Mathf.Max(stressRate, fatigueRate);
 
         int rulesApplied = 0;
-        foreach (var rule in currentConfig.Rules)
+        for (int i = 0; i < currentConfig.Rules.Count; i++)
         {
+            var rule = currentConfig.Rules[i];
             if (rule == null || !rule.RunsIn(RuleType.Director)) continue;
+            // A rule of both systems is held out as a whole, or its holdouts would measure nothing.
+            if (IsHeldOut != null && IsHeldOut(i)) continue;
 
             var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult, Profile, UsesExperience ? Experience.Current : default);

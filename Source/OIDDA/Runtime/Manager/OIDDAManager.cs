@@ -169,8 +169,11 @@ public class OIDDAManager : Script
         if (config == null || config.Metrics == null || config.Metrics.Count == 0 ||
             !config.HasRulesFor(RuleType.DDA)) return;
 
+        // A rule set free by the interruption of its holdout does not wait for the cooldown that the holdout itself started.
+        bool postponed = _useHoldouts && _holdouts.HasPostponed(Time.GameTime);
+
         // Cheap early exit: nothing below can use a cooldown shorter than the smallest multiplier.
-        if (_timeSinceLastAdjustment < AdjustmentCooldown * MinCooldownFactor) return;
+        if (!postponed && _timeSinceLastAdjustment < AdjustmentCooldown * MinCooldownFactor) return;
 
         // GameplayGlobals.Values can be a marshalled copy: read it once per cycle.
         var values = _pluginInstance.CurrentGlobals.Values;
@@ -200,7 +203,12 @@ public class OIDDAManager : Script
 
         if (_isUseDirector) score = ApplyDirectorInfluence(score);
         var cooldown = dynamicCooldown(score);
-        if (_timeSinceLastAdjustment < cooldown) return;
+        if (_timeSinceLastAdjustment < cooldown)
+        {
+            // Only those rules, and no cooldown starts over: the holdout has already counted as this firing, for every other rule.
+            if (postponed) ApplyRules(values, score, baseScore, cooldown, usesModelScore, modelScore, onlyPostponed: true);
+            return;
+        }
 
         int rulesApplied = ApplyRules(values, score, baseScore, cooldown, usesModelScore, modelScore);
 
@@ -272,7 +280,7 @@ public class OIDDAManager : Script
     bool UsesModelScore => _isUseExperience && _experience.IsReady && _experience.Settings.DdaScoreSource == DdaScoreSource.Model;
 
     int ApplyRules(Dictionary<string, object> currentValues, float overallScore, float baseScore, float cooldown,
-        bool hasModelScore = false, float modelScore = 0f)
+        bool hasModelScore = false, float modelScore = 0f, bool onlyPostponed = false)
     {
         var config = Director.currentConfig;
         var ctx = new DifficultyContext(overallScore, EasyThreshold, DifficultThreshold, _isUseProfiling ? _profiler : null, _experience.Current);
@@ -292,9 +300,12 @@ public class OIDDAManager : Script
             float strength = 1f;
             var direction = DirectionOf(overallScore);
             var state = Director.CurrentState;
+            // What is owed is relief: a rule that would now make the game harder waits for its cooldown as usual.
+            bool owed = _useHoldouts && direction == DecisionDirection.Easier && _holdouts.IsPostponed(i, now);
+            if (onlyPostponed && !owed) continue;
             if (_applyLearning)
             {
-                if (!_learner.CanFire(i, direction, _isUseDirector, state, now, cooldown)) continue;
+                if (!owed && !_learner.CanFire(i, direction, _isUseDirector, state, now, cooldown)) continue;
                 strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
             }
 
@@ -310,8 +321,12 @@ public class OIDDAManager : Script
                     _isUseLearning ? _appliedValues : null, strength))
             {
                 rulesApplied++;
-                if (_useHoldouts) _firedRules.Add(i);
-                if (_applyLearning) _learner.NoteFired(i, direction, _isUseDirector, state, now);
+                if (_useHoldouts)
+                {
+                    _firedRules.Add(i);
+                    _holdouts.NoteFired(i, now);
+                }
+                if (_applyLearning && !onlyPostponed) _learner.NoteFired(i, direction, _isUseDirector, state, now);
                 if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
             }
         }
@@ -337,6 +352,7 @@ public class OIDDAManager : Script
             _outcomes.WindowSeconds, settings?.MinHoldoutCases ?? 8, _decisionLog.Capacity);
         _useHoldouts = _holdouts.Enabled;
         _outcomes.Holdouts = _useHoldouts ? _holdouts : null;
+        Director.IsHeldOut = _useHoldouts ? rule => _holdouts.IsBlocked(rule, Time.GameTime) : null;
 
         if (_warnedHoldouts || settings == null || !settings.UseHoldouts) return;
         if (!_isUseLearning)
@@ -347,23 +363,47 @@ public class OIDDAManager : Script
         else if (_useHoldouts && !_isUseExperience)
         {
             _warnedHoldouts = true;
-            Debug.LogWarning("[OIDDA] UseHoldouts is on, but UseExperienceModel is off: the frustration is not known, so rules that make the game easier are never held out " +
+            Debug.LogWarning("[OIDDA] UseHoldouts is on, but UseExperienceModel is off: the frustration is not known, so rules that make the game easier, and those the Director runs too, are never held out " +
                              "and their effect is not measured. Turn UseExperienceModel on in the OIDDA config.");
         }
+    }
+
+    // Known, and within the limit of the holdouts.
+    bool IsFrustrationLow
+    {
+        get
+        {
+            var experience = _experience.Current;
+            return _isUseExperience && experience.IsActive && experience.FrustrationConfidence > 0f &&
+                   experience.Frustration <= Director.currentConfig.LearningSettings.HoldoutMaxFrustration;
+        }
+    }
+
+    private readonly List<int> _interrupted = new();
+
+    // What made a holdout safe at the draw must stay true until its end.
+    void InterruptUnsafeHoldouts()
+    {
+        if (!_holdouts.NeedsSamples || IsFrustrationLow) return;
+
+        _interrupted.Clear();
+        _holdouts.Interrupt(Time.GameTime, _interrupted);
+        if (!DebugMode) return;
+        foreach (var rule in _interrupted)
+            Debug.Log($"[OIDDA] Holdout: rule {rule} '{Director.currentConfig.Rules[rule]?.RuleName}' is free again, the frustration is over the limit or not known. The case still counts as held out");
     }
 
     // False when chance holds the rule out: now, or since earlier in this window.
     bool PassesHoldout(int index, Rule rule, DecisionDirection direction, DirectorState state, float strength, float baseScore, float now)
     {
-        // Only a rule that makes the game harder is always safe to skip. Any other (also in the band, where the direction is not known) needs a frustration
+        // Only a rule that makes the game harder is always safe to skip, and only if the DDA alone runs it: the Director has its own thresholds, and may be
+        // making the game easier with the same rule. Any other (also in the band, where the direction is not known) needs a frustration
         // that is known and low.
-        var experience = _experience.Current;
-        bool safe = direction == DecisionDirection.Harder ||
-                    _isUseExperience && experience.IsActive && experience.FrustrationConfidence > 0f &&
-                    experience.Frustration <= Director.currentConfig.LearningSettings.HoldoutMaxFrustration;
+        bool alwaysSafe = direction == DecisionDirection.Harder && !(_isUseDirector && rule.RunsIn(RuleType.Director));
 
         bool allowed = _holdouts.Allow(index, rule.RuleName, direction, _isUseDirector, state, strength, now,
-            baseScore, _outcomes.LevelBefore(now, _isUseDirector, state, baseScore), EasyThreshold, DifficultThreshold, safe);
+            baseScore, _outcomes.LevelBefore(now, _isUseDirector, state, baseScore), EasyThreshold, DifficultThreshold,
+            alwaysSafe || IsFrustrationLow, !alwaysSafe);
 
         if (DebugMode && !allowed)
             Debug.Log($"[OIDDA] Holdout: rule {index} '{rule.RuleName}' ({direction}) skipped at random, blocked for {_outcomes.WindowSeconds:F0} s");
@@ -742,6 +782,7 @@ public class OIDDAManager : Script
         if (_isUseSmoothing) _smoothingManager.SmoothUpdate(Time.DeltaTime);
         if (_isUseDirector) Director.OnDirectorUpdate(Time.DeltaTime, _currentGlobal);
         if (_isUseExperience && _experience.ShouldUpdate(Time.DeltaTime)) UpdateExperience();
+        if (_useHoldouts) InterruptUnsafeHoldouts();
         if (_isUseExperience) WarnIfNoAttempts(Time.DeltaTime);
         if (_isUseProfiling && _profiler.ShouldUpdate(Time.DeltaTime)) UpdateProfiler();
         if (_isUseLearning) UpdateOutcomes(Time.DeltaTime);

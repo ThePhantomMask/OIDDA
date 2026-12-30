@@ -108,6 +108,8 @@ static partial class PemTests
             var model = DdaScoreSource.Model; var plain = Print(model);
             Check("LEVEL F1 what makes the score of the model is in the fingerprint", new[] { Print(model, s => s.GapWeight = 2f), Print(model, s => s.BoredomWeight = 1f), Print(model, s => s.FrustrationWeight = 1f), Print(model, s => s.StressWeight = 1f),
                 Print(model, s => s.MeasuredWeight = 1f), Print(model, s => s.UseSkillEstimate = true), Print(model, s => s.FlowLevelWeight = 0.5f), plain }.Distinct().Count() == 8);
+            string Of(RuleType type, bool director) => ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, new OIDDAConfig { UseDirector = director }, 0.3f, 0.7f, 30f, 60f);
+            Check("HOLD D12 only for a rule of both systems the Director being on is in the fingerprint", Of(RuleType.All, true) != Of(RuleType.All, false) && Of(RuleType.DDA, true) == Of(RuleType.DDA, false));
             Check("LEVEL F2 ... only when the rules read it, and the reference only when it is used", Print(DdaScoreSource.Overall) == Print(DdaScoreSource.Overall, s => s.GapWeight = 2f) && plain == Print(model, s => s.FlowLevelReference = 70f) &&
                 Print(model, s => s.FlowLevelWeight = 0.5f) != Print(model, s => { s.FlowLevelWeight = 0.5f; s.FlowLevelReference = 70f; }));
         }

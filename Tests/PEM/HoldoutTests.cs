@@ -25,6 +25,11 @@ static partial class PemTests
         /// <summary> Seconds the score takes to climb to a peak (time constant). 0: it jumps. </summary>
         public float Rise = 0f;
         public bool ScoreMissing;
+        /// <summary> Peaks between Peak - PeakSpread and Peak + PeakSpread. 0: all the same. </summary>
+        public float PeakSpread;
+        /// <summary> Over 0: a Frustration metric that follows the score, this many points for each point of score over 0.5, with 10 s of delay. </summary>
+        public float FrustrationGain;
+        float _follow;
         public readonly List<(float t, int rule)> Firings = new();
         Random _r; float[] _effect, _last; float _peak, _climb, _next, _t;
 
@@ -47,6 +52,9 @@ static partial class PemTests
             }
         }
 
+        /// <summary> After changing the number of rules. </summary>
+        public void Resize() { _effect = new float[Push.Length]; _last = new float[Push.Length]; }
+
         public World Start(float cooldown = 60f)
         {
             Time.GameTime = 0f; Debug.Lines.Clear();
@@ -66,13 +74,18 @@ static partial class PemTests
             for (float end = _t + seconds; _t < end;)
             {
                 _t += dt; Time.DeltaTime = dt; Time.GameTime = _t;
-                if (_t >= _next) { _peak = Peak; _next += Period + 10f * ((float)_r.NextDouble() - 0.5f); }
+                if (_t >= _next) { _peak = PeakSpread > 0f ? Peak + PeakSpread * (2f * (float)_r.NextDouble() - 1f) : Peak; _next += Period + 10f * ((float)_r.NextDouble() - 0.5f); }
                 _peak *= MathF.Exp(-dt / Recovery);
                 _climb = Rise > 0f ? _climb + (_peak - _climb) * (1f - MathF.Exp(-dt / Rise)) : _peak;
                 float s = 0.5f + _climb + Noise * (float)(_r.NextDouble() + _r.NextDouble() + _r.NextDouble() - 1.5) * 2f;
                 for (int i = 0; i < Push.Length; i++) { _effect[i] *= MathF.Exp(-dt / Decay); s += _effect[i]; }
                 Globals.Values["s"] = ScoreMissing ? null : Math.Clamp(s, 0f, 1f);
                 if (ScoreMissing) Globals.Values.Remove("s");
+                if (FrustrationGain > 0f)
+                {
+                    _follow += (Math.Clamp(s, 0f, 1f) - 0.5f - _follow) * (1f - MathF.Exp(-dt / 10f));
+                    Globals.Values["f"] = Math.Clamp(FrustrationGain * _follow, 0f, 100f);
+                }
                 Manager.OnUpdate();
                 for (int i = 0; i < Push.Length; i++)
                 {
@@ -207,6 +220,105 @@ static partial class PemTests
             var rule = w.Config.Rules[0]; var values = new Dictionary<string, object>(w.Globals.Values); var before = values.ToDictionary(k => k.Key, k => k.Value);
             bool would = RuleApplier.WouldFire(rule, values, new DifficultyContext(0.9f, 0.3f, 0.7f)), wouldNot = RuleApplier.WouldFire(rule, values, new DifficultyContext(0.5f, 0.3f, 0.7f));
             Check("HOLD D6 WouldFire answers without changing any value", would && !wouldNot && before.All(k => Equals(values[k.Key], k.Value) && Equals(w.Globals.Values[k.Key], k.Value)));
+        }
+
+        // ---- Rules the Director runs too (Type = All): a holdout must stop both parts.
+        {
+            World Both(RuleType type, float push = 0f, Action<World> tweak = null)
+            {
+                var w = new World(3, 0.5f, push) { Period = 45f };
+                w.Config.UseDirector = true; w.Config.Rules[0].Type = type;
+                tweak?.Invoke(w);
+                w.Start(30f); w.Manager.Director.UpdateInterval = 5f;
+                // Its thresholds are the stress and the fatigue: at 0 the Director always finds the game difficult, and eases it.
+                w.Manager.Director.StressRiseRate = w.Manager.Director.FatigueGainRate = 0f;
+                return w.Run(7200f);
+            }
+            // Strictly after the draw: in its frame the Director has already run, whatever the draw says.
+            (int acted, int held) Acted(World w, int rule = 0)
+            {
+                var held = w.Cases.Where(c => !c.Applied && c.RuleIndex == 0 && c.Status != HoldoutCaseStatus.Watching).ToList();
+                return (held.Count(c => w.Firings.Any(f => f.rule == rule && f.t > c.Time && f.t < c.Time + 30f)), held.Count);
+            }
+            var all = Both(RuleType.All); var dda = Both(RuleType.DDA); var a = Acted(all); var d = Acted(dda);
+            int free = all.Cases.Count(c => c.Applied && c.Status == HoldoutCaseStatus.Measured && all.Firings.Count(f => f.t > c.Time && f.t < c.Time + 30f) > 1);
+            Console.WriteLine($"     a held-out rule acted in {a.acted} of {a.held} holdouts with Type All, {d.acted} of {d.held} with Type DDA; applied, the Director used the All one in {free} windows");
+            Check("HOLD D7 Type All: a held-out rule does not act through the Director either", a.held > 20 && a.acted == 0 && d.held > 20 && d.acted == 0, $"{a} {d}");
+            Check("HOLD D8 ... and when it is applied the Director goes on using it", free > 20, free.ToString());
+
+            var other = Both(RuleType.All, 0f, w =>
+            {
+                w.Push = new[] { 0f, 0f }; w.Globals.Values["v1"] = 0f; w.Resize();
+                w.Config.Rules.Add(new Rule { RuleName = "r1", Type = RuleType.Director, Values = new() { new RuleValue { TargetGlobal = "v1", Value = new GameplayValue(1f), Operator = AdjustmentOperator.Subtract } } });
+            });
+            var o = Acted(other, 1);
+            Check("HOLD D9 a rule of the Director alone is never held out, nor stopped by the holdout of another", o.held > 20 && o.acted == o.held && Acted(other).acted == 0 && other.Cases.All(c => c.RuleIndex == 0), $"{o}");
+
+            var useful = Both(RuleType.All, -0.01f).Effects.Where(e => e.IsSufficient).ToList();
+            Console.WriteLine("     effect of a useful rule of Type All: " + string.Join(", ", useful.DefaultIfEmpty().Select(e => $"{e.DirectorState} {e.Effect:F3} (standard error {e.StandardError:F3}, {e.AppliedCount} + {e.HeldOutCount} cases)")));
+            // 0.008 when the holdout stopped the DDA part alone.
+            Check("HOLD D10 the effect of a useful rule of Type All is that of both its parts", useful.Count > 0 && useful.Any(e => e.Effect > 0.02f && e.Effect > 3f * e.StandardError));
+
+            // Harder for the DDA says nothing about what the Director does with it: without a known frustration it is not safe to skip.
+            void Harder(World w) { w.Peak = -0.4f; w.Config.UseExperienceModel = false; w.Config.Rules[0].Values[0].Operator = AdjustmentOperator.Add; }
+            var unsafeAll = Both(RuleType.All, 0f, Harder); var safeDda = Both(RuleType.DDA, 0f, Harder);
+            Check("HOLD D11 frustration unknown: a rule the Director runs too is never held out, even if the DDA makes the game harder with it", unsafeAll.Cases.Count == 0 && unsafeAll.Firings.Count > 20 && safeDda.Cases.Any(c => !c.Applied), $"{unsafeAll.Cases.Count} {safeDda.Cases.Count}");
+        }
+
+        // ---- The frustration goes over the limit during a holdout.
+        {
+            // The higher the peak, the more the frustration: only the worst moments are interrupted, so what is done with them can falsify the comparison.
+            World Upset(int seed, float push, bool ends = true, Action<World> tweak = null)
+            {
+                var w = new World(seed, 0.5f, push) { Peak = 0.35f, PeakSpread = 0.14f, FrustrationGain = ends ? 300f : 0f };
+                w.Config.Metrics.Add(new Metrics { MetricName = "f", Dimension = ExperienceDimension.Frustration, Weight = 1, ThresholdMin = 0, ThresholdMax = 100 });
+                w.Config.ExperienceSettings.MeasuredWeight = 1f; w.Globals.Values["f"] = 0f;
+                tweak?.Invoke(w);
+                return w;
+            }
+            var one = Upset(1, -0.15f).Start().Run(7200f);
+            var held = one.Cases.Where(c => !c.Applied && c.Status == HoldoutCaseStatus.Measured).ToList(); var cut = held.Where(c => c.Interrupted).ToList(); var whole = held.Where(c => !c.Interrupted).ToList();
+            bool FiredIn(HoldoutCase c) => one.Firings.Any(f => f.t >= c.Time && f.t < c.Time + 30f);
+            Check("HOLD I1 frustration over the limit during a holdout: the rule gets its firing back, though the cooldown (60 s) is longer than the window", cut.Count > 5 && whole.Count > 5 && cut.All(FiredIn), $"{cut.Count(FiredIn)}/{cut.Count} {whole.Count}");
+            Check("HOLD I2 frustration under the limit: blocked to the end, as before", !whole.Any(FiredIn));
+            Check("HOLD I3 once for each interruption, and applied cases are never interrupted", cut.All(c => one.Firings.Count(f => f.t >= c.Time && f.t < c.Time + 30f) == 1) && !one.Cases.Any(c => c.Applied && c.Interrupted));
+            Check("HOLD I4 interrupted cases stay among the held out, and are counted", one.Effects.Sum(e => e.HeldOutCount) == held.Count && one.Effects.Sum(e => e.InterruptedCount) == cut.Count);
+            var early = Upset(1, -0.15f, true, w => w.Config.LearningSettings.HoldoutMaxFrustration = 100f).Start().Run(7200f);
+            Check("HOLD I5 with the limit at 100 nothing is interrupted", early.Cases.Any(c => !c.Applied) && !early.Cases.Any(c => c.Interrupted));
+
+            // Is the comparison still fair? A rule that does nothing must have no effect. Dropping the interrupted cases would give it one.
+            (float effect, float alarms, float dropped, float droppedAlarms, float share, float games) Fair(float push, int games, float limit = 50f)
+            {
+                float e = 0, d = 0; int alarm = 0, dAlarm = 0, n = 0, heldOut = 0, interrupted = 0;
+                for (int g = 0; g < games; g++)
+                {
+                    var w = Upset(100 + g, push, true, z => z.Config.LearningSettings.HoldoutMaxFrustration = limit).Start().Run(7200f); var x = w.Effects.OrderByDescending(k => k.HeldOutCount).First(); if (!x.IsSufficient) continue;
+                    var mine = w.Cases.Where(c => c.Status == HoldoutCaseStatus.Measured && c.Direction == x.Direction).ToList();
+                    var on = new SampleStats(); var off = new SampleStats(); foreach (var c in mine) if (c.Applied) on.Add(c.Improvement); else if (!c.Interrupted) off.Add(c.Improvement);
+                    double naive = on.Mean - off.Mean, naiveSe = Math.Sqrt(on.Variance / on.Count + off.Variance / off.Count);
+                    n++; e += x.Effect; d += (float)naive; if (Math.Abs(x.Effect) > 2 * x.StandardError) alarm++; if (Math.Abs(naive) > 2 * naiveSe) dAlarm++;
+                    heldOut += x.HeldOutCount; interrupted += x.InterruptedCount;
+                }
+                return (e / n, 100f * alarm / n, d / n, 100f * dAlarm / n, 100f * interrupted / heldOut, n);
+            }
+            var idle = Fair(0f, 60); var good = Fair(-0.15f, 30); var bad = Fair(0.15f, 30);
+            var goodWhole = Fair(-0.15f, 30, 100f); var badWhole = Fair(0.15f, 30, 100f);
+            Console.WriteLine($"     {idle.share:F0}% of the holdouts interrupted. Useless rule: effect {idle.effect:F3}, told from zero in {idle.alarms:F0}% of the games (false alarms); dropping the interrupted ones it would be {idle.dropped:F3} and {idle.droppedAlarms:F0}%");
+            Console.WriteLine($"     useful rule {good.effect:F3} ({good.share:F0}% interrupted), told from zero in {good.alarms:F0}% of the games; the same with no interruption {goodWhole.effect:F3}, {goodWhole.alarms:F0}%. Harmful rule {bad.effect:F3} ({bad.share:F0}%), {bad.alarms:F0}%; with no interruption {badWhole.effect:F3}, {badWhole.alarms:F0}%");
+            Check("HOLD I6 the comparison stays fair: a useless rule has no effect", idle.games > 50 && idle.share > 20f && Math.Abs(idle.effect) < 0.01f && idle.alarms <= 12f, idle.ToString());
+            Check("HOLD I7 ... dropping the interrupted cases would falsify it", Math.Abs(idle.dropped) > 0.02f && idle.droppedAlarms > 50f, idle.ToString());
+            Check("HOLD I8 a useful and a harmful rule keep their sign, with a smaller effect", good.effect > 0.015f && good.effect < goodWhole.effect && bad.effect < -0.015f && bad.effect > badWhole.effect, $"{good} {bad}");
+
+            // Rules that make the game harder.
+            void Harder(World w) { w.Peak = -0.35f; w.Config.Rules[0].Values[0].Operator = AdjustmentOperator.Add; }
+            var hard = Upset(1, 0f, false, Harder).Start(); int k = 0;
+            hard.Run(3600f, () => hard.Globals.Values["f"] = ++k % 400 < 200 ? 0f : 90f);
+            Check("HOLD I9 a rule that only makes the game harder is not given back to a frustrated player", hard.Cases.Count(c => !c.Applied) > 5 && !hard.Cases.Any(c => c.Interrupted));
+
+            var x = new HoldoutExperiment(); x.Configure(true, 0.5f, 11); int rule = 0; while (x.Allow(rule, "r", DecisionDirection.Easier, false, default, 1f, 0f, 0.9f, 0.9f, 0.3f, 0.7f, true)) rule++;
+            bool blocked = x.IsBlocked(rule, 5f); x.Interrupt(5f); bool owed = x.IsPostponed(rule, 5f) && !x.IsBlocked(rule, 5f) && x.Allow(rule, "r", DecisionDirection.Easier, false, default, 1f, 6f, 0.9f, 0.9f, 0.3f, 0.7f, true);
+            x.NoteFired(rule, 6f); x.Interrupt(7f);
+            Check("HOLD I10 free until the end of the window, owed one firing only, no new draw", blocked && owed && !x.HasPostponed(7f) && !x.IsBlocked(rule, 7f));
         }
 
         // ---- Safety.

@@ -128,7 +128,8 @@ public class LearningSettings
     [Tooltip("Seed of the draws. The same seed and the same game give the same holdouts (for tests). 0 (default): different every time.")]
     public int HoldoutSeed = 0;
 
-    [Tooltip("Safety: over this frustration (0-100) a rule that makes the game easier is never held out. Those cases are left out of the comparison altogether.")]
+    [Tooltip("Safety: over this frustration (0-100) a rule that makes the game easier is never held out, and a holdout already started is interrupted. " +
+             "An interrupted holdout still counts as one, so the comparison stays fair (the effect only looks smaller).")]
     [Range(0f, 100f)]
     public float HoldoutMaxFrustration = 50f;
 

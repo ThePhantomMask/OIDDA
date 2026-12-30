@@ -20,6 +20,10 @@ internal static class ConfigFingerprint
         AddMetrics(b, config, null);
         var experience = config.UseExperienceModel && config.ExperienceSettings != null && config.ExperienceSettings.DdaScoreSource == DdaScoreSource.Model;
         Add(b, easyThreshold, difficultThreshold, windowSeconds, adjustmentCooldown, config.UseDDASmoothing, config.UseDDASmoothing ? config.SmoothingSpeed : 0f, experience);
+        // The first saves of these rules came from holdouts that did not stop the Director: they cannot be compared.
+        if (config.UseDirector && rule.RunsIn(RuleType.DDA) && rule.RunsIn(RuleType.Director)) Add(b, "held out in the Director too");
+        // Over this frustration a holdout is interrupted: another limit is another experiment.
+        Add(b, "interrupted over", config.LearningSettings?.HoldoutMaxFrustration ?? 0f);
         if (experience)
         {
             // What the score of the model is made of: it decides when a rule fires.

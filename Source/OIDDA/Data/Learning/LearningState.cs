@@ -35,12 +35,15 @@ internal sealed class SavedGroup
     public int StrengthClass = int.MinValue;
     public double Strength = double.NaN, Probability = double.NaN;
     public SavedStats Applied, HeldOut, HeldOutChange;
+    /// <summary> How many of the held out were interrupted. </summary>
+    public int Interrupted;
 
     public bool IsValid =>
         !string.IsNullOrEmpty(Rule) && !string.IsNullOrEmpty(Fingerprint) && Direction >= 0 && Enum.IsDefined(typeof(DecisionDirection), Direction) &&
         State >= 0 && (State == 0 || Enum.IsDefined(typeof(DirectorState), State - 1)) && StrengthClass is >= -50 and <= 50 &&
         Strength is > 0.0 and <= 1000.0 && Probability is > 0.0 and <= HoldoutExperiment.MaxProbability + 1e-6 &&
-        Applied is { IsValid: true } && HeldOut is { IsValid: true } && HeldOutChange is { IsValid: true } && HeldOutChange.Count == HeldOut.Count;
+        Applied is { IsValid: true } && HeldOut is { IsValid: true } && HeldOutChange is { IsValid: true } && HeldOutChange.Count == HeldOut.Count &&
+        Interrupted >= 0 && Interrupted <= HeldOut.Count;
 }
 
 /// <summary> The cases of one session. </summary>

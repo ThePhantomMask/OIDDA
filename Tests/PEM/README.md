@@ -38,7 +38,7 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   today with the option off or with no attempts.
 
 - Holdouts (`HoldoutTests.cs`): the real manager in a made-up world where the true effect of each rule is known (useless, useful and harmful rules on a peak that comes back
-  by itself, two rules that always fire together, episodes), seeds, the block and the cooldowns of a held-out rule, safety with the frustration, missing data, and the game identical with
+  by itself, two rules that always fire together, episodes), seeds, the block and the cooldowns of a held-out rule (also in the Director, for rules of both systems), safety with the frustration, holdouts interrupted by it and what that does to the comparison, missing data, and the game identical with
   the option off or with probability 0.
 
 - Saved learning (`StateTests.cs`): export and import give the same state, levels of one run are one session, real time and the uncertainty, changed rules, metrics, thresholds and window

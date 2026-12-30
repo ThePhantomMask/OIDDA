@@ -17,6 +17,8 @@ namespace OIDDA;
 /// A rule fires when the score is at a peak, so part of that change is the score coming back by itself: chance makes that part the same in both, and the difference takes it out.
 /// Nothing that happens after the draw takes a case out (a newer decision, a change of the Director state): that would bring back the bias the draw removes.
 /// Only missing samples and a reset do, for both kinds alike.
+/// A holdout can be interrupted (<see cref="Interrupt"/>): the rule is free again, but the case stays held out and is measured to the end, as every other one. Taking it out would
+/// leave only the holdouts that went well, and moving it to the applied ones would mix up the draw. So the effect is that of the draw: the interruptions usually make it smaller, but do not bias the draw.
 /// The effect is the difference of the two means. In one session its standard error (Welch) takes the cases as independent, which cases close in time are not quite;
 /// with more sessions see <see cref="SessionPool"/>.
 /// </remarks>
@@ -34,7 +36,7 @@ public sealed class HoldoutExperiment
         public int Rule;
         public string RuleName;
         public DecisionDirection Direction;
-        public bool HasDirector, Applied;
+        public bool HasDirector, Applied, CanInterrupt, Interrupted, Postponed;
         public DirectorState State;
         public int[] Others = Array.Empty<int>();
         public HoldoutCaseStatus Status = HoldoutCaseStatus.Watching;
@@ -48,6 +50,7 @@ public sealed class HoldoutExperiment
         public string RuleName;
         public SampleStats Applied, HeldOut, HeldOutChange;
         public double StrengthSum, Probability;
+        public int Interrupted;
         public int Cases => Applied.Count + HeldOut.Count;
     }
 
@@ -117,11 +120,42 @@ public sealed class HoldoutExperiment
         MissingCount = ExemptCount = 0;
     }
 
+    /// <summary>
+    /// Ends the block of every rule held out now that may be interrupted, because going on would not be safe. The cases stay in the comparison as held out.
+    /// </summary>
+    /// <param name="interrupted">When not null, receives the rules that are free again.</param>
+    public void Interrupt(float now, List<int> interrupted = null)
+    {
+        foreach (var c in _watching)
+        {
+            if (c.Applied || c.Interrupted || !c.CanInterrupt || now - c.Time >= _window) continue;
+            c.Interrupted = c.Postponed = true;
+            interrupted?.Add(c.Rule);
+        }
+    }
+
+    /// <summary> True when a rule set free by <see cref="Interrupt"/> has not acted yet in its window: it is owed the firing the holdout took from it. </summary>
+    public bool IsPostponed(int rule, float now) => CaseOf(rule, now) is { Postponed: true };
+
+    /// <summary> True when <see cref="IsPostponed"/> is, for any rule. </summary>
+    public bool HasPostponed(float now)
+    {
+        foreach (var c in _watching)
+            if (c.Postponed && now - c.Time < _window) return true;
+        return false;
+    }
+
+    /// <summary> The rule has fired: nothing is owed to it any more. </summary>
+    public void NoteFired(int rule, float now)
+    {
+        if (CaseOf(rule, now) is { } c) c.Postponed = false;
+    }
+
     /// <summary> True while the rule is held out: it must not act, whatever its conditions say. </summary>
     public bool IsBlocked(int rule, float now)
     {
         var c = CaseOf(rule, now);
-        return c != null && !c.Applied;
+        return c != null && !c.Applied && !c.Interrupted;
     }
 
     /// <summary>
@@ -130,14 +164,15 @@ public sealed class HoldoutExperiment
     /// <param name="canHoldOut">False when skipping the rule would not be safe: it then fires, and is left out of the comparison.</param>
     /// <param name="before">Score at the decision.</param>
     /// <param name="level">Score just before the decision as the verdicts measure it (the line through the moment before), for <see cref="TryGetBaseline"/>.</param>
+    /// <param name="canInterrupt">False when skipping the rule is safe whatever happens: <see cref="Interrupt"/> then leaves it alone.</param>
     /// <returns><see langword="true"/> to apply the rule, <see langword="false"/> when it is held out (now, or since earlier in this window).</returns>
     public bool Allow(int rule, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState state, float strength, float now,
-        float before, float level, float easyThreshold, float difficultThreshold, bool canHoldOut)
+        float before, float level, float easyThreshold, float difficultThreshold, bool canHoldOut, bool canInterrupt = true)
     {
         if (!_enabled) return true;
 
         var current = CaseOf(rule, now);
-        if (current != null) return current.Applied; // decided at the start of the window
+        if (current != null) return current.Applied || current.Interrupted; // decided at the start of the window
 
         if (!canHoldOut)
         {
@@ -148,7 +183,8 @@ public sealed class HoldoutExperiment
         var c = new Case
         {
             Time = now, Rule = rule, RuleName = ruleName, Direction = direction, HasDirector = hasDirector, State = state, Strength = strength,
-            Probability = _probability, Applied = NextDouble() >= _probability, Before = before, Level = level, Easy = easyThreshold, Difficult = difficultThreshold
+            Probability = _probability, Applied = NextDouble() >= _probability, Before = before, Level = level, Easy = easyThreshold, Difficult = difficultThreshold,
+            CanInterrupt = canInterrupt
         };
         _watching.Add(c);
         _cycle.Add(c);
@@ -221,6 +257,7 @@ public sealed class HoldoutExperiment
         {
             g.HeldOut.Add(c.Improvement);
             g.HeldOutChange.Add(after - c.Level);
+            if (c.Interrupted) g.Interrupted++;
         }
         g.StrengthSum += c.Strength;
     }
@@ -256,14 +293,14 @@ public sealed class HoldoutExperiment
         if (result == null) throw new ArgumentNullException(nameof(result));
         result.Clear();
 
-        var all = new Dictionary<Key, (string Name, double StrengthSum, List<SessionPool.Entry> Entries)>();
+        var all = new Dictionary<Key, (string Name, double StrengthSum, int Interrupted, List<SessionPool.Entry> Entries)>();
         foreach (var (weight, groups) in Sessions())
         {
             foreach (var (key, g) in groups)
             {
-                if (!all.TryGetValue(key, out var group)) group = (g.RuleName, 0.0, new List<SessionPool.Entry>());
+                if (!all.TryGetValue(key, out var group)) group = (g.RuleName, 0.0, 0, new List<SessionPool.Entry>());
                 group.Entries.Add(new SessionPool.Entry { Weight = weight, Probability = g.Probability, Applied = g.Applied, HeldOut = g.HeldOut });
-                all[key] = (group.Name, group.StrengthSum + g.StrengthSum, group.Entries);
+                all[key] = (group.Name, group.StrengthSum + g.StrengthSum, group.Interrupted + g.Interrupted, group.Entries);
             }
         }
 
@@ -276,7 +313,7 @@ public sealed class HoldoutExperiment
                 (float)(group.StrengthSum / (applied.Count + heldOut.Count)), applied.Count, heldOut.Count,
                 applied.Count > 0 ? (float)applied.Mean : float.NaN, heldOut.Count > 0 ? (float)heldOut.Mean : float.NaN,
                 enough ? (float)(applied.Mean - heldOut.Mean) : float.NaN,
-                enough ? (float)SessionPool.StandardError(group.Entries, applied, heldOut) : float.NaN, enough, group.Entries.Count));
+                enough ? (float)SessionPool.StandardError(group.Entries, applied, heldOut) : float.NaN, enough, group.Entries.Count, group.Interrupted));
         }
 
         result.Sort((a, b) =>
@@ -297,7 +334,7 @@ public sealed class HoldoutExperiment
         result.Clear();
         foreach (var c in _log)
             result.Add(new HoldoutCase(c.Time, c.Rule, c.RuleName, c.Direction, c.HasDirector, c.State, c.Strength, c.Applied, c.Probability,
-                c.Others, c.Status, c.Improvement));
+                c.Others, c.Status, c.Improvement, c.Interrupted));
     }
 
     // Old sessions count less: enough cases means enough after that.
@@ -362,7 +399,7 @@ public sealed class HoldoutExperiment
             {
                 Rule = rule.Key, Fingerprint = rule.Fingerprint, Direction = (int)key.Direction, State = key.StateCode, StrengthClass = key.StrengthClass,
                 Strength = g.StrengthSum / g.Cases, Probability = g.Probability,
-                Applied = SavedStats.From(g.Applied), HeldOut = SavedStats.From(g.HeldOut), HeldOutChange = SavedStats.From(g.HeldOutChange)
+                Applied = SavedStats.From(g.Applied), HeldOut = SavedStats.From(g.HeldOut), HeldOutChange = SavedStats.From(g.HeldOutChange), Interrupted = g.Interrupted
             };
             if (saved.IsValid) groups.Add(saved); // one bad group would make the whole save unreadable
         }
@@ -417,7 +454,7 @@ public sealed class HoldoutExperiment
             Merge(groups, new Key(rule, (DecisionDirection)g.Direction, g.State, g.StrengthClass), new Group
             {
                 RuleName = g.Rule, Probability = g.Probability, StrengthSum = g.Strength * ((double)g.Applied.Count + g.HeldOut.Count),
-                Applied = g.Applied.ToStats(), HeldOut = g.HeldOut.ToStats(), HeldOutChange = g.HeldOutChange.ToStats()
+                Applied = g.Applied.ToStats(), HeldOut = g.HeldOut.ToStats(), HeldOutChange = g.HeldOutChange.ToStats(), Interrupted = g.Interrupted
             });
         }
     }
@@ -433,11 +470,13 @@ public sealed class HoldoutExperiment
             sum.HeldOut = old.HeldOut;
             sum.HeldOutChange = old.HeldOutChange;
             sum.StrengthSum = old.StrengthSum;
+            sum.Interrupted = old.Interrupted;
         }
         sum.Applied.Add(g.Applied);
         sum.HeldOut.Add(g.HeldOut);
         sum.HeldOutChange.Add(g.HeldOutChange);
         sum.StrengthSum += g.StrengthSum;
+        sum.Interrupted += g.Interrupted;
         groups[key] = sum;
     }
 

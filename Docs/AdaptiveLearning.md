@@ -443,11 +443,17 @@ Off by default (`UseHoldouts`). It needs `UseAdaptiveLearning`; it does not need
 - **One draw for each window of each rule.** *Applied*: the rule acts as usual, and may fire again in the window with no new draw. *Held out*: the rule is blocked for the whole
   window (`OutcomeWindowSeconds`), whatever its conditions and direction. So the effect measured is that of **leaving the rule free for one window against switching it off for one window**,
   not that of a single firing.
+- **A rule the Director runs too** (`Type` = `All`) is blocked there as well, so the effect is that of the whole rule. The draw is still made when the DDA is about to fire it, after the Director
+  has run in that frame. A smoothing already under way when the holdout starts is finished: it was decided before. Rules of the Director alone are never held out, and have no effect measured.
 - **Each rule has its own draw**, so rules that fire together are told apart.
 - **A holdout counts as a firing for the cooldowns**, or the other rules would act sooner after a skipped rule than after an applied one.
 - **Safety.** A rule that makes the game easier is never held out while the frustration is over `HoldoutMaxFrustration`, nor while it is not known (`UseExperienceModel` off: then only the rules
-  that make the game harder are measured, and a warning says so). The same goes for rules that fire inside the band, whose direction is not known. Those cases are left out of the applied group too.
-  The frustration is checked at the draw: if it rises during a holdout, the rule stays blocked until the window ends.
+  that make the game harder are measured, and a warning says so). The same goes for rules that fire inside the band, whose direction is not known,
+  and for every rule the Director runs too: it has its own thresholds, and may be easing the game with a rule the DDA uses to make it harder. Those cases are left out of the applied group too.
+- **Interruption.** If the frustration goes over `HoldoutMaxFrustration` during a holdout (or is no longer known), the rule is free again at once, and gets back the firing it was denied without waiting
+  for the cooldown, if it would make the game easier. Only holdouts of rules that are always safe to skip go on: those that the DDA alone runs, to make the game harder.
+  **The case still counts as held out**, and is measured to the end. Dropping it would keep only the holdouts that went well: in the simulations a useless rule then looked useful in every game.
+  The price is that the effect looked **smaller than it is** in the simulations, with the right sign on average: `HoldoutEffect.InterruptedCount` says how many there were.
 - **The measure** is the same for both: how far the score moved, in the direction of the rule, from the draw to the mean of the second half of the window.
 - **Nothing that happens later takes a case out** (another decision, a change of the Director state). Only missing samples and a reset do, for both groups alike.
 
@@ -484,7 +490,7 @@ one longer than half a window still uses none (`HorizonMismatch`).
 | `UseHoldouts` | off | Turns the holdouts on. |
 | `HoldoutProbability` | 0.1 | Probability of a holdout at each draw (0 to 0.5). |
 | `HoldoutSeed` | 0 | The same seed and the same game give the same holdouts. 0: different every time. |
-| `HoldoutMaxFrustration` | 50 | Over this frustration a rule that makes the game easier is never held out. |
+| `HoldoutMaxFrustration` | 50 | Over this frustration a rule that makes the game easier is never held out, and a holdout already started is interrupted. |
 | `MinHoldoutCases` | 8 | Cases each group needs before an effect is stated (those of old saved sessions count less). |
 | `SessionHalfLifeDays`, `MaxSavedSessions` | 30, 20 | Only for [saved sessions](SavedLearning.md). |
 
@@ -510,6 +516,9 @@ The world is simple and its noise is small: on real players the effects will be 
 - In a verdict on a rule that fired with another, the other had fired for sure; in the holdouts it had fired with probability `1 - HoldoutProbability`. So with holdouts as a baseline a rule still gets up to that small share
   (0.1 by default) of the other's credit. The effects do not have this problem.
 - In one session the standard error takes the cases as independent. Cases close in time are not quite, so it can be a little too small. With several saved sessions the session is the unit.
+- **Many interruptions hide an effect.** In a world where the worst peaks frustrate the player, with about half of the holdouts interrupted a useful rule measured 0.040 instead of 0.087 and was told from zero in
+  63% of the games instead of all; a harmful one, with 68% interrupted, -0.020 instead of -0.084 and 43%. The useless one stayed at 0.000 (5% false alarms). Before calling a rule useless, look at `InterruptedCount`.
+  The verdicts that use holdouts as a baseline become more careful for the same reason.
 - Interactions are not measured: the effect of a rule is an average over what the others were doing.
 - A holdout is a moment in which the player goes without a rule you wrote. Keep the probability low in a released game.
 - The cases are cleared when the manager is disabled. To add up those of several sessions, export and import them: [Saving what OIDDA has learned](SavedLearning.md).

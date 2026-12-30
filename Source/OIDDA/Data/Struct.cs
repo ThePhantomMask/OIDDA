@@ -437,9 +437,11 @@ public readonly struct HoldoutCase
     public readonly HoldoutCaseStatus Status;
     /// <summary> How far the score moved in the direction of the rule, in score units (positive is better). NaN unless <see cref="Status"/> is Measured. </summary>
     public readonly float Improvement;
+    /// <summary> True when the rule was held out and then set free before the end of the window, because the frustration went over the limit. It still counts as held out. </summary>
+    public readonly bool Interrupted;
 
     public HoldoutCase(float time, int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
-        bool applied, float holdoutProbability, int[] otherRules, HoldoutCaseStatus status, float improvement)
+        bool applied, float holdoutProbability, int[] otherRules, HoldoutCaseStatus status, float improvement, bool interrupted = false)
     {
         Time = time;
         RuleIndex = ruleIndex;
@@ -453,6 +455,7 @@ public readonly struct HoldoutCase
         OtherRules = otherRules ?? System.Array.Empty<int>();
         Status = status;
         Improvement = improvement;
+        Interrupted = interrupted;
     }
 }
 
@@ -480,9 +483,11 @@ public readonly struct HoldoutEffect
     public readonly bool IsSufficient;
     /// <summary> Sessions the cases come from: 1 unless a saved state was imported. </summary>
     public readonly int SessionCount;
+    /// <summary> How many of the <see cref="HeldOutCount"/> were interrupted for the frustration. The more they are, the smaller the effect looks than it is. </summary>
+    public readonly int InterruptedCount;
 
     public HoldoutEffect(int ruleIndex, string ruleName, DecisionDirection direction, bool hasDirector, DirectorState directorState, float strength,
-        int appliedCount, int heldOutCount, float appliedMean, float heldOutMean, float effect, float standardError, bool isSufficient, int sessionCount = 1)
+        int appliedCount, int heldOutCount, float appliedMean, float heldOutMean, float effect, float standardError, bool isSufficient, int sessionCount = 1, int interruptedCount = 0)
     {
         RuleIndex = ruleIndex;
         RuleName = ruleName;
@@ -498,6 +503,7 @@ public readonly struct HoldoutEffect
         StandardError = standardError;
         IsSufficient = isSufficient;
         SessionCount = sessionCount;
+        InterruptedCount = interruptedCount;
     }
 }
 

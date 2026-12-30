@@ -37,6 +37,7 @@ A source here says where the *method* comes from. It does not say that the metho
 | Formula | Source |
 | --- | --- |
 | Drawing at random, at each decision, whether to act | Micro-randomized trials [3]. Theirs are health interventions, not games. The block for the whole window, the exemption for frustration and the cooldown of a holdout are ours. |
+| An interrupted holdout stays among the held out and is measured to the end | Intention to treat, or "treatment policy" [15]. It comes from clinical trials: there the interruption is a rescue medicine. Giving back the denied firing is ours. |
 | Standard error of a difference between groups with different variances | Welch [4]. We use the error only, not his degrees of freedom: "two standard errors" is a rule of thumb. |
 | Running mean and variance | Welford [5]. |
 | Random numbers | SplitMix64 [6]. |
@@ -71,3 +72,4 @@ A source here says where the *method* comes from. It does not say that the metho
 12. *The FNV Non-Cryptographic Hash Algorithm*, [RFC 9923](https://www.rfc-editor.org/rfc/rfc9923), 2026 (Informational, not endorsed by the IETF). **Record only**; the two constants match those given by several other sources.
 13. Wojtasinski, Tuznik, Jankowski, Cudo, *Analyzing skill-challenge interaction and flow state: Insights from response surface analysis among board gamers*, Journal of Happiness Studies 26(3), 2025. [doi:10.1007/s10902-024-00846-4](https://doi.org/10.1007/s10902-024-00846-4). **Abstract only**.
 14. G. B. Moneta, M. Csikszentmihalyi, *The effect of perceived challenges and skills on the quality of subjective experience*, Journal of Personality 64, 275-310, 1996. **Abstract only**.
+15. ICH, *E9(R1) Addendum on estimands and sensitivity analysis in clinical trials*, [EMA](https://www.ema.europa.eu/documents/scientific-guideline/ich-e9-r1-addendum-estimands-sensitivity-analysis-clinical-trials-guideline-statistical-principles_en.pdf). Known from extracts found by a search; the full text was not read.
