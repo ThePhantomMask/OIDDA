@@ -104,7 +104,7 @@ visible difference, `MeasuredWeight` a small one, and the frustration limits cou
 
 | Left out | Why |
 | --- | --- |
-| `DirectorInfluence`, `InvertPacingBlend` | They do not touch how the Director applies a rule: they move the score of the **DDA**, for every rule. In the simulations they changed a little how often the rule acted, and not its effect beyond the noise. **They do decide when a DDA rule fires**: after a large change, clear the saved state yourself. |
+| `DirectorInfluence`, `InvertPacingBlend` | They do not touch how the Director applies a rule: they move the score of the **DDA**, for every rule. In the simulations they changed a little how often the rule acted, and not its effect beyond the noise. **They do decide when a DDA rule fires**: after a large change, [start again](#after-a-large-change-of-directorinfluence-or-invertpacingblend). |
 | `FrustrationRiseRate`, `FrustrationRecoveryRate`, `FrustrationPerFailure`, `FrustrationPerSuccess`, `FrustrationPerformanceThreshold`, `DifficultySmoothingSeconds`, `PerformanceSmoothingSeconds`, `SkillScale` and the uncertainties of the skill | They tune how the player is read, not what the Director does. They reach it only through the frustration and the stress, which change from case to case anyway. Not measured. |
 | `FlowBandWidth`, `FlowFrustrationLimit`, `EngagementIntensityBonus`, `EngagementResponseRate` | They make the engagement and `IsInFlowState`, which no threshold or state of the Director reads. |
 | `SpawnFrustrationLimit` | Only for the encounters. |
@@ -113,10 +113,17 @@ visible difference, `MeasuredWeight` a small one, and the frustration limits cou
 
 Three things no fingerprint can see:
 
-* **The frame rate**, when `UpdateInterval` is 0 (the default): the Director then applies its rules once per frame, so at 120 fps they act twice as often as at 60. To compare sessions of a rule of `Type` = `All`, set an
-  `UpdateInterval`, for example 0.5.
+* **The frame rate**, when `UpdateInterval` is 0 (the default): the Director then applies its rules once per frame, so at 120 fps they can act twice as often as at 60. **This is about the game too, not only the measures**:
+  with the same settings, who plays at 120 fps can get more interventions than who plays at 60. Set a fixed value, for example 0.5, **before** collecting data with the holdouts: changing it later discards
+  the cases of the rules of `Type` = `All`. It is the `UpdateInterval` of the `Director` in the `OIDDAManager`, not the one of `OIDDASettings`, which is for the DDA. Fewer evaluations mean fewer
+  interventions, so try the game again after setting it.
 * The calls to `AddDirectorIntensity` in the code of your game.
 * Settings changed while the level runs: they are read when it starts.
+
+### After a large change of DirectorInfluence or InvertPacingBlend
+
+No fingerprint sees it, for any rule. Call `ClearLearningState()`, then `ExportLearningState()`, and overwrite the save of the game with the result: otherwise the next import brings the old cases back.
+**This forgets the holdouts of every rule, and also the skill, the adaptive learning, the play style and the experience model**: OIDDA starts to know the player from zero.
 
 **A save that is damaged, incomplete or of another version** is refused as a whole: a warning, and OIDDA starts from zero. It never throws.
 
