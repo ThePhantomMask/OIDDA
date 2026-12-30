@@ -44,7 +44,7 @@ public class OIDDAManager : Script
     private readonly List<int> _firedRules = new();
     private bool _useHoldouts, _warnedHoldouts;
     private bool _applyLearning;
-    private readonly List<DecisionEvaluation> _evaluations = new(), _evaluationScratch = new();
+    private readonly List<DecisionEvaluation> _evaluations = new(), _evaluationQueue = new();
     private string[] _outcomeVariableNames = System.Array.Empty<string>();
     private float[] _outcomeVariables = System.Array.Empty<float>();
     private float _outcomeTimer;
@@ -96,6 +96,7 @@ public class OIDDAManager : Script
     public override void OnEnable()
     {
         _isEnabled = _mustStart = true;
+        RuleValue.ForgetWarnings();
         Initialize();
     }
 
@@ -138,6 +139,8 @@ public class OIDDAManager : Script
                 WarnIfExperienceClausesWithoutModel(Director.currentConfig);
                 WarnIfSkillWithoutModel(Director.currentConfig);
                 WarnIfFlowLevelWithoutSkill(Director.currentConfig);
+                WarnIfNamesAreMissing(Director.currentConfig);
+                WarnIfOperatorsNeverAct(Director.currentConfig);
                 if (_currentGlobal) StartLearningState();
             }
         }
@@ -328,7 +331,7 @@ public class OIDDAManager : Script
                 strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
             }
 
-            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
+            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, strength) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
             {
                 // For every cooldown a holdout is a firing: otherwise the other rules would act sooner after a skipped rule than after an applied one.
                 rulesApplied++;
@@ -682,11 +685,14 @@ public class OIDDAManager : Script
 
     void CollectEvaluations()
     {
-        _evaluationScratch.Clear();
-        _outcomes.TakeResults(_evaluationScratch);
+        // The game can act while it is told of a verdict (send a value, clear the learning, turn the manager off), and that brings us here again:
+        // each verdict leaves the queue before it is told, so the inner call goes on with the next ones and none is lost or told twice.
+        _outcomes.TakeResults(_evaluationQueue);
 
-        foreach (var evaluation in _evaluationScratch)
+        while (_evaluationQueue.Count > 0)
         {
+            var evaluation = _evaluationQueue[0];
+            _evaluationQueue.RemoveAt(0);
             _evaluations.Add(evaluation);
             while (_evaluations.Count > _decisionLog.Capacity) _evaluations.RemoveAt(0);
 
@@ -848,6 +854,35 @@ public class OIDDAManager : Script
 
         _warnedStyleClauses = true;
         Debug.LogWarning("[OIDDA] The config has rules with style conditions, but UseProfiling is off: those conditions are never met. Turn UseProfiling on in the OIDDA config.");
+    }
+
+    private bool _warnedNames, _warnedOperators;
+
+    // A new metric, condition or value that is not filled in yet: it is left out, the rest works.
+    void WarnIfNamesAreMissing(OIDDAConfig config)
+    {
+        if (_warnedNames) return;
+        if (!(config.Metrics?.Any(m => m != null && string.IsNullOrEmpty(m.MetricName)) ?? false) &&
+            !ConfigUses(config, c => c?.Clauses?.Any(x => x != null && string.IsNullOrEmpty(x.MetricName)) ?? false) &&
+            !(config.Rules?.Any(r => r != null && r.Type != RuleType.None && (HasNoTarget(r) || (r.RuleExceptions?.Any(HasNoTarget) ?? false))) ?? false)) return;
+
+        _warnedNames = true;
+        Debug.LogWarning("[OIDDA] The config has metrics, conditions or rule values with no name of a variable: they are left out (a condition with no name is never met).");
+    }
+
+    static bool HasNoTarget(Rule rule) => rule?.Values?.Any(v => v != null && string.IsNullOrEmpty(v.TargetGlobal)) ?? false;
+
+    // The score filter lets only Add, Multiply, Subtract and Set through. The values of an exception are not filtered.
+    void WarnIfOperatorsNeverAct(OIDDAConfig config)
+    {
+        if (_warnedOperators || config.Rules == null) return;
+
+        var names = config.Rules.Where(r => r != null && r.Type != RuleType.None && !r.IgnoreScoreFilter && (r.Values?.Any(v => v != null &&
+            v.Operator is AdjustmentOperator.Divide or AdjustmentOperator.Toggle or AdjustmentOperator.Append) ?? false)).Select(r => $"'{r.RuleName}'").ToList();
+        if (names.Count == 0) return;
+
+        _warnedOperators = true;
+        Debug.LogWarning($"[OIDDA] Divide, Toggle and Append never act in these rules: {string.Join(", ", names)}. Turn IgnoreScoreFilter on in the rule, and choose with Context when it acts.");
     }
 
     static bool HasStyleClauses(ConditionBase condition) => condition?.StyleClauses != null && condition.StyleClauses.Count > 0;

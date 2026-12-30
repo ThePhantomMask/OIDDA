@@ -100,7 +100,7 @@ public class ConditionClause
 
     public bool Evaluate(Dictionary<string, object> metrics)
     {
-        if (!metrics.TryGetValue(MetricName, out var rawValue)) return false;
+        if (string.IsNullOrEmpty(MetricName) || !metrics.TryGetValue(MetricName, out var rawValue)) return false;
 
         var metricValue = GameplayValue.ConvertObject(rawValue);
         return GameplayValueOperations.Compare(metricValue, CompareValue, Operator);
@@ -328,23 +328,40 @@ public class RuleValue
     /// <param name="strength">How far the rule moves the value, as a multiple of normal (1 = as the rule says).</param>
     public void ApplyToGlobals(float strength = 1f)
     {
-        var raw = ORS.Instance.QuickReceiver<object>(TargetGlobal);
-        if (!GameplayValue.TryConvert(raw, Value.Type, out var currentValue))
-        {
-            WarnUnknown(TargetGlobal, raw);
-            return;
-        }
-
-        var newValue = GameplayValueOperations.Apply(currentValue, Value, Operator);
-        if (strength != 1f) newValue = StrengthScaler.Scale(currentValue, newValue, strength);
-        newValue = ClampResult(newValue);
-
         // Internal write: must not trigger a new analysis while rules are being applied.
-        ORS.Instance.WriteValue(TargetGlobal, newValue.Value);
+        if (!string.IsNullOrEmpty(TargetGlobal) && TryRead(ORS.Instance.QuickReceiver<object>(TargetGlobal), out var from) && TryChange(from, strength, out var to))
+            ORS.Instance.WriteValue(TargetGlobal, to.Value);
     }
 
-    internal static void WarnUnknown(string variable, object value) =>
-        Debug.LogWarning($"[OIDDA] The variable '{variable}' was not changed: {(value == null ? "it has no value" : $"its type ({value.GetType().Name}) is not supported")}.");
+    /// <summary> The value of the variable, as this rule value can use it. False, with a warning, when it cannot. </summary>
+    internal bool TryRead(object raw, out GameplayValue current)
+    {
+        if (!GameplayValue.TryConvert(raw, Value.Type, out current))
+            WarnOnce(TargetGlobal, raw == null ? "it has no value, or it does not exist" : $"its type ({raw.GetType().Name}) is not supported");
+        else if (Operator != AdjustmentOperator.Toggle && current.Type != Value.Type)
+            WarnOnce(TargetGlobal, $"it is {current.Type}, but the value of the rule is {Value.Type}");
+        else return true;
+        return false;
+    }
+
+    /// <summary> Where this rule value moves the variable to. False when it would stay as it is (already at its limit, for example). </summary>
+    internal bool TryChange(in GameplayValue from, float strength, out GameplayValue to)
+    {
+        to = GameplayValueOperations.Apply(from, Value, Operator);
+        if (strength != 1f) to = StrengthScaler.Scale(from, to, strength);
+        to = ClampResult(to);
+        return !Equals(from.Value, to.Value);
+    }
+
+    static readonly HashSet<string> _warned = new();
+
+    // A rule that cannot act is asked again at every analysis: the reason is said once.
+    static void WarnOnce(string variable, string reason)
+    {
+        if (_warned.Add(variable + "|" + reason)) Debug.LogWarning($"[OIDDA] The variable '{variable}' was not changed: {reason}.");
+    }
+
+    internal static void ForgetWarnings() => _warned.Clear();
 }
 
 public readonly struct DifficultyContext

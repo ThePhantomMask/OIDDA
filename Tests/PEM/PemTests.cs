@@ -236,6 +236,7 @@ static partial class PemTests
         FlowLevelTests();
         SceneTests();
         ValueTests();
+        RuleTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;

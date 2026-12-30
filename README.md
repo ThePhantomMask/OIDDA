@@ -89,6 +89,10 @@ Each level has one `OIDDAManager`, with the variables and the config of its scen
 * With the smoothing on, a rule reaches its value a little at a time: `SmoothingSpeed` (0 to 1) is the share of the change done in one second. Rules that act together on one variable add up.
   A rule that acts again before the end starts from the value of that moment: what was left of the earlier change is not done.
 * A variable is moved by one system at a time. If the DDA and the Director both act on it, the last one that acted wins.
+* A DDA rule that has nothing to change (its variable is already at `MinValue` or `MaxValue`, is of another type, or does not exist) has not fired: no decision, no cooldown, no holdout, and nothing to learn from.
+  A Director rule keeps holding its variable at the limit.
+* `Divide`, `Toggle` and `Append` act only with `IgnoreScoreFilter` on, or in the values of an exception: otherwise OIDDA says so in the log.
+* A metric, a condition or a rule value with no name is left out, with a warning.
 
 # Player Experience Model
 Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate

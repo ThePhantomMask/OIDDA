@@ -53,6 +53,8 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 
 - Values and smoothing (`ValueTests.cs`): variables that the engine keeps as Float or Double vectors, types OIDDA does not know, how much of a small change gets done, speeds out of range,
   several rules on one variable, the DDA and the Director on the same one.
+- When a rule counts as fired (`RuleTests.cs`): rules with nothing to do (at their limit, wrong type, missing variable), operators that never act, a game that acts inside `OnDecisionEvaluated`,
+  configs that are not filled in yet.
 
 ## Traces of master
 

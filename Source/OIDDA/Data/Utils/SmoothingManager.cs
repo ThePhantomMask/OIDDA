@@ -11,6 +11,8 @@ public class SmoothingManager
     readonly Dictionary<string, SmoothValue> _smoothedValues = new();
     readonly List<string> toRemove = new();
     readonly HashSet<string> _cycle = new();
+    // The last smoothing of each variable that ended: its target, and the value it left (a little short of the target).
+    readonly Dictionary<string, (object Target, object Left)> _done = new();
 
     // A smoothing ends when at most this share of the change is left.
     const float DoneShare = 0.01f;
@@ -30,18 +32,33 @@ public class SmoothingManager
         return true;
     }
 
+    /// <summary> The variable is already going to <paramref name="target"/>, or it is where a smoothing to it ended: asking for it again changes nothing. </summary>
+    internal bool IsSettled(string variable, in GameplayValue current, in GameplayValue target) =>
+        IsSettledHere(variable, current, target) || Other != null && Other.IsSettledHere(variable, current, target);
+
+    bool IsSettledHere(string variable, in GameplayValue current, in GameplayValue target) =>
+        _smoothedValues.TryGetValue(variable, out var going) ? Equals(going.TargetValue.Value, target.Value)
+        : _done.TryGetValue(variable, out var done) && Equals(done.Target, target.Value) && Equals(done.Left, current.Value);
+
     /// <summary> The variable was changed at once: nothing moves it any more. </summary>
     internal void Release(string variable)
     {
         if (string.IsNullOrEmpty(variable)) return;
+        Forget(variable);
+        Other?.Forget(variable);
+    }
+
+    void Forget(string variable)
+    {
         _smoothedValues.Remove(variable);
-        Other?._smoothedValues.Remove(variable);
+        _done.Remove(variable);
     }
 
     public void SetTarget(string variable, GameplayValue targetValue, float smoothingSpeed)
     {
         _cycle.Add(variable);
-        Other?._smoothedValues.Remove(variable);
+        _done.Remove(variable);
+        Other?.Forget(variable);
 
         if (_smoothedValues.TryGetValue(variable, out var existing))
         {
@@ -86,7 +103,10 @@ public class SmoothingManager
             // Near is not enough: for a small variable, or a small turn, everything is near.
             if (GameplayValueOperations.IsNearTarget(newValue, smoothValue.TargetValue) &&
                 (smoothValue.Left <= DoneShare || GameplayValueOperations.IsNearTarget(newValue, smoothValue.TargetValue, 1e-6f)))
+            {
+                _done[kvp.Key] = (smoothValue.TargetValue.Value, newValue.Value);
                 toRemove.Add(kvp.Key);
+            }
         }
 
         toRemove.ForEach(Key => _smoothedValues.Remove(Key));
@@ -101,6 +121,7 @@ public class SmoothingManager
     {
         _smoothedValues.Clear();
         _cycle.Clear();
+        _done.Clear();
     }
 }
 

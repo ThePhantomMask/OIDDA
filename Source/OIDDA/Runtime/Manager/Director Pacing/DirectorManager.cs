@@ -433,7 +433,7 @@ public class DirectorManager
             var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult, Profile, UsesExperience ? Experience.Current : default);
 
-            if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, smoothingManager, currentConfig.SmoothingSpeed, false))
+            if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, smoothingManager, currentConfig.SmoothingSpeed, false, hold: true))
                 rulesApplied++;
         }
         return rulesApplied;
