@@ -13,7 +13,9 @@ namespace OIDDA;
 internal static class ConfigFingerprint
 {
     /// <summary> A rule, and all that decides when it fires, how it acts and how its effect is measured. Its name is not part of it. </summary>
-    public static string OfRule(Rule rule, OIDDAConfig config, float easyThreshold, float difficultThreshold, float windowSeconds, float adjustmentCooldown)
+    /// <param name="director">The Director that runs the rule too, when it does. Not read for a rule of the DDA alone.</param>
+    public static string OfRule(Rule rule, OIDDAConfig config, float easyThreshold, float difficultThreshold, float windowSeconds, float adjustmentCooldown,
+        DirectorManager director = null)
     {
         var b = new StringBuilder();
         AddRule(b, rule);
@@ -21,7 +23,11 @@ internal static class ConfigFingerprint
         var experience = config.UseExperienceModel && config.ExperienceSettings != null && config.ExperienceSettings.DdaScoreSource == DdaScoreSource.Model;
         Add(b, easyThreshold, difficultThreshold, windowSeconds, adjustmentCooldown, config.UseDDASmoothing, config.UseDDASmoothing ? config.SmoothingSpeed : 0f, experience);
         // The first saves of these rules came from holdouts that did not stop the Director: they cannot be compared.
-        if (config.UseDirector && rule.RunsIn(RuleType.DDA) && rule.RunsIn(RuleType.Director)) Add(b, "held out in the Director too");
+        if (config.UseDirector && rule.RunsIn(RuleType.DDA) && rule.RunsIn(RuleType.Director))
+        {
+            Add(b, "held out in the Director too");
+            AddDirector(b, rule, config, director ?? new DirectorManager());
+        }
         // Over this frustration a holdout is interrupted: another limit is another experiment.
         Add(b, "interrupted over", config.LearningSettings?.HoldoutMaxFrustration ?? 0f);
         if (experience)
@@ -32,6 +38,28 @@ internal static class ConfigFingerprint
             if (s.FlowLevelWeight > 0f) Add(b, s.FlowLevelReference);
         }
         return Hash(b);
+    }
+
+    // When and how the Director applies the rule. What is left out, and why, is in Docs/SavedLearning.md: keep the two in step.
+    static void AddDirector(StringBuilder b, Rule rule, OIDDAConfig config, DirectorManager d)
+    {
+        // The score of the rule. The Director reads the emotion of the rule itself, never that of its exceptions.
+        Add(b, (int)rule.Emotion);
+
+        // How much a value moves, and how many times in a window.
+        var smoothing = config.OverrideDirectorSmoothing ? config.UseDirectorSmoothing : config.UseDDASmoothing;
+        Add(b, smoothing, smoothing ? config.SmoothingSpeed : 0f, Math.Max(0f, d.UpdateInterval));
+
+        // Its thresholds are the stress and the fatigue ...
+        Add(b, d.StressRiseRate, d.StressDecayRate, d.FatigueGainRate, d.FatigueRecoveryRate);
+        // ... and the fatigue rises or falls with the intensity and the state: so does everything that decides how long each state lasts.
+        Add(b, d.IntensityDecayRate, d.IntensityFromMetrics, d.IntensityFromMetrics ? d.IntensityRiseRate : 0f,
+            d.PeakThreshold, d.RelaxThreshold, d.MinRelaxDuration, d.MaxPeakDuration);
+
+        // With the model the stress follows the challenge gap and the frustration moves the states, whatever score the DDA reads.
+        var s = config.UseExperienceModel ? config.ExperienceSettings : null;
+        Add(b, s != null);
+        if (s != null) Add(b, s.MeasuredWeight, s.UseSkillEstimate, s.PeakFrustrationLimit, s.RelaxFrustrationThreshold, s.RelaxExitFrustration);
     }
 
     /// <summary> The scale the skill is measured on: the Difficulty metrics and the scale of the model. </summary>

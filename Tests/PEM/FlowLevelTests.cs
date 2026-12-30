@@ -110,6 +110,44 @@ static partial class PemTests
                 Print(model, s => s.MeasuredWeight = 1f), Print(model, s => s.UseSkillEstimate = true), Print(model, s => s.FlowLevelWeight = 0.5f), plain }.Distinct().Count() == 8);
             string Of(RuleType type, bool director) => ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, new OIDDAConfig { UseDirector = director }, 0.3f, 0.7f, 30f, 60f);
             Check("HOLD D12 only for a rule of both systems the Director being on is in the fingerprint", Of(RuleType.All, true) != Of(RuleType.All, false) && Of(RuleType.DDA, true) == Of(RuleType.DDA, false));
+            // The emotion moves the score the Director gives a rule: it decides when it fires there, and nothing in the DDA.
+            string Felt(RuleType type, EmotionType emotion, bool director = true) => ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type, Emotion = emotion }, new OIDDAConfig { UseDirector = director }, 0.3f, 0.7f, 30f, 60f);
+            Check("HOLD D13 Type All, Director on: another Emotion is another fingerprint", Felt(RuleType.All, EmotionType.Stress) != Felt(RuleType.All, EmotionType.Fatigue));
+            Check("HOLD D14 Type DDA, or Director off: the Emotion is not read, so the fingerprint is the same",
+                Felt(RuleType.DDA, EmotionType.Stress) == Felt(RuleType.DDA, EmotionType.Fatigue) && Felt(RuleType.All, EmotionType.Stress, false) == Felt(RuleType.All, EmotionType.Fatigue, false));
+            Check("HOLD D15 rules of the DDA alone keep the fingerprint they had at cfa0110", Felt(RuleType.DDA, EmotionType.Stress) == "a252b83bb7eaec9d" && plain == "fc789939e26cc8a0", Felt(RuleType.DDA, EmotionType.Stress) + " " + plain);
+
+            // Every setting of the Director, one at a time.
+            string With(RuleType type, bool on, Action<OIDDAConfig, DirectorManager> change)
+            {
+                var c = new OIDDAConfig { UseDirector = on, UseDDASmoothing = false, UseExperienceModel = true }; c.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall;
+                var d = new DirectorManager(); change?.Invoke(c, d);
+                return ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, c, 0.3f, 0.7f, 30f, 60f, d);
+            }
+            var counted = new Dictionary<string, Action<OIDDAConfig, DirectorManager>>
+            {
+                ["Director smoothing"] = (c, d) => { c.OverrideDirectorSmoothing = c.UseDirectorSmoothing = true; }, ["UpdateInterval"] = (c, d) => d.UpdateInterval = 1f,
+                ["StressRiseRate"] = (c, d) => d.StressRiseRate *= 2f, ["StressDecayRate"] = (c, d) => d.StressDecayRate *= 2f, ["FatigueGainRate"] = (c, d) => d.FatigueGainRate *= 2f, ["FatigueRecoveryRate"] = (c, d) => d.FatigueRecoveryRate *= 2f,
+                ["IntensityDecayRate"] = (c, d) => d.IntensityDecayRate *= 2f, ["IntensityFromMetrics"] = (c, d) => d.IntensityFromMetrics = true, ["IntensityRiseRate, when used"] = (c, d) => { d.IntensityFromMetrics = true; d.IntensityRiseRate *= 2f; },
+                ["PeakThreshold"] = (c, d) => d.PeakThreshold = 60f, ["RelaxThreshold"] = (c, d) => d.RelaxThreshold = 40f, ["MinRelaxDuration"] = (c, d) => d.MinRelaxDuration *= 3f, ["MaxPeakDuration"] = (c, d) => d.MaxPeakDuration *= 3f,
+                ["UseExperienceModel"] = (c, d) => c.UseExperienceModel = false, ["MeasuredWeight"] = (c, d) => c.ExperienceSettings.MeasuredWeight = 0.1f, ["UseSkillEstimate"] = (c, d) => c.ExperienceSettings.UseSkillEstimate = true,
+                ["PeakFrustrationLimit"] = (c, d) => c.ExperienceSettings.PeakFrustrationLimit = 30f, ["RelaxFrustrationThreshold"] = (c, d) => c.ExperienceSettings.RelaxFrustrationThreshold = 30f, ["RelaxExitFrustration"] = (c, d) => c.ExperienceSettings.RelaxExitFrustration = 10f
+            };
+            var prints = counted.Values.Select(x => With(RuleType.All, true, x)).Append(With(RuleType.All, true, null)).ToList();
+            Check($"HOLD D16 Type All, Director on: each of {counted.Count} settings gives another fingerprint", prints.Distinct().Count() == prints.Count, string.Join(", ", counted.Keys.Where(k => With(RuleType.All, true, counted[k]) == With(RuleType.All, true, null))));
+            Check("HOLD D17 ... and none does for a rule of the DDA alone, nor with the Director off", counted.Values.All(x => With(RuleType.DDA, true, x) == With(RuleType.DDA, true, null) && With(RuleType.All, false, x) == With(RuleType.All, false, null)));
+            Check("HOLD D18 what is not used does not count: the rate with IntensityFromMetrics off, the smoothing speed with no smoothing, the Director smoothing without its override",
+                new Action<OIDDAConfig, DirectorManager>[] { (c, d) => d.IntensityRiseRate *= 2f, (c, d) => c.SmoothingSpeed = 0.5f, (c, d) => c.UseDirectorSmoothing = !c.UseDirectorSmoothing, (c, d) => d.DebugMode = true }.All(x => With(RuleType.All, true, x) == With(RuleType.All, true, null)));
+
+            // Through the manager: a state saved with one Director, read with another.
+            World Game(RuleType type, Action<OIDDAManager> before = null) { var w = new World(3, 0.5f, 0f) { Period = 45f }; w.Config.UseDirector = true; w.Config.Rules[0].Type = type; return w.Start(30f, before); }
+            (int kept, int warned) Import(RuleType type, Action<OIDDAManager> before)
+            {
+                var saved = Game(type).Run(1800f).Manager.ExportLearningState(); var w = Game(type, before); Debug.Lines.Clear(); w.Manager.ImportLearningState(saved);
+                return (w.Effects.Count, Warnings("were discarded"));
+            }
+            var sameAll = Import(RuleType.All, null); var changedAll = Import(RuleType.All, m => m.Director.MinRelaxDuration = 30f); var changedDda = Import(RuleType.DDA, m => m.Director.MinRelaxDuration = 30f);
+            Check("HOLD D19 the saved cases of a rule of both systems are discarded when the Director changes, those of a DDA rule are kept", sameAll.kept > 0 && sameAll.warned == 0 && changedAll == (0, 1) && changedDda.kept > 0 && changedDda.warned == 0, $"{sameAll} {changedAll} {changedDda}");
             Check("LEVEL F2 ... only when the rules read it, and the reference only when it is used", Print(DdaScoreSource.Overall) == Print(DdaScoreSource.Overall, s => s.GapWeight = 2f) && plain == Print(model, s => s.FlowLevelReference = 70f) &&
                 Print(model, s => s.FlowLevelWeight = 0.5f) != Print(model, s => { s.FlowLevelWeight = 0.5f; s.FlowLevelReference = 70f; }));
         }

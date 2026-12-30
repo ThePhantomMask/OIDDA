@@ -55,7 +55,7 @@ static partial class PemTests
         /// <summary> After changing the number of rules. </summary>
         public void Resize() { _effect = new float[Push.Length]; _last = new float[Push.Length]; }
 
-        public World Start(float cooldown = 60f)
+        public World Start(float cooldown = 60f, Action<OIDDAManager> before = null)
         {
             Time.GameTime = 0f; Debug.Lines.Clear();
             var plugin = (OIDDAPlugin)Activator.CreateInstance(typeof(OIDDAPlugin));
@@ -63,6 +63,7 @@ static partial class PemTests
             plugin.Settings = new OIDDASettings { UpdateInterval = 0.5f, Delay = 0f };
             plugin.CurrentGlobals = Globals; plugin.CurrentOIDDAConfig = new JsonAssetReference<OIDDAConfig> { Instance = Config };
             Manager = new OIDDAManager { AdjustmentCooldown = cooldown }; plugin.Manager = Manager;
+            before?.Invoke(Manager);
             Manager.OnEnable(); Manager.OnStart();
             _next = 45f;
             return this;

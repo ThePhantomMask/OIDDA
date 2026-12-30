@@ -78,12 +78,45 @@ A clock that went back adds nothing. If the Difficulty metrics or `SkillScale` c
 **Holdouts.** A rule is found by its **name**, not by its place in the list. Its old cases are **discarded, with a warning**, when something that makes them comparable has changed: the rule itself
 (values, limits, operators, conditions, exceptions, context), any metric, the two thresholds, the observation window, the cooldown, the smoothing, `HoldoutMaxFrustration`, or `DdaScoreSource`; and, when the rules
 read the score of the experience model, the weights of that score, `MeasuredWeight`, `UseSkillEstimate` and the two `FlowLevel` fields. The other settings of the model are not checked.
-For a rule of `Type` = `All`, turning the Director on or off counts too. So:
+For a rule of `Type` = `All` the Director counts too: see [below](#rules-the-director-runs-too). So:
 
 * rules with **no name**, or with the **same name** as another, are measured but not saved (a warning says so);
 * renaming a rule loses its cases. The old name stays in the state, unused, until its sessions are dropped;
 * a rule that this level's config does not have is kept aside, for the level that has it;
 * two levels with **different configs that share the name of a rule** throw away each other's cases. Give those rules different names.
+
+### Rules the Director runs too
+
+With the Director on, a rule of `Type` = `All` acts in both systems, and its cases measure both. Its old cases are also discarded when one of these changes. Rules of `Type` = `DDA` are not affected.
+
+| Counts | Why |
+| --- | --- |
+| `Emotion` of the rule | Moves the score the Director gives it, so it decides when it fires there. |
+| The Director smoothing in use (its own, or that of the DDA), and `SmoothingSpeed` with it | How much each value moves, and for how long. |
+| `UpdateInterval` | The Director applies the rule once for each evaluation: it is how many times it acts in a window. |
+| `StressRiseRate`, `StressDecayRate`, `FatigueGainRate`, `FatigueRecoveryRate` | Stress and fatigue are the thresholds of the Director's rules. |
+| `IntensityDecayRate`, `IntensityFromMetrics` (and `IntensityRiseRate` with it), `PeakThreshold`, `RelaxThreshold`, `MinRelaxDuration`, `MaxPeakDuration` | They decide how long each state lasts, and with it whether the fatigue rises or falls. |
+| `UseExperienceModel`; with it `MeasuredWeight`, `UseSkillEstimate`, `PeakFrustrationLimit`, `RelaxFrustrationThreshold`, `RelaxExitFrustration` | With the model the stress follows the challenge gap, and the frustration moves the states, whatever `DdaScoreSource` says. |
+
+We changed most of them one at a time in a made-up world. The same rule, always in Build at the draw, acted 5 times in a window in the starting game, 22 with `MinRelaxDuration` three times as long
+(effect 0.008 and 0.029), 23 with a triple `IntensityDecayRate` and 30 with `IntensityFromMetrics` off. In a second starting game it went from 28 to 1 with a double `StressRiseRate`. `PeakThreshold` made no
+visible difference, `MeasuredWeight` a small one, and the frustration limits could not be tried there: they are in because they work through the same stress, fatigue and states.
+
+| Left out | Why |
+| --- | --- |
+| `DirectorInfluence`, `InvertPacingBlend` | They do not touch how the Director applies a rule: they move the score of the **DDA**, for every rule. In the simulations they changed a little how often the rule acted, and not its effect beyond the noise. **They do decide when a DDA rule fires**: after a large change, clear the saved state yourself. |
+| `FrustrationRiseRate`, `FrustrationRecoveryRate`, `FrustrationPerFailure`, `FrustrationPerSuccess`, `FrustrationPerformanceThreshold`, `DifficultySmoothingSeconds`, `PerformanceSmoothingSeconds`, `SkillScale` and the uncertainties of the skill | They tune how the player is read, not what the Director does. They reach it only through the frustration and the stress, which change from case to case anyway. Not measured. |
+| `FlowBandWidth`, `FlowFrustrationLimit`, `EngagementIntensityBonus`, `EngagementResponseRate` | They make the engagement and `IsInFlowState`, which no threshold or state of the Director reads. |
+| `SpawnFrustrationLimit` | Only for the encounters. |
+| `Emotion` of an exception | The Director reads that of the rule. |
+| `DebugMode` | Only writes in the log. |
+
+Three things no fingerprint can see:
+
+* **The frame rate**, when `UpdateInterval` is 0 (the default): the Director then applies its rules once per frame, so at 120 fps they act twice as often as at 60. To compare sessions of a rule of `Type` = `All`, set an
+  `UpdateInterval`, for example 0.5.
+* The calls to `AddDirectorIntensity` in the code of your game.
+* Settings changed while the level runs: they are read when it starts.
 
 **A save that is damaged, incomplete or of another version** is refused as a whole: a warning, and OIDDA starts from zero. It never throws.
 

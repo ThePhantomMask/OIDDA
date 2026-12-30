@@ -445,7 +445,7 @@ public class OIDDAManager : Script
             var rule = rules[i];
             if (rule == null || !rule.RunsIn(RuleType.DDA)) continue;
             if (string.IsNullOrEmpty(rule.RuleName) || count[rule.RuleName] > 1) unsaved = true;
-            else result[i] = (rule.RuleName, ConfigFingerprint.OfRule(rule, config, EasyThreshold, DifficultThreshold, _outcomes.WindowSeconds, AdjustmentCooldown));
+            else result[i] = (rule.RuleName, ConfigFingerprint.OfRule(rule, config, EasyThreshold, DifficultThreshold, _outcomes.WindowSeconds, AdjustmentCooldown, Director));
         }
 
         if (unsaved && _useHoldouts && !_warnedUnsavedRules)
@@ -502,7 +502,7 @@ public class OIDDAManager : Script
         var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
         _holdouts.Import(read.Sessions, dropped);
         if (dropped.Count > 0)
-            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing, the observation window or the score of the model " +
+            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing, the observation window, the score of the model or (Type All) the Director " +
                              "have changed since, so the old cases cannot be compared with the new ones.");
 
         if (read.Skill == null) return true;
