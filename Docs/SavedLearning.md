@@ -118,6 +118,7 @@ With the Director on, a rule of `Type` = `All` acts in both systems, and its cas
 | `StressRiseRate`, `StressDecayRate`, `FatigueGainRate`, `FatigueRecoveryRate` | Stress and fatigue are the thresholds of the Director's rules. |
 | `IntensityDecayRate`, `IntensityFromMetrics` (and `IntensityRiseRate` with it), `PeakThreshold`, `RelaxThreshold`, `MinRelaxDuration`, `MaxPeakDuration` | They decide how long each state lasts, and with it whether the fatigue rises or falls. |
 | `UseExperienceModel`; with it `MeasuredWeight`, `UseSkillEstimate`, `PeakFrustrationLimit`, `RelaxFrustrationThreshold`, `RelaxExitFrustration` | With the model the stress follows the challenge gap, and the frustration moves the states, whatever `DdaScoreSource` says. |
+| The type of a [custom Director](CustomDirector.md), and its `LearningFingerprint`; `UseEmotions` and `UsePlayerProfile` | It works in its own way. The standard Director adds nothing. |
 
 We changed most of them one at a time in a made-up world. The same rule, always in Build at the draw, acted 5 times in a window in the starting game, 22 with `MinRelaxDuration` three times as long
 (effect 0.008 and 0.029), 23 with a triple `IntensityDecayRate` and 30 with `IntensityFromMetrics` off. In a second starting game it went from 28 to 1 with a double `StressRiseRate`. `PeakThreshold` made no

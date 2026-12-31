@@ -92,6 +92,9 @@ Assign an `OIDDAGroupConfig` JSON asset to `OIDDAManager.GroupConfig` to turn th
 
 Thresholds and rates of the group Director are set on `OIDDAManager.GroupDirector`.
 
+**Custom Directors.** `OIDDAManager.Director` and `GroupDirector` can be any class derived from `DDEE`, chosen separately. Every player gets a Director of the same type and
+with the same settings as `Director`, and every group one like `GroupDirector`. See [CustomDirector.md](CustomDirector.md#multiplayer).
+
 **Group variables.** Metrics and rule conditions of every player can read these read-only variables (constants in
 `OIDDAGroupVariables`): `Group.Score`, `Group.Intensity`, `Group.Stress`, `Group.Fatigue`, `Group.State` (0 Build, 1 Peak,
 2 Fade, 3 Relax), `Group.Multiplier`, `Group.PlayerCount`, and `Group.Frustration` with `UseGroupFrustration`. For example, a

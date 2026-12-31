@@ -15,7 +15,7 @@ internal static class ConfigFingerprint
     /// <summary> A rule, and all that decides when it fires, how it acts and how its effect is measured. Its name is not part of it. </summary>
     /// <param name="director">The Director that runs the rule too, when it does. Not read for a rule of the DDA alone.</param>
     public static string OfRule(Rule rule, OIDDAConfig config, float easyThreshold, float difficultThreshold, float windowSeconds, float adjustmentCooldown,
-        DirectorManager director = null)
+        DDEE director = null)
     {
         var b = new StringBuilder();
         AddRule(b, rule);
@@ -41,7 +41,7 @@ internal static class ConfigFingerprint
     }
 
     // When and how the Director applies the rule. What is left out, and why, is in Docs/SavedLearning.md: keep the two in step.
-    static void AddDirector(StringBuilder b, Rule rule, OIDDAConfig config, DirectorManager d)
+    static void AddDirector(StringBuilder b, Rule rule, OIDDAConfig config, DDEE d)
     {
         // The score of the rule. The Director reads the emotion of the rule itself, never that of its exceptions.
         Add(b, (int)rule.Emotion);
@@ -60,6 +60,11 @@ internal static class ConfigFingerprint
         var s = config.UseExperienceModel ? config.ExperienceSettings : null;
         Add(b, s != null);
         if (s != null) Add(b, s.MeasuredWeight, s.UseSkillEstimate, s.PeakFrustrationLimit, s.RelaxFrustrationThreshold, s.RelaxExitFrustration);
+
+        // A custom Director works in its own way. The standard one adds nothing, so the saves made before still match.
+        if (!d.UseEmotions) Add(b, "no emotions");
+        if (!d.UsePlayerProfile) Add(b, "no styles");
+        if (d.GetType() != typeof(DirectorManager)) Add(b, "custom Director", d.GetType().FullName, d.LearningFingerprint);
     }
 
     /// <summary> The scale the skill is measured on: the Difficulty metrics and the scale of the model. </summary>

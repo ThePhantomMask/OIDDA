@@ -26,6 +26,8 @@ namespace FlaxEngine
     [AttributeUsage(AttributeTargets.All)] public class EditorDisplayAttribute : Attribute { public EditorDisplayAttribute(string g = null, string n = null) { } }
     [AttributeUsage(AttributeTargets.All)] public class EditorOrderAttribute : Attribute { public EditorOrderAttribute(int o) { } }
     [AttributeUsage(AttributeTargets.All)] public class HideInEditorAttribute : Attribute { }
+    [AttributeUsage(AttributeTargets.All)] public class SerializeAttribute : Attribute { }
+    [AttributeUsage(AttributeTargets.All)] public class NoSerializeAttribute : Attribute { }
     [AttributeUsage(AttributeTargets.All)] public class CategoryAttribute : Attribute { public CategoryAttribute(string name) { } }
     [AttributeUsage(AttributeTargets.All)] public class CollectionAttribute : Attribute { public enum DisplayType { Default, Header, Inline } public DisplayType Display; }
 
@@ -86,7 +88,7 @@ namespace FlaxEngine
         public static event Action<Scene, Guid> SceneLoaded, SceneUnloaded;
         public static T[] GetScripts<T>(Actor a) where T : Script => Array.Empty<T>();
     }
-    public static class Engine { public static JsonAsset GetCustomSettings(string k) => null; }
+    public static class Engine { public static bool IsPlayMode = true; public static JsonAsset GetCustomSettings(string k) => null; }
     public class PluginDescription { public string Name, Category, Author, RepositoryUrl, Description; public Version Version; public bool IsAlpha, IsBeta; }
     public class Plugin : Object { protected PluginDescription _description; public virtual void Initialize() { } public virtual void Deinitialize() { } }
     public class GamePlugin : Plugin { }

@@ -29,7 +29,26 @@ public class OIDDAManager : Script
     [Range(0, 1), EditorDisplay("Director"), Tooltip("Blend between legacy and inverted pacing (0-1)")]
     public float InvertPacingBlend = 0.5f;
 
-    public DirectorManager Director = new();
+    /// <summary>
+    /// The Director of the default player: the standard <see cref="DirectorManager"/>, or any class derived from <see cref="DDEE"/>. Every other player gets
+    /// one of the same type, with the same settings, when they are registered. In the game it is never null: null puts the standard one back.
+    /// In the editor, outside play mode, it can be left empty (Flax lists the types to choose from only then).
+    /// It can be replaced while playing: the new one starts from its own state (Build, no emotions), and the players already registered keep theirs.
+    /// </summary>
+    [Tooltip("The Director in use, for every player. To choose another one, clear it and press +: Flax lists the standard one and every class of the game derived from DDEE. Empty = the standard one.")]
+    public DDEE Director
+    {
+        get => _director;
+        set
+        {
+            if (value == null && Engine.IsPlayMode) value = new DirectorManager();
+            if (ReferenceEquals(value, _director)) return;
+
+            _director = value;
+            if (value != null) _default?.ReplaceDirector(value);
+        }
+    }
+    private DDEE _director = new DirectorManager();
 
     /// <summary> Id of the default (local) player. Single-player always uses it. </summary>
     public const uint DefaultPlayerId = 0;
@@ -61,8 +80,23 @@ public class OIDDAManager : Script
     [EditorDisplay("Multiplayer"), Tooltip("Enables the group Director: it paces the whole session from the aggregated state of every player. Leave empty for no group.")]
     public JsonAssetReference<OIDDAGroupConfig> GroupConfig;
 
-    [EditorDisplay("Multiplayer"), Tooltip("Thresholds and rates of the group Director. Only used when a group config is assigned.")]
-    public DirectorManager GroupDirector = new();
+    /// <summary>
+    /// The Director of the default group, chosen like <see cref="Director"/>. The other groups get one of the same type, with the same settings, when they are created.
+    /// </summary>
+    [EditorDisplay("Multiplayer"), Tooltip("The group Director, with its thresholds and rates. Only used when a group config is assigned. To choose another one, clear it and press +. Empty = the standard one.")]
+    public DDEE GroupDirector
+    {
+        get => _groupDirector;
+        set
+        {
+            if (value == null && Engine.IsPlayMode) value = new DirectorManager();
+            if (ReferenceEquals(value, _groupDirector)) return;
+
+            _groupDirector = value;
+            if (value != null) _group?.ReplaceDirector(value);
+        }
+    }
+    private DDEE _groupDirector = new DirectorManager();
 
     [EditorDisplay("Multiplayer"), Range(0, 64), Tooltip("Maximum number of groups besides the default group (group 0, which always exists and does not count). A group is created when a player is first assigned to it with SetPlayerGroup; groups that are empty and waiting to be removed do not count. 0 means only the default group.")]
     public int MaxGroups = 8;
@@ -212,10 +246,7 @@ public class OIDDAManager : Script
             return null;
         }
 
-        var director = new DirectorManager();
-        director.CopySettingsFrom(GroupDirector);
-
-        var created = new OIDDAGroup(this, director, groupId);
+        var created = new OIDDAGroup(this, GroupDirector.CreateCopy(), groupId);
         created.Configure(_group.Config, _initialValues);
         _otherGroups[groupId] = created;
         _extraGroups.Add(created);
@@ -386,10 +417,7 @@ public class OIDDAManager : Script
             return null;
         }
 
-        var director = new DirectorManager();
-        director.CopySettingsFrom(Director);
-
-        var context = new OIDDAContext(this, director) { PlayerId = playerId };
+        var context = new OIDDAContext(this, Director.CreateCopy()) { PlayerId = playerId };
         context.SetStore(new DictionaryValueStore(initialValues ?? _initialValues));
         context.AttachGroup(_group);
 
@@ -499,6 +527,8 @@ public class OIDDAManager : Script
     public override void OnEnable()
     {
         _isEnabled = _mustStart = true;
+        if (_director == null) Director = new DirectorManager(); // left empty in the editor
+        if (_groupDirector == null) GroupDirector = new DirectorManager();
         RuleValue.ForgetWarnings();
         Initialize();
     }
@@ -514,7 +544,6 @@ public class OIDDAManager : Script
         LoadSettings();
 
         var context = DefaultContext;
-        context.BindDirector(Director);
 
         if (IsInUse)
         {

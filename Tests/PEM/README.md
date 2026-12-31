@@ -55,6 +55,8 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   several rules on one variable, the DDA and the Director on the same one.
 - When a rule counts as fired (`RuleTests.cs`): rules with nothing to do (at their limit, wrong type, missing variable), operators that never act, a game that acts inside `OnDecisionEvaluated`,
   configs that are not filled in yet.
+- Custom Directors (`CustomDirectorTests.cs`): each function of `DDEE` replaced alone, the emotions and the play styles replaced or left out, the Director of the manager replaced before and during the game, the fingerprint of the saved learning.
+  In multiplayer: a Director of the same type and settings for each player and each group, the parts a group replaces, emotions off, profiles.
 
 - Several players (`MultiplayerTests.cs`): the skill, the open challenges, the saved learning (export, import, clear, a player parked and resumed) and the holdouts of each player kept apart,
   the rules of one player that never touch the values of another, and a manager with no variables yet. Only `Source/OIDDA` is compiled: the network module is not tested here.

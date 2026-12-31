@@ -22,7 +22,7 @@ public struct OIDDAStateSnapshot
 
     public bool ShouldSpawnEncounter;
 
-    /// <summary> The player, or the group, is in a flow state (see <see cref="DirectorManager.IsInFlowState"/>). </summary>
+    /// <summary> The player, or the group, is in a flow state (see <see cref="DDEE.IsInFlowState"/>). </summary>
     public bool IsInFlowState;
 
     /// <summary> Players taken into account: 1 for a player, the group size for the group. </summary>

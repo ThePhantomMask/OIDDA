@@ -17,7 +17,10 @@ public readonly struct GroupInputs
     /// <summary> False while the group frustration is off or no player has an active experience model. </summary>
     public readonly bool HasFrustration;
 
-    public GroupInputs(float score, float intensity, float stress, float fatigue, float frustration = 0f, bool hasFrustration = false)
+    /// <summary> False when no player of the group has emotions (<see cref="DDEE.UseEmotions"/>): stress and fatigue are then not known. </summary>
+    public readonly bool HasEmotions;
+
+    public GroupInputs(float score, float intensity, float stress, float fatigue, float frustration = 0f, bool hasFrustration = false, bool hasEmotions = true)
     {
         Score = score;
         Intensity = intensity;
@@ -25,6 +28,7 @@ public readonly struct GroupInputs
         Fatigue = fatigue;
         Frustration = frustration;
         HasFrustration = hasFrustration;
+        HasEmotions = hasEmotions;
     }
 }
 
@@ -57,7 +61,7 @@ public static class OIDDAGroupVariables
 public sealed class OIDDAGroup
 {
     readonly OIDDAManager _owner;
-    readonly DirectorManager _director;
+    DDEE _director;
     readonly DictionaryValueStore _store = new();
     readonly Dictionary<string, object> _variables = new();
     readonly List<float> _scores = new(), _intensities = new(), _stresses = new(), _fatigues = new(), _weights = new(), _scratch = new();
@@ -69,7 +73,10 @@ public sealed class OIDDAGroup
     bool _useFrustration, _hasFrustration;
     float _frustration;
 
-    internal OIDDAGroup(OIDDAManager owner, DirectorManager director, uint id = OIDDAManager.DefaultGroupId)
+    // True when some player of this cycle has emotions.
+    bool _hasEmotions;
+
+    internal OIDDAGroup(OIDDAManager owner, DDEE director, uint id = OIDDAManager.DefaultGroupId)
     {
         _owner = owner;
         _director = director;
@@ -85,7 +92,14 @@ public sealed class OIDDAGroup
 
     public OIDDAGroupConfig Config => _config;
 
-    public DirectorManager Director => _director;
+    public DDEE Director => _director;
+
+    // The GroupDirector of the manager was replaced.
+    internal void ReplaceDirector(DDEE director)
+    {
+        if (_config != null) director.TakeOver(_director);
+        _director = director;
+    }
 
     /// <summary> Group-level variables: what group rules read and write. </summary>
     public IValueStore Store => _store;
@@ -173,7 +187,7 @@ public sealed class OIDDAGroup
         _useFrustration = _config.UseGroupFrustration && playerConfig != null && playerConfig.UseExperienceModel && playerConfig.ExperienceSettings != null;
         if (_config.UseGroupFrustration && !_useFrustration && playerConfig != null) _owner.WarnGroupFrustrationWithoutModel();
         if (_useFrustration) _director.currentConfig.ExperienceSettings = playerConfig.ExperienceSettings;
-        _hasFrustration = false;
+        _hasFrustration = _hasEmotions = false;
         _frustration = 0f;
 
         _scores.Clear(); _intensities.Clear(); _stresses.Clear(); _fatigues.Clear(); _weights.Clear();
@@ -187,7 +201,7 @@ public sealed class OIDDAGroup
             GroupAggregator.Aggregate(_intensities, _weights, mode, percentile, 0f, _scratch),
             GroupAggregator.Aggregate(_stresses, _weights, mode, percentile, 0f, _scratch),
             GroupAggregator.Aggregate(_fatigues, _weights, mode, percentile, 0f, _scratch),
-            _frustration, _hasFrustration);
+            _frustration, _hasFrustration, _hasEmotions || _scores.Count == 0);
 
         Score = inputs.Score;
         PlayerCount = _scores.Count;
@@ -216,6 +230,7 @@ public sealed class OIDDAGroup
         if (player == null || !player.HasStore || player.GroupId != Id || player.ExcludedFromGroup) return;
 
         _weights.Add(Mathf.Max(0f, player.GroupWeight));
+        _hasEmotions |= player.Director.UseEmotions;
 
         if (player.Age < _config.JoinWarmupSeconds)
         {

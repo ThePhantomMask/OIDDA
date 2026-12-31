@@ -1,9 +1,9 @@
 ﻿namespace OIDDA.Data;
 
 /// <summary>
-/// What the style clauses of conditions read from the player profiling.
+/// What the style clauses of conditions, and the Director, read from the player profiling.
 /// </summary>
-internal interface IPlayerProfile
+public interface IPlayerProfile
 {
     float GetScore(PlayerStyle style);
 

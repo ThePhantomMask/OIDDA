@@ -24,7 +24,7 @@ public sealed class OIDDAContext
     readonly List<int> _firedRules = new(), _interrupted = new();
     readonly List<DecisionEvaluation> _evaluations = new(), _evaluationQueue = new();
     readonly List<RuleValue> _appliedValues = new();
-    DirectorManager _director;
+    DDEE _director;
 
     bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseExperience, _isUseLearning, _applyLearning, _useHoldouts, _isAnalyzing;
 
@@ -41,7 +41,7 @@ public sealed class OIDDAContext
     readonly Dictionary<string, object> _pendingSends = new(), _receiveCache = new();
     readonly List<string> _flushKeys = new();
 
-    internal OIDDAContext(OIDDAManager owner, DirectorManager director)
+    internal OIDDAContext(OIDDAManager owner, DDEE director)
     {
         _owner = owner;
         _director = director;
@@ -99,7 +99,7 @@ public sealed class OIDDAContext
 
     public bool HasStore => Store != null && Store.IsValid;
 
-    public DirectorManager Director => _director;
+    public DDEE Director => _director;
 
     internal PlayerProfiler Profiler => _profiler;
 
@@ -107,10 +107,18 @@ public sealed class OIDDAContext
 
     public bool IsUseDirector => _isUseDirector;
 
+    // Without emotions the levels of the Director are 0 because nobody measures them, not because the player is calm.
+    bool HasEmotions => _isUseDirector && _director.HasEmotions;
+
     #region Lifecycle
 
-    // The manager's Director field can be replaced when the scene is deserialized, so it is re-bound on every initialization.
-    internal void BindDirector(DirectorManager director) => _director = director;
+    // The Director of the manager was replaced: by the game, or when the scene was deserialized.
+    internal void ReplaceDirector(DDEE director)
+    {
+        // Before the start there is nothing to hand over: ApplyConfig gives the Director all it needs.
+        if (_director?.currentConfig != null) director.TakeOver(_director, _smoothing);
+        _director = director;
+    }
 
     internal void SetStore(IValueStore store)
     {
@@ -214,11 +222,11 @@ public sealed class OIDDAContext
 
         float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
         if (!_isUseExperience || !_experience.IsReady)
-            return new ProfileSignals(hasScore, score, _isUseDirector, _director.StressLevel, _director.FatigueLevel);
+            return new ProfileSignals(hasScore, score, HasEmotions, _director.StressLevel, _director.FatigueLevel);
 
         // Player Experience Model: Performance and Frustration replace the overall score as Struggling evidence.
         var experience = _experience.Current;
-        return new ProfileSignals(hasScore, score, _isUseDirector, _director.StressLevel, _director.FatigueLevel,
+        return new ProfileSignals(hasScore, score, HasEmotions, _director.StressLevel, _director.FatigueLevel,
             true, experience.PerformanceConfidence > 0f, experience.Performance, experience.FrustrationConfidence > 0f, experience.Frustration);
     }
 
@@ -229,7 +237,7 @@ public sealed class OIDDAContext
         float coverage = MetricsAggregator.OverallCoverage(metrics, values);
         float score = coverage > 0f ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
 
-        _experience.Update(values, new ExperienceSignals(coverage, score, _isUseDirector,
+        _experience.Update(values, new ExperienceSignals(coverage, score, HasEmotions,
             _director.StressLevel, _director.FatigueLevel, _director.EngagementLevel));
     }
 
