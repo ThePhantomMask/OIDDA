@@ -41,6 +41,15 @@ static partial class PemTests
         protected internal override string LearningFingerprint => FormattableString.Invariant($"{Setting}");
     }
 
+    // Something at every frame, and an intensity cut in half.
+    sealed class FrameDirector : DDEE
+    {
+        public int Frames, Evaluations;
+        public override void OnDirectorUpdate(float deltaTime, GameplayGlobals values) { Frames++; base.OnDirectorUpdate(deltaTime, values); }
+        protected override void Evaluate(float deltaTime, Dictionary<string, object> values) { Evaluations++; base.Evaluate(deltaTime, values); }
+        public override void AddIntensity(float amount, string reason = "") => base.AddIntensity(amount * 0.5f, reason);
+    }
+
     static void CustomDirectorTests()
     {
         static List<string> Trace(DDEE director, bool model)
@@ -142,6 +151,12 @@ static partial class PemTests
             var world = new World(3, 0.5f, 0f) { Period = 45f }; world.Config.UseDirector = true; world.Config.Rules[0].Type = RuleType.All; world.Start(30f);
             var held = world.Manager.Director.IsHeldOut; world.Manager.Director = new ScriptedDirector();
             Check("DDEE B6 the holdouts stop the rules in the new Director too", held != null && world.Manager.Director.IsHeldOut == held && world.Manager.Director.Experience != null);
+        }
+
+        {
+            var (x, g, c) = Game(100f, 5f); c.UseDirector = true; var m = x.Of(x.Load(null)); var d = new FrameDirector { UpdateInterval = 0.5f, IntensityDecayRate = 0f }; m.Director = d; x.Run(5f); m.AddDirectorIntensity(40f);
+            Check("DDEE B8 OnDirectorUpdate replaced: called at every frame, and the evaluations keep their interval", d.Frames > d.Evaluations * 5 && d.Evaluations is >= 9 and <= 11, $"{d.Frames} {d.Evaluations}");
+            Check("DDEE B9 AddIntensity replaced: the game goes through it", m.Intensity == 20f, $"{m.Intensity}");
         }
 
         // ---- Saved learning.
