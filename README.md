@@ -94,6 +94,11 @@ Each level has one `OIDDAManager`, with the variables and the config of its scen
 * `Divide`, `Toggle` and `Append` act only with `IgnoreScoreFilter` on, or in the values of an exception: otherwise OIDDA says so in the log.
 * A metric, a condition or a rule value with no name is left out, with a warning.
 
+# Custom Director
+The Director is built on `DDEE` (Dynamic Director Emotion Engine), where each of its functions (stress, fatigue, engagement, pacing cycle, encounters...) can be replaced alone.
+A Director can also leave out the emotions (`UseEmotions`) or the play styles of the Player Profiler (`UsePlayerProfile`).
+Derive a class from `DDEE`, override what must change, and choose it in the `OIDDAManager` (clear **Director**, then **+**). See [Docs/CustomDirector.md](Docs/CustomDirector.md).
+
 # Player Experience Model
 Optional, off by default (`UseExperienceModel` in the OIDDA config). Instead of one aggregate score, OIDDA keeps six separate
 dimensions, each 0-100 with a confidence: objective **Difficulty**, **Performance**, **Stress**, **Engagement**, **Fatigue**

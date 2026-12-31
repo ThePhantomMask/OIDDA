@@ -237,6 +237,7 @@ static partial class PemTests
         SceneTests();
         ValueTests();
         RuleTests();
+        CustomDirectorTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;
@@ -246,15 +247,17 @@ static partial class PemTests
 
     sealed class Rig
     {
-        public DirectorManager D = new();
+        public DDEE D = new DirectorManager();
         public PlayerExperienceModel M = new();
         public GameplayGlobals G = new();
         public OIDDAConfig C = new();
         public bool Model;
 
-        public Rig(bool model, ExperienceSettings s = null, params Metrics[] extra)
+        public Rig(bool model, ExperienceSettings s = null, params Metrics[] extra) : this(new DirectorManager(), model, s, extra) { }
+
+        public Rig(DDEE director, bool model, ExperienceSettings s = null, params Metrics[] extra)
         {
-            Model = model;
+            D = director; Model = model;
             C.Metrics.Add(new Metrics { MetricName = "s", Weight = 1, ThresholdMin = 0, ThresholdMax = 1 });
             C.Metrics.AddRange(extra);
             D.currentConfig = C;

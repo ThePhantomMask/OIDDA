@@ -30,7 +30,26 @@ public class OIDDAManager : Script
     [Range(0, 1), EditorDisplay("Director"), Tooltip("Blend between legacy and inverted pacing (0-1)")]
     public float InvertPacingBlend = 0.5f;
 
-    public DirectorManager Director = new();
+    /// <summary>
+    /// The Director in use: the standard <see cref="DirectorManager"/>, or any class derived from <see cref="DDEE"/>. In the game it is never null:
+    /// null puts the standard one back. In the editor, outside play mode, it can be left empty (Flax lists the types to choose from only then).
+    /// It can be replaced while playing: the new one starts from its own state (Build, no emotions).
+    /// </summary>
+    [Tooltip("The Director in use. To choose another one, clear it and press +: Flax lists the standard one and every class of the game derived from DDEE. Empty = the standard one.")]
+    public DDEE Director
+    {
+        get => _director;
+        set
+        {
+            if (value == null && Engine.IsPlayMode) value = new DirectorManager();
+            if (ReferenceEquals(value, _director)) return;
+
+            // Before the start there is nothing to hand over: Initialize gives the Director all it needs.
+            if (value != null && _director?.currentConfig != null) value.TakeOver(_director, _smoothingManager);
+            _director = value;
+        }
+    }
+    private DDEE _director = new DirectorManager();
 
     private OIDDAPlugin _pluginInstance;
 
@@ -96,6 +115,7 @@ public class OIDDAManager : Script
     public override void OnEnable()
     {
         _isEnabled = _mustStart = true;
+        _director ??= new DirectorManager(); // left empty in the editor
         RuleValue.ForgetWarnings();
         Initialize();
     }
@@ -273,6 +293,9 @@ public class OIDDAManager : Script
 
         return adjustedScore;
     }
+
+    // Without emotions the levels of the Director are 0 because nobody measures them, not because the player is calm.
+    bool HasEmotions => _isUseDirector && Director.UseEmotions;
 
     const float EasyCooldownFactor = 0.5f, PeakCooldownFactor = 0.7f, RelaxCooldownFactor = 2.0f;
 
@@ -936,11 +959,11 @@ public class OIDDAManager : Script
 
         float score = hasScore ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
         if (!_isUseExperience || !_experience.IsReady)
-            return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel);
+            return new ProfileSignals(hasScore, score, HasEmotions, Director.StressLevel, Director.FatigueLevel);
 
         // Player Experience Model: Performance and Frustration replace the overall score as Struggling evidence.
         var experience = _experience.Current;
-        return new ProfileSignals(hasScore, score, _isUseDirector, Director.StressLevel, Director.FatigueLevel,
+        return new ProfileSignals(hasScore, score, HasEmotions, Director.StressLevel, Director.FatigueLevel,
             true, experience.PerformanceConfidence > 0f, experience.Performance, experience.FrustrationConfidence > 0f, experience.Frustration);
     }
 
@@ -1074,7 +1097,7 @@ public class OIDDAManager : Script
         float coverage = MetricsAggregator.OverallCoverage(metrics, values);
         float score = coverage > 0f ? MetricsAggregator.CalculateOverallScore(metrics, values) : 0f;
 
-        _experience.Update(values, new ExperienceSignals(coverage, score, _isUseDirector,
+        _experience.Update(values, new ExperienceSignals(coverage, score, HasEmotions,
             Director.StressLevel, Director.FatigueLevel, Director.EngagementLevel));
     }
 
