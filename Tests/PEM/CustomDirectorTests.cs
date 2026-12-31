@@ -98,6 +98,13 @@ static partial class PemTests
             Check("DDEE M9 a replaced group Director goes on running the group rules, whatever their Type", w.Manager.Group.GetValue<float>("v0") < before, $"{before} {w.Manager.Group.GetValue<float>("v0")}");
         }
 
+        {
+            var w = Party(m => { m.Director = new FrameDirector { UpdateInterval = 1f, IntensityDecayRate = 0f }; m.GroupDirector = new FrameDirector { IntensityDecayRate = 0f }; }); var m = w.Manager; var p = m.RegisterPlayer(1);
+            w.Run(10f); var d = (FrameDirector)p.Director; int frames = d.Frames, evaluations = d.Evaluations; p.AddDirectorIntensity(40f); float personal = p.Intensity; p.ExcludedFromGroup = true; m.Group.AddIntensity(40f); w.Run(1f);
+            Check("DDEE M11 OnDirectorUpdate and AddIntensity replaced: they work for every player", frames > evaluations * 3 && evaluations is >= 9 and <= 11 && personal == 20f, $"{frames} {evaluations} {personal}");
+            Check("DDEE M12 AddGroupBoost replaced: the group goes through it", m.Group.Intensity == 10f, $"{m.Group.Intensity}");
+        }
+
         // ---- Emotions off in every player: the group must not take the zeros for calm players.
         {
             (float taken, bool known) Group(bool emotions)
@@ -109,6 +116,16 @@ static partial class PemTests
             var on = Group(true); var off = Group(false);
             Check("DDEE M10 players without emotions: the group knows it, and its rules use the default thresholds", on.known && !off.known && on.taken > 0f && off.taken == 0f, $"{on} {off}");
         }
+    }
+
+    // Something at every frame, and an intensity cut in half.
+    sealed class FrameDirector : DDEE
+    {
+        [NoSerialize] public int Frames, Evaluations;
+        public override void OnDirectorUpdate(float deltaTime, IValueStore store) { Frames++; base.OnDirectorUpdate(deltaTime, store); }
+        protected override void Evaluate(float deltaTime, Dictionary<string, object> values) { Evaluations++; base.Evaluate(deltaTime, values); }
+        public override void AddIntensity(float amount, string reason = "") => base.AddIntensity(amount * 0.5f, reason);
+        public override void AddGroupBoost(float amount, string reason = "") => base.AddGroupBoost(amount * 0.25f, reason);
     }
 
     static void CustomDirectorTests()
@@ -212,6 +229,12 @@ static partial class PemTests
             var world = new World(3, 0.5f, 0f) { Period = 45f }; world.Config.UseDirector = true; world.Config.Rules[0].Type = RuleType.All; world.Start(30f);
             var held = world.Manager.Director.IsHeldOut; world.Manager.Director = new ScriptedDirector();
             Check("DDEE B6 the holdouts stop the rules in the new Director too", held != null && world.Manager.Director.IsHeldOut == held && world.Manager.Director.Experience != null);
+        }
+
+        {
+            var (x, g, c) = Game(100f, 5f); c.UseDirector = true; var m = x.Of(x.Load(null)); var d = new FrameDirector { UpdateInterval = 0.5f, IntensityDecayRate = 0f }; m.Director = d; x.Run(5f); m.AddDirectorIntensity(40f);
+            Check("DDEE B8 OnDirectorUpdate replaced: called at every frame, and the evaluations keep their interval", d.Frames > d.Evaluations * 5 && d.Evaluations is >= 9 and <= 11, $"{d.Frames} {d.Evaluations}");
+            Check("DDEE B9 AddIntensity replaced: the game goes through it", m.Intensity == 20f, $"{m.Intensity}");
         }
 
         // ---- Saved learning.

@@ -185,6 +185,7 @@ public abstract class DDEE
     /// <summary>
     /// Updates the pacing director's internal state and psychological metrics based on the elapsed time and current gameplay values.
     /// </summary>
+    /// <remarks>It only passes the variables to <see cref="OnDirectorUpdate(float, IValueStore)"/>, the one OIDDA calls: override that one.</remarks>
     /// <param name="deltaTime">The amount of time, in seconds, that has elapsed since the last update. Must be non-negative.</param>
     /// <param name="GameplayValues">A dictionary containing current gameplay values that influence pacing and psychological metrics. Keys represent value names;
     /// values provide the corresponding data.</param>
@@ -199,7 +200,9 @@ public abstract class DDEE
     /// <summary>
     /// Same as <see cref="OnDirectorUpdate(float, GameplayGlobals)"/>, reading and writing through any <see cref="IValueStore"/>.
     /// </summary>
-    public void OnDirectorUpdate(float deltaTime, IValueStore store)
+    /// <remarks>Called every frame, for a player; a group is updated by <see cref="OnGroupUpdate"/>. An override must call the base method: the timers, the smoothing, <see cref="UpdateInterval"/> and the evaluation are there.
+    /// To change only the evaluation override <see cref="Evaluate"/>.</remarks>
+    public virtual void OnDirectorUpdate(float deltaTime, IValueStore store)
     {
         if (!Advance(ref deltaTime, store)) return;
 
@@ -255,7 +258,7 @@ public abstract class DDEE
     /// intensity is clamped between 0 and 100.</param>
     /// <param name="reason">An optional description of the reason for the intensity change. This value is recorded in the intensity history.
     /// Can be null or empty.</param>
-    public void AddIntensity(float amount, string reason = "")
+    public virtual void AddIntensity(float amount, string reason = "")
     {
         var oldIntensity = CurrentIntensity;
         CurrentIntensity = Mathf.Clamp(oldIntensity + amount, 0f, 100f);
@@ -269,7 +272,7 @@ public abstract class DDEE
         });
     }
 
-    void PushHistory(IntensityEvent evt)
+    private void PushHistory(IntensityEvent evt)
     {
         intensityHistory.Enqueue(evt);
         lastHistoryTime = evt.Time;
@@ -283,7 +286,7 @@ public abstract class DDEE
     /// <summary>
     /// Group Director only: adds intensity on top of the aggregated players' intensity.
     /// </summary>
-    public void AddGroupBoost(float amount, string reason = "")
+    public virtual void AddGroupBoost(float amount, string reason = "")
     {
         _groupBoost = Mathf.Clamp(_groupBoost + amount, 0f, 100f);
 
@@ -448,7 +451,7 @@ public abstract class DDEE
     /// intensity is over 70, limited to 0-100; flow = 1 - |gap| / FlowBandWidth, lower when challenge and skill
     /// are both low if <see cref="ExperienceSettings.FlowLevelWeight"/> is over 0. Moves toward the target with the real elapsed time.
     /// </summary>
-    void UpdateEngagementFromFlow(float deltaTime)
+    private void UpdateEngagementFromFlow(float deltaTime)
     {
         var settings = Experience.Settings;
         var experience = Experience.Current;
@@ -481,7 +484,7 @@ public abstract class DDEE
     /// <summary>
     /// Asks <see cref="NextState"/> which state comes now, and goes there.
     /// </summary>
-    void UpdatePacingState() => ChangeState(NextState());
+    private void UpdatePacingState() => ChangeState(NextState());
 
     /// <summary>
     /// Goes to a pacing state: its timer starts over and <see cref="OnStateChanged"/> is called. Does nothing when it is already the current one.
@@ -618,7 +621,7 @@ public abstract class DDEE
     /// <remarks>This method enforces a minimum interval of one second between recorded intensity events. 
     /// The intensity history is capped at 50 events; when this limit is exceeded, the oldest event is removed. 
     /// This helps maintain a recent history of intensity changes for further analysis or processing.</remarks>
-    void RecordIntensityEvent()
+    private void RecordIntensityEvent()
     {
         if (intensityHistory.Count > 0 && Time.GameTime - lastHistoryTime < 1f) return;
 

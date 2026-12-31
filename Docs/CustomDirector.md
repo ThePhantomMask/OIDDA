@@ -41,6 +41,7 @@ In the order they run. The levels go from 0 to 100: an override that sets one mu
 
 | Function | What it does |
 | --- | --- |
+| `OnDirectorUpdate(float, IValueStore)` | Called every frame for a player, also between two evaluations. An override **must call the base method**: the timers, the smoothing, `UpdateInterval` and the evaluation are there. |
 | `Evaluate` | One evaluation: the three steps below. Override it to add a step or change the order. |
 | `UpdatePsychologicalMetrics` | Step 1: the score, the Director rules and the emotions. It calls the next two. |
 | `UpdateIntensityFromScore` | The intensity that comes from the metrics (only with `IntensityFromMetrics`). |
@@ -53,6 +54,7 @@ In the order they run. The levels go from 0 to 100: an override that sets one mu
 | `ApplyIntensityDecay`, `IntensityDecay` | Step 3: the intensity that goes away with time, and how much of it each second. |
 | `EvaluateGroup` | Only for a group, in place of `Evaluate`: the rules, the engagement, the pacing cycle. |
 | `CopySettingsFrom` | See [Multiplayer](#multiplayer). |
+| `AddIntensity`, `AddGroupBoost` | The intensity the game adds to a player with `AddDirectorIntensity`, and to a group. |
 | `GetRuleThresholds`, `CalculateScoreByEmotion` | When a Director rule finds the game too easy or too difficult. |
 | `CanSpawnEncounter`, `EncounterProbability`, `ShouldSpawnEncounter` | Whether to send an encounter: the limits, the probability, or the whole answer. |
 | `DifficultyMultiplier` | How the pacing moves the score of the DDA (1 = not at all). |
@@ -97,7 +99,7 @@ protected override void UpdateStress(float load, float deltaTime) =>
 
 * **The four states** (`Build`, `Peak`, `Fade`, `Relax`). The cooldown of the DDA and everything it learns are kept by state. A Director can skip some, or give them another meaning.
 * **How the rules are run**: the holdouts, and the smoothing shared with the DDA, depend on it.
-* **The timers, the interval and the history**: `UpdateInterval` works for every Director.
+* **The timers, the interval and the history**: `UpdateInterval` works for every Director, as long as an override of `OnDirectorUpdate` calls the base method.
 
 ## Saved learning
 
