@@ -41,7 +41,7 @@ In the order they run. The levels go from 0 to 100: an override that sets one mu
 
 | Function | What it does |
 | --- | --- |
-| `OnDirectorUpdate` | Called every frame, also between two evaluations. An override **must call the base method**: the timers, the smoothing, `UpdateInterval` and the evaluation are there. |
+| `OnDirectorUpdate` | Called every frame, also between two evaluations. An override **must call the base method**: the timers, the smoothing, the `DirectorUpdateInterval` of the OIDDA config and the evaluation are there. |
 | `Evaluate` | One evaluation: the three steps below. Override it to add a step or change the order. |
 | `UpdatePsychologicalMetrics` | Step 1: the score, the Director rules and the emotions. It calls the next two. |
 | `UpdateIntensityFromScore` | The intensity that comes from the metrics (only with `IntensityFromMetrics`). |
@@ -85,7 +85,7 @@ protected override void UpdateStress(float load, float deltaTime) =>
 
 * **The four states** (`Build`, `Peak`, `Fade`, `Relax`). The cooldown of the DDA and everything it learns are kept by state. A Director can skip some, or give them another meaning.
 * **How the rules are run**: the holdouts, and the smoothing shared with the DDA, depend on it.
-* **The timers, the interval and the history**: `UpdateInterval` works for every Director, as long as an override of `OnDirectorUpdate` calls the base method.
+* **The timers, the interval and the history**: the `DirectorUpdateInterval` of the OIDDA config works for every Director, as long as an override of `OnDirectorUpdate` calls the base method.
 
 ## Saved learning
 

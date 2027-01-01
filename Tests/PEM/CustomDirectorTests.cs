@@ -139,12 +139,12 @@ static partial class PemTests
             }
             var (y, h, k) = Play(); var level = y.Load(null); var manager = y.Of(level); y.Run(2f);
             var old = manager.Director; manager.AddDirectorIntensity(50f);
-            var custom = new ScriptedDirector { UpdateInterval = 0.5f }; manager.Director = custom;
+            var custom = new ScriptedDirector(); k.DirectorUpdateInterval = 0.5f; manager.Director = custom;
             Check("DDEE B3 replaced while playing: it gets the config, and starts from its own state", custom.currentConfig == k && custom.CurrentIntensity == 0f && manager.Intensity == 0f);
             float before = Convert.ToSingle(h.Values["v"]); int threw = y.Run(5f); float moved = before - Convert.ToSingle(h.Values["v"]);
             Check("DDEE B4 ... it runs in place of the old one, with its interval and its thresholds", threw == 0 && custom.Evaluations is >= 9 and <= 11 && Math.Abs(moved - custom.Evaluations) < 0.01f, $"{custom.Evaluations} {moved} {threw}");
 
-            var (z, q, w) = Play(true); var slow = z.Of(z.Load(null)); z.Run(1f); slow.Director = new ScriptedDirector { UpdateInterval = 1000f };
+            var (z, q, w) = Play(true); var slow = z.Of(z.Load(null)); z.Run(1f); w.DirectorUpdateInterval = 1000f; slow.Director = new ScriptedDirector();
             float still = Convert.ToSingle(q.Values["v"]); z.Run(5f);
             Check("DDEE B5 the smoothing of the replaced Director stops", still < 1000f && Convert.ToSingle(q.Values["v"]) == still, $"{still} {q.Values["v"]}");
 
@@ -154,7 +154,7 @@ static partial class PemTests
         }
 
         {
-            var (x, g, c) = Game(100f, 5f); c.UseDirector = true; var m = x.Of(x.Load(null)); var d = new FrameDirector { UpdateInterval = 0.5f, IntensityDecayRate = 0f }; m.Director = d; x.Run(5f); m.AddDirectorIntensity(40f);
+            var (x, g, c) = Game(100f, 5f); c.UseDirector = true; c.DirectorUpdateInterval = 0.5f; var m = x.Of(x.Load(null)); var d = new FrameDirector { IntensityDecayRate = 0f }; m.Director = d; x.Run(5f); m.AddDirectorIntensity(40f);
             Check("DDEE B8 OnDirectorUpdate replaced: called at every frame, and the evaluations keep their interval", d.Frames > d.Evaluations * 5 && d.Evaluations is >= 9 and <= 11, $"{d.Frames} {d.Evaluations}");
             Check("DDEE B9 AddIntensity replaced: the game goes through it", m.Intensity == 20f, $"{m.Intensity}");
         }

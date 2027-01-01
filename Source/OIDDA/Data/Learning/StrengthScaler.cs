@@ -1,7 +1,4 @@
-﻿using OIDDA.Data;
-using FlaxEngine;
-
-namespace OIDDA;
+﻿namespace OIDDA;
 
 /// <summary>
 /// Scales how far a rule moves a value. Used when the learning makes a rule act weaker or stronger than normal.
@@ -16,7 +13,7 @@ internal static class StrengthScaler
     /// Under 1 it blends like <see cref="GameplayValueOperations.Lerp"/> (every type; bool and string cannot be blended and take the target).
     /// Over 1 it goes past the target for float, int, vectors and color; the other types take the target.
     /// </remarks>
-    public static GameplayValue Scale(GameplayValue current, GameplayValue target, float strength)
+    public static GameplayValue Scale(in GameplayValue current, in GameplayValue target, float strength)
     {
         if (strength == 1f) return target;
         if (strength < 1f) return GameplayValueOperations.Lerp(current, target, strength);

@@ -11,8 +11,6 @@ static partial class PemTests
 {
     static void RuleTests()
     {
-        static List<DecisionRecord> Decisions(OIDDAManager m) { var l = new List<DecisionRecord>(); m.GetDecisionHistory(l); return l; }
-
         // ---- Operators that the score filter never lets through.
         {
             int Warned(Action<Rule> change)

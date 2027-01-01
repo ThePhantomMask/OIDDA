@@ -17,8 +17,11 @@ internal static class RuleApplier
     public static bool WouldFire(Rule rule, Dictionary<string, object> currentValues, in DifficultyContext ctx,
         bool useSmoothing = false, SmoothingManager smoothing = null, float strength = 1f)
     {
-        foreach (var rv in rule.GetValuesToApply(currentValues, ctx))
-            if (TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out _, out _, out var changes) && changes) return true;
+        var source = rule.GetActiveRule(currentValues, ctx);
+        if (source?.Values == null) return false;
+
+        foreach (var rv in source.Values)
+            if (source.Applies(rv, ctx) && TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out _, out _, out var changes) && changes) return true;
         return false;
     }
 
@@ -42,10 +45,14 @@ internal static class RuleApplier
         float strength = 1f,
         bool hold = false)
     {
+        var source = rule.GetActiveRule(currentValues, ctx);
+        if (source?.Values == null) return false;
+
         var anyApplied = false;
 
-        foreach (var rv in rule.GetValuesToApply(currentValues, ctx))
+        foreach (var rv in source.Values)
         {
+            if (!source.Applies(rv, ctx)) continue;
             if (!TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out var from, out var to, out var changes) || !changes && !hold) continue;
 
             anyApplied = true;

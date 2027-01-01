@@ -688,11 +688,13 @@ public class OIDDAManager : Script
         // GameplayGlobals.Values can be a marshalled copy: read it once per sample.
         var values = _currentGlobal.Values;
 
-        // Also without a score: a case whose samples are missing must end, and give its rule back.
-        if (_useHoldouts && !MetricsAggregator.HasOverallKey(metrics, values)) _holdouts.Update(Time.GameTime);
-
         // No metric of the score has a value yet: the score would be a neutral 0.5 that means nothing.
-        if (!MetricsAggregator.HasOverallKey(metrics, values)) return;
+        if (!MetricsAggregator.HasOverallKey(metrics, values))
+        {
+            // Also without a score: a case whose samples are missing must end, and give its rule back.
+            if (_useHoldouts) _holdouts.Update(Time.GameTime);
+            return;
+        }
 
         ReadOutcomeVariables(values);
         var hasStyle = _isUseProfiling && _profiler.DominantStyles.Count > 0;
@@ -1208,9 +1210,8 @@ public class OIDDAManager : Script
 
     public bool Connect(string AgentName)
     {
-        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName))
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.TryGetValue(AgentName, out var agent))
         {
-            var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected++;
             _staticORSDB[AgentName] = agent;
             return true; 
@@ -1218,22 +1219,13 @@ public class OIDDAManager : Script
         return false;
     }
 
-    public bool Connect(string ID, IORSAgentD agentD)
-    {
-        if (!_orsAgentDB.ContainsKey(ID))
-        {
-            _orsAgentDB.Add(ID, agentD);
-            return true;
-        }
-        return false;
-    }
+    public bool Connect(string ID, IORSAgentD agentD) => _orsAgentDB.TryAdd(ID, agentD);
 
     public bool Disconnect(string AgentName)
     {
         // Never under zero: a disconnection too many would make the next connection count for nothing.
-        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName) && _staticORSDB[AgentName].TotalORSAgentsConnected > 0)
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.TryGetValue(AgentName, out var agent) && agent.TotalORSAgentsConnected > 0)
         {
-            var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected--;
             _staticORSDB[AgentName] = agent;
             return true;
@@ -1241,19 +1233,11 @@ public class OIDDAManager : Script
         return false;
     }
 
-    public bool Disconnect(string ID, ORSType type)
-    {
-        if (!string.IsNullOrEmpty(ID) && _orsAgentDB.ContainsKey(ID))
-        {
-            _orsAgentDB.Remove(ID);
-            return true;
-        }
-        return false;
-    }
+    public bool Disconnect(string ID, ORSType type) => !string.IsNullOrEmpty(ID) && _orsAgentDB.Remove(ID);
 
     public bool ORSIsConnected(string ID) => _orsAgentDB.ContainsKey(ID);
 
-    public bool StaticORSIsConnected(string name) => _staticORSDB.ContainsKey(name) && _staticORSDB[name].ORSStatus is ORSStatus.Connected;
+    public bool StaticORSIsConnected(string name) => _staticORSDB.TryGetValue(name, out var agent) && agent.ORSStatus is ORSStatus.Connected;
 
     // Each variable has its own clock (game time, so it does not depend on how many calls are made per frame).
     // The first value goes out immediately; later ones are limited to one write per delay, keeping the newest
@@ -1281,7 +1265,7 @@ public class OIDDAManager : Script
 
     private void Write(string name, object value)
     {
-        if (OIDDAValue.VectorAs(value, value?.GetType()) != null)
+        if (OIDDAValue.IsVector(value))
             value = OIDDAValue.VectorAs(value, _currentGlobal.GetValue(name)?.GetType()) ?? value;
         _currentGlobal.SetValue(name, value);
     }

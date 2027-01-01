@@ -95,7 +95,7 @@ With the Director on, a rule of `Type` = `All` acts in both systems, and its cas
 | --- | --- |
 | `Emotion` of the rule | Moves the score the Director gives it, so it decides when it fires there. |
 | `UseDirectorSmoothing`, and with it the speed in use (`DirectorSmoothingSpeed` with `OverrideDirectorSmoothing`, otherwise `SmoothingSpeed`) | How much each value moves, and for how long. |
-| `UpdateInterval` | The Director applies the rule once for each evaluation: it is how many times it acts in a window. |
+| `DirectorUpdateInterval` | The Director applies the rule once for each evaluation: it is how many times it acts in a window. |
 | `StressRiseRate`, `StressDecayRate`, `FatigueGainRate`, `FatigueRecoveryRate` | Stress and fatigue are the thresholds of the Director's rules. |
 | `IntensityDecayRate`, `IntensityFromMetrics` (and `IntensityRiseRate` with it), `PeakThreshold`, `RelaxThreshold`, `MinRelaxDuration`, `MaxPeakDuration` | They decide how long each state lasts, and with it whether the fatigue rises or falls. |
 | `CombatHoldSeconds`, when it is over 0 | The intensity does not decay during a fight, so the states last longer. |
@@ -117,9 +117,9 @@ visible difference, `MeasuredWeight` a small one, and the frustration limits cou
 
 Three things no fingerprint can see:
 
-* **The frame rate**, when `UpdateInterval` is 0 (the default): the Director then applies its rules once per frame, so at 120 fps they can act twice as often as at 60. **This is about the game too, not only the measures**:
+* **The frame rate**, when `DirectorUpdateInterval` is 0 (the default): the Director then applies its rules once per frame, so at 120 fps they can act twice as often as at 60. **This is about the game too, not only the measures**:
   with the same settings, who plays at 120 fps can get more interventions than who plays at 60. Set a fixed value, for example 0.5, **before** collecting data with the holdouts: changing it later discards
-  the cases of the rules of `Type` = `All`. It is the `UpdateInterval` of the `Director` in the `OIDDAManager`, not the one of `OIDDASettings`, which is for the DDA. Fewer evaluations mean fewer
+  the cases of the rules of `Type` = `All`. It is in the OIDDA config; the `UpdateInterval` of `OIDDASettings` is for the DDA. Fewer evaluations mean fewer
   interventions, so try the game again after setting it.
 * The calls to `AddDirectorIntensity` in the code of your game.
 * Settings changed while the level runs: they are read when it starts.

@@ -1,5 +1,4 @@
 ﻿using System.Collections.Generic;
-using System.Runtime.Serialization;
 using FlaxEngine;
 using OIDDA.Data;
 
@@ -43,6 +42,11 @@ public class OIDDAConfig
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director")]
     public bool UseDirector = true;
+    /// <summary>
+    /// Seconds between two evaluations of the Director (metrics, rules, pacing). 0 (default): at every frame. The timers and the smoothing always run at every frame.
+    /// </summary>
+    [EditorDisplay("Director"), Tooltip("Seconds between Director evaluations (metrics, rules, pacing). 0 = every frame.")]
+    public float DirectorUpdateInterval = 0f;
     [EditorOrder(2), EditorDisplay("Config"), Range(0, 1), Tooltip("Share of a change done in one second, when the smoothing is on. 0: nothing changes. 1: all at once.")]
     public float SmoothingSpeed = 0.1f;
     /// <summary>

@@ -5,7 +5,7 @@ using System;
 namespace OIDDA;
 
 /// <summary>
-/// OIDDA Gameplay Value struct.
+/// OIDDA Gameplay Value struct. It has a field for every type, so it is large: pass it with <c>in</c>.
 /// </summary>
 public struct GameplayValue
 {
@@ -157,7 +157,7 @@ public struct GameplayValue
         CubeTextureValue = value;
     }
 
-    public object Value => Type switch
+    public readonly object Value => Type switch
     {
         ValueType.Float => FloatValue,
         ValueType.Int => IntValue,
@@ -309,7 +309,7 @@ public enum ValueType
 
 public static class GameplayValueOperations
 {
-    public static GameplayValue Apply(GameplayValue current, GameplayValue adjustment, AdjustmentOperator op)
+    public static GameplayValue Apply(in GameplayValue current, in GameplayValue adjustment, AdjustmentOperator op)
     {
         // Type mismatch check (Toggle ignores the adjustment value, so it is exempt)
         if (op != AdjustmentOperator.Toggle && current.Type != adjustment.Type)
@@ -442,7 +442,7 @@ public static class GameplayValueOperations
 
     static Vector4 SafeDivide(Vector4 a, Vector4 b) => new(b.X != 0f ? a.X / b.X : a.X, b.Y != 0f ? a.Y / b.Y : a.Y, b.Z != 0f ? a.Z / b.Z : a.Z, b.W != 0f ? a.W / b.W : a.W);
 
-    public static GameplayValue Clamp(GameplayValue value, GameplayValue min, GameplayValue max)
+    public static GameplayValue Clamp(in GameplayValue value, in GameplayValue min, in GameplayValue max)
     {
         // Type mismatch, no clamp
         if (value.Type != min.Type || value.Type != max.Type)
@@ -506,7 +506,7 @@ public static class GameplayValueOperations
         _ => false
     };
 
-    public static bool Compare(GameplayValue a, GameplayValue b, ComparisonOperator op)
+    public static bool Compare(in GameplayValue a, in GameplayValue b, ComparisonOperator op)
     {
         if (a.Type != b.Type) 
             return false;
@@ -570,7 +570,7 @@ public static class GameplayValueOperations
         };
     }
 
-    public static GameplayValue Lerp(GameplayValue current, GameplayValue target, float t)
+    public static GameplayValue Lerp(in GameplayValue current, in GameplayValue target, float t)
     {
         t = Mathf.Saturate(t);
 
@@ -603,13 +603,13 @@ public static class GameplayValueOperations
     static bool NearColor(Color a, Color b, float th) =>
         Math.Abs(a.R - b.R) < th && Math.Abs(a.G - b.G) < th && Math.Abs(a.B - b.B) < th && Math.Abs(a.A - b.A) < th;
 
-    static bool NearMatrix(Matrix a, Matrix b, float th) =>
+    static bool NearMatrix(in Matrix a, in Matrix b, float th) =>
         Math.Abs(a.M11 - b.M11) < th && Math.Abs(a.M12 - b.M12) < th && Math.Abs(a.M13 - b.M13) < th && Math.Abs(a.M14 - b.M14) < th &&
         Math.Abs(a.M21 - b.M21) < th && Math.Abs(a.M22 - b.M22) < th && Math.Abs(a.M23 - b.M23) < th && Math.Abs(a.M24 - b.M24) < th &&
         Math.Abs(a.M31 - b.M31) < th && Math.Abs(a.M32 - b.M32) < th && Math.Abs(a.M33 - b.M33) < th && Math.Abs(a.M34 - b.M34) < th &&
         Math.Abs(a.M41 - b.M41) < th && Math.Abs(a.M42 - b.M42) < th && Math.Abs(a.M43 - b.M43) < th && Math.Abs(a.M44 - b.M44) < th;
 
-    public static bool IsNearTarget(GameplayValue current, GameplayValue target, float threshold = 0.01f)
+    public static bool IsNearTarget(in GameplayValue current, in GameplayValue target, float threshold = 0.01f)
     {
         if (current.Type != target.Type) 
             return false;

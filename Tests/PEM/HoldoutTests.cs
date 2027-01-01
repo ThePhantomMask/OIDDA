@@ -230,7 +230,7 @@ static partial class PemTests
                 var w = new World(3, 0.5f, push) { Period = 45f };
                 w.Config.UseDirector = true; w.Config.Rules[0].Type = type;
                 tweak?.Invoke(w);
-                w.Start(30f); w.Manager.Director.UpdateInterval = 5f;
+                w.Start(30f); w.Config.DirectorUpdateInterval = 5f;
                 // Its thresholds are the stress and the fatigue: at 0 the Director always finds the game difficult, and eases it.
                 w.Manager.Director.StressRiseRate = w.Manager.Director.FatigueGainRate = 0f;
                 return w.Run(7200f);
