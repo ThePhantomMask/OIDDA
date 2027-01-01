@@ -919,6 +919,19 @@ public sealed class OIDDAContext
         }
     }
 
+    // For the snapshot. Null when none is known, so nothing is allocated with the forecasts off.
+    internal ResourceRisk[] KnownShortfallRisks()
+    {
+        int count = 0;
+        foreach (var f in _forecasts) if (f.Estimator.IsKnown) count++;
+        if (count == 0) return null;
+
+        var risks = new ResourceRisk[count];
+        count = 0;
+        foreach (var f in _forecasts) if (f.Estimator.IsKnown) risks[count++] = new ResourceRisk(f.Settings.VariableName, f.Estimator.Risk);
+        return risks;
+    }
+
     /// <summary>
     /// How likely (0-1) a resource of <c>OIDDAConfig.Forecasts</c> is to run out for this player within its horizon. False, with a risk of 0, while it is
     /// not known: forecasts off, no forecast of that variable, or not watched long enough.

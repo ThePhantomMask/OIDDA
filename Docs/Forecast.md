@@ -77,7 +77,8 @@ bool known = ORS.Instance.TryGetShortfallRisk(playerId, "Health", out float risk
 * **Group, forecast**: with `UseForecast` on, the group publishes `Group.Risk.` followed by the name of the resource (for example `Group.Risk.Health`): the **highest** risk of its players, 0 while it is not known for any of them.
   The group rules and those of the players can use it in their conditions: when one player is about to die, the whole group can get some help. From the code: `OIDDAGroup.TryGetShortfallRisk`.
 * Players in the warm-up or left out of the group do not count in either.
-* **Network**: both run on the server. On a remote client `ReportCombat` is ignored, with a warning, and `TryGetShortfallRisk` returns false. They are not sent to the clients: the format of the messages has not changed.
+* **Network**: both run on the server. The known risks are sent to the clients with the rest of the state, so on a client `TryGetShortfallRisk` gives the last one received: for its own player, for the others it receives
+  (`ReplicateStateToAll`), and for a group with `TryGetGroupState(out var state)` and `state.TryGetShortfallRisk("Health", out var risk)`. `ReportCombat` is ignored on a client, with a warning: call it on the server.
 * A player who disconnects and comes back finds the forecast as it was. When a saved profile is restored it starts again, because the values that change then are not losses.
 
 ## Saved learning

@@ -163,7 +163,7 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 * **What a client can do.** Read state through the ORS (`CurrentState`, `CurrentIntensity`, `CurrentStress`, `CurrentFatigue`,
   `IsShouldSpawnEncounter`, `IsInFlowState`, `IsInGroupFlowState`, `Group*`, `LocalPlayerId`, `TryGetPlayerState`, `TryGetGroupState`).
   The snapshots of `TryGetPlayerState` and `TryGetGroupState` also carry `HasExperience`, `Frustration` and `ChallengeGap` of the
-  Player Experience Model (see "State format"); `ORS.Experience`, `GetExperience`, `GroupFrustration` and `GetGroupFrustration` stay
+  Player Experience Model, and the known risks of the [forecast](Forecast.md#several-players) (see "State format"). `TryGetShortfallRisk` works on a client too; `ORS.Experience`, `GetExperience`, `GroupFrustration` and `GetGroupFrustration` stay
   at their defaults on a client. Reading a game variable
   throws, and intensity or group changes are ignored with a single warning, because those live on the server.
 * **Client metrics.** Off by default. If you turn on `AllowClientMetrics`, a client can report metrics that only exist on the
@@ -251,6 +251,9 @@ The numbers are sent as 16-bit values (see "Message format"). Every snapshot als
 false while the model is off or has no snapshot yet); for a group, `Frustration` is the group frustration (`UseGroupFrustration`,
 see "Group frustration"), `ChallengeGap` is always 0 and `HasExperience` is true only while the group frustration is known. A client
 reads them with `ORS.TryGetPlayerState` and `ORS.TryGetGroupState`.
+
+With `UseForecast` on, a snapshot also carries the risks that are known (`ShortfallRisks`, `TryGetShortfallRisk`). The message has the names
+of the resources, so the client does not need the same forecasts in its config. A codec of your own can leave them out: on the client they are then not known.
 
 **Only the players of your group.** With `ReplicateStateToAll`, `OnlyOwnGroup` (on by default) makes the server send one message per
 group that has clients, each with that group's players and the state of every group, instead of one message with every
@@ -349,7 +352,7 @@ read the key too. A file written with one key cannot be read with another (the p
 ### Performance
 
 With 8 players the server loop allocates about 616 bytes per state tick (owner-only) or 280 bytes (replicate to all), which
-is essentially the messages themselves. A message with one player and the group is 55 bytes; each further group adds 22 bytes to
+is essentially the messages themselves. A message with one player and the group is 55 bytes; each further group adds 22 bytes (and one for each risk) to
 every message, so every client also gets the state of all the groups. The engine splits larger RPC messages by itself (see `NetworkSettings.MaxSyncParts`).
 
 ### Client metrics and value types
@@ -393,10 +396,12 @@ clients and the reconnection counters.
 
 The Standard format (`OIDDAStandardCodec`), the built-in codec. Little-endian.
 
-**Header** (6 bytes): flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
-group count (1 byte). Then each player: id (4 bytes), group id (4 bytes) and a snapshot; then each group: id (4 bytes) and a
+**Header** (7 bytes): flags (1 byte, must be 0), player count (2 bytes), sequence number (2 bytes),
+group count (1 byte), resource count (1 byte). Then the name of each resource whose risk is known for somebody: length in bytes (1) and UTF-8 text.
+Then each player: id (4 bytes), group id (4 bytes) and a snapshot; then each group: id (4 bytes) and a
 snapshot. At most 256 players and 255 groups. A player is 26 bytes and a group 22, so a message with one player and one group is
-54 bytes; a message with no groups is valid (6 bytes plus the players).
+55 bytes; a message with no groups is valid (7 bytes plus the players). Each resource adds its name once (length + 1) and one byte to every player
+and group: with `Health`, the 55 bytes become 64.
 
 **Snapshot** (18 bytes): state (1), intensity, stress, fatigue, score, difficulty multiplier (5 x 16 bits), flags (1: bit 0 = should
 spawn encounter, bit 1 = flow state, bit 2 = HasExperience), player count (2), frustration (16 bits), challenge gap (signed 16 bits).
@@ -405,8 +410,11 @@ score, 0-10 for the multiplier, -100..100 for the gap). The step is 0.0015 for a
 back within half a step of what the server had; the ends of each range (and a gap of 0), the state, the flags and the player count are
 exact. Without HasExperience the frustration and the gap are written as 0.
 
+**Risks**: after each snapshot, one byte for each resource of the message, in the order of the names: 0-254 for a risk of 0-1 (steps of 0.004), 255 when it
+is not known. At most 255 resources; a name longer than 255 bytes is left out.
+
 A message is rejected as a whole (nothing of it is applied, and the last state and sequence number stay as they were) if its header flags,
-length, flags, state byte or player count are wrong, if HasExperience is off while the frustration or the gap is not 0, or if its
+length, flags, state byte or player count are wrong, if a resource name is empty, repeated or not valid text, if HasExperience is off while the frustration or the gap is not 0, or if its
 sequence number is not newer than the last applied; non-finite numbers become 0 and values are clamped to their legitimate range.
 
 ## Verification

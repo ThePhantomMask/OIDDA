@@ -2,6 +2,22 @@
 
 namespace OIDDA;
 
+/// <summary> How likely a resource of <c>OIDDAConfig.Forecasts</c> is to run out soon. </summary>
+public readonly struct ResourceRisk
+{
+    /// <summary> The variable of the resource. </summary>
+    public readonly string VariableName;
+
+    /// <summary> 0-1. </summary>
+    public readonly float Risk;
+
+    public ResourceRisk(string variableName, float risk)
+    {
+        VariableName = variableName;
+        Risk = risk;
+    }
+}
+
 /// <summary>
 /// What a client needs to know about a player's (or the group's) pacing state: enough for a HUD, music or effects.
 /// Built on the server (<see cref="From(OIDDAContext)"/>, <see cref="From(OIDDAGroup)"/>) and handed to clients by an
@@ -40,6 +56,26 @@ public struct OIDDAStateSnapshot
     /// <summary> Challenge gap (Difficulty - Performance, -100..100) of the player; always 0 for the group, which has no model. </summary>
     public float ChallengeGap;
 
+    /// <summary>
+    /// The risks that are known: of the player's resources, or the highest ones of the group's players. Null when there are none (see <c>OIDDAConfig.UseForecast</c>).
+    /// </summary>
+    public ResourceRisk[] ShortfallRisks;
+
+    /// <summary> The risk (0-1) of a resource. False, with a risk of 0, while it is not known. </summary>
+    public readonly bool TryGetShortfallRisk(string variableName, out float risk)
+    {
+        if (ShortfallRisks != null)
+            foreach (var known in ShortfallRisks)
+            {
+                if (known.VariableName != variableName) continue;
+                risk = known.Risk;
+                return true;
+            }
+
+        risk = 0f;
+        return false;
+    }
+
     public static OIDDAStateSnapshot From(OIDDAContext player) => new()
     {
         State = player.DirectorState,
@@ -53,7 +89,8 @@ public struct OIDDAStateSnapshot
         PlayerCount = 1,
         HasExperience = player.Experience.IsActive,
         Frustration = player.Experience.IsActive ? player.Experience.Frustration : 0f,
-        ChallengeGap = player.Experience.IsActive ? player.Experience.ChallengeGap : 0f
+        ChallengeGap = player.Experience.IsActive ? player.Experience.ChallengeGap : 0f,
+        ShortfallRisks = player.KnownShortfallRisks()
     };
 
     public static OIDDAStateSnapshot From(OIDDAGroup group) => new()
@@ -69,6 +106,7 @@ public struct OIDDAStateSnapshot
         PlayerCount = group.PlayerCount,
         HasExperience = group.HasFrustration,
         Frustration = group.HasFrustration ? group.Frustration : 0f,
-        ChallengeGap = 0f
+        ChallengeGap = 0f,
+        ShortfallRisks = group.KnownShortfallRisks()
     };
 }

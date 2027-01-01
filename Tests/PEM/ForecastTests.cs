@@ -214,7 +214,7 @@ static partial class PemTests
             try
             {
                 ORS.StateProvider = new RemoteClient(); ORS.Instance.ReportCombat(); ORS.Instance.ReportCombat(1);
-                Check("FORECAST M10 on a remote client the risk is not known and the fight is ignored, with one warning", server && Risk(1) == -1f && !ORS.Instance.TryGetShortfallRisk("health", out _) && Warnings("ReportCombat is ignored") == 1 && !w.Manager.Director.InCombat);
+                Check("FORECAST M10 on a remote client that received nothing the risk is not known, and the fight is ignored, with one warning", server && Risk(1) == -1f && !ORS.Instance.TryGetShortfallRisk("health", out _) && Warnings("ReportCombat is ignored") == 1 && !w.Manager.Director.InCombat);
             }
             finally { ORS.StateProvider = null; }
         }

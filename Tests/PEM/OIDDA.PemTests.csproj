@@ -17,6 +17,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(SrcRoot)Source/OIDDA/**/*.cs" Exclude="$(SrcRoot)Source/OIDDA/*.Build.cs" />
+    <!-- The part of the network module that does not need the engine: the message format and what a client reads from it. -->
+    <Compile Include="$(SrcRoot)Source/OIDDANetwork/OIDDANetworkCodec.cs;$(SrcRoot)Source/OIDDANetwork/OIDDAStandardCodec.cs;$(SrcRoot)Source/OIDDANetwork/OIDDAStateFrame.cs;$(SrcRoot)Source/OIDDANetwork/OIDDAStateCache.cs;$(SrcRoot)Source/OIDDANetwork/OIDDANetworkTypes.cs" />
     <Compile Include="*.cs" />
     <None Include="golden-master-*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

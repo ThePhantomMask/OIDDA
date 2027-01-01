@@ -813,17 +813,19 @@ public class ORS : ORSAgent
     /// <summary>
     /// How likely (0-1) a resource of <c>OIDDAConfig.Forecasts</c> is to run out within its horizon, if the player goes on losing it as now.
     /// </summary>
-    /// <returns><see langword="false"/>, with a risk of 0, while it is not known: no manager, forecasts off, no forecast of that variable, or not watched long enough. Always on a remote client: the forecasts are on the server.</returns>
+    /// <returns><see langword="false"/>, with a risk of 0, while it is not known: no manager, forecasts off, no forecast of that variable, or not watched long enough. On a remote client it is the last risk the server sent.</returns>
     public override bool TryGetShortfallRisk(string variableName, out float risk)
     {
         risk = 0f;
-        return !IsRemoteClient && _oiddaManager && _oiddaManager.TryGetShortfallRisk(variableName, out risk);
+        if (IsRemoteClient) return TryLocalRemoteState(out var remote) && remote.TryGetShortfallRisk(variableName, out risk);
+        return _oiddaManager && _oiddaManager.TryGetShortfallRisk(variableName, out risk);
     }
 
-    /// <summary> Same as <see cref="TryGetShortfallRisk(string, out float)"/> for a registered player. False if it is not registered. </summary>
+    /// <summary> Same as <see cref="TryGetShortfallRisk(string, out float)"/> for a registered player. False if it is not registered; on a remote client, if the server does not send that player. </summary>
     public override bool TryGetShortfallRisk(uint playerId, string variableName, out float risk)
     {
         risk = 0f;
+        if (IsRemoteClient) return StateProvider.TryGetPlayerState(playerId, out var remote) && remote.TryGetShortfallRisk(variableName, out risk);
         var player = GetPlayerContext(playerId);
         return player && player.TryGetShortfallRisk(variableName, out risk);
     }

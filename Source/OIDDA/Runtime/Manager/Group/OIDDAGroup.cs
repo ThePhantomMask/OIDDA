@@ -304,6 +304,19 @@ public sealed class OIDDAGroup
         }
     }
 
+    // For the snapshot. Null when none is known.
+    internal ResourceRisk[] KnownShortfallRisks()
+    {
+        int count = 0;
+        foreach (var risk in _risks) if (risk.IsKnown) count++;
+        if (count == 0) return null;
+
+        var known = new ResourceRisk[count];
+        count = 0;
+        foreach (var risk in _risks) if (risk.IsKnown) known[count++] = new ResourceRisk(risk.Variable, risk.Value);
+        return known;
+    }
+
     /// <summary>
     /// The highest risk (0-1), at the last evaluation, that a resource of <c>OIDDAConfig.Forecasts</c> runs out for a player of the group.
     /// False, with a risk of 0, while it is not known for any of them.
