@@ -130,7 +130,6 @@ public sealed class OIDDAContext
     {
         _director.currentConfig = config;
         _isUseSmoothing = config.UseDDASmoothing;
-        _director.isDirectorSmoothing = config.OverrideDirectorSmoothing ? config.UseDirectorSmoothing : _isUseSmoothing;
         _director.ShareSmoothing(_smoothing);
         _isUseDirector = config.UseDirector;
         _isUseProfiling = config.UseProfiling;

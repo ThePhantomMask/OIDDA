@@ -171,14 +171,13 @@ public sealed class OIDDAGroup
 
         var directorConfig = new OIDDAConfig
         {
-            UseDDASmoothing = config.UseSmoothing,
+            UseDirectorSmoothing = config.UseSmoothing,
             SmoothingSpeed = config.SmoothingSpeed,
             UseDirector = true,
             Rules = config.GroupRules ?? new List<Rule>()
         };
         _director.currentConfig = directorConfig;
         _director.RuleTypes = RuleType.All;
-        _director.isDirectorSmoothing = config.UseSmoothing;
     }
 
     internal void Reset()

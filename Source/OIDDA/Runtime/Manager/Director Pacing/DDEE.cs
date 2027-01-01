@@ -41,7 +41,6 @@ public abstract class DDEE
     public bool UsePlayerProfile = true;
     [Tooltip("The intensity does not decay during a fight, and for this many seconds after the game last called ReportCombat. 0 (default): it always decays.")]
     public float CombatHoldSeconds = 0f;
-    [HideInEditor] public bool isDirectorSmoothing;
     [HideInEditor] public bool DebugMode;
     [HideInEditor] public OIDDAConfig currentConfig;
 
@@ -172,7 +171,7 @@ public abstract class DDEE
     }
 
     // Public, but not settings: the player's context or the group sets them.
-    static bool IsGivenByOwner(string field) => field is nameof(currentConfig) or nameof(isDirectorSmoothing) or nameof(DebugMode);
+    static bool IsGivenByOwner(string field) => field is nameof(currentConfig) or nameof(DebugMode);
 
     /// <summary>
     /// Puts back the pacing state saved in a player's profile (see <see cref="OIDDAProfile"/>). The values have been checked by the caller.
@@ -629,7 +628,6 @@ public abstract class DDEE
     internal void TakeOver(DDEE previous, SmoothingManager dda = null)
     {
         currentConfig = previous.currentConfig;
-        isDirectorSmoothing = previous.isDirectorSmoothing;
         DebugMode = previous.DebugMode;
         profile = previous.profile;
         Experience = previous.Experience;
@@ -705,7 +703,7 @@ public abstract class DDEE
             var score = overallScore + CalculateScoreByEmotion(rule);
             var ctx = new DifficultyContext(score, easy, difficult, Profile, UsesExperience ? Experience.Current : default);
 
-            if (RuleApplier.ApplyRule(rule, currentValues, ctx, isDirectorSmoothing, _store, smoothingManager, currentConfig.SmoothingSpeed, false, hold: true))
+            if (RuleApplier.ApplyRule(rule, currentValues, ctx, currentConfig.UseDirectorSmoothing, _store, smoothingManager, currentConfig.DirectorSpeedInUse, false, hold: true))
                 rulesApplied++;
         }
         return rulesApplied;

@@ -23,16 +23,21 @@ public class OIDDAConfig
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("DDA")]
     public bool UseDDASmoothing = true;
     /// <summary>
-    /// When off (default) the Director follows <see cref="UseDDASmoothing"/>, as it always did.
-    /// Turn it on to give the Director its own smoothing setting.
+    /// Whether the changes of the Director rules are smoothed. It does not depend on <see cref="UseDDASmoothing"/>.
     /// </summary>
-    [EditorDisplay("Director")]
+    [EditorDisplay("Director"), Tooltip("Whether the changes of the Director rules are smoothed. It does not depend on the DDA smoothing.")]
+    public bool UseDirectorSmoothing = true;
+    /// <summary>
+    /// Optional. When off (default) the Director smooths at <see cref="SmoothingSpeed"/>, like the DDA.
+    /// Turn it on to give the Director its own speed, <see cref="DirectorSmoothingSpeed"/>.
+    /// </summary>
+    [EditorDisplay("Director"), VisibleIf(nameof(UseDirectorSmoothing)), Tooltip("Gives the Director its own smoothing speed. Off: it uses SmoothingSpeed, like the DDA.")]
     public bool OverrideDirectorSmoothing = false;
     /// <summary>
-    /// Director smoothing, used only when <see cref="OverrideDirectorSmoothing"/> is on.
+    /// Smoothing speed of the Director, used only when <see cref="UseDirectorSmoothing"/> and <see cref="OverrideDirectorSmoothing"/> are on.
     /// </summary>
-    [EditorDisplay("Director"), VisibleIf(nameof(OverrideDirectorSmoothing))]
-    public bool UseDirectorSmoothing = true;
+    [EditorDisplay("Director"), VisibleIf(nameof(hasDirectorSpeed)), Range(0, 1), Tooltip("Share of a change of the Director done in one second. 0: nothing changes. 1: all at once.")]
+    public float DirectorSmoothingSpeed = 0.1f;
     /// <summary>
     /// Gets or sets a value indicating whether Director pacing is enabled.
     /// </summary>
@@ -83,6 +88,11 @@ public class OIDDAConfig
 
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Forecast")]
     public List<ResourceForecast> Forecasts = new();
+
+    private bool hasDirectorSpeed => UseDirectorSmoothing && OverrideDirectorSmoothing;
+
+    /// <summary> The smoothing speed the Director uses: its own with the override, otherwise the common one. </summary>
+    internal float DirectorSpeedInUse => OverrideDirectorSmoothing ? DirectorSmoothingSpeed : SmoothingSpeed;
 
     /// <summary>
     /// True when at least one rule runs in <paramref name="system"/>.

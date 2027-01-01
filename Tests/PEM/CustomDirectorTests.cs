@@ -213,7 +213,7 @@ static partial class PemTests
             // The rule of the Director takes 1 from v at every evaluation: the score (0.95) is over the threshold of the custom Director.
             (Levels x, GameplayGlobals g, OIDDAConfig c) Play(bool smoothing = false)
             {
-                var (x, g, c) = Game(1000f, 5f, RuleOn("v", new GameplayValue(1f), type: RuleType.Director)); c.UseDirector = true; c.UseDDASmoothing = smoothing; return (x, g, c);
+                var (x, g, c) = Game(1000f, 5f, RuleOn("v", new GameplayValue(1f), type: RuleType.Director)); c.UseDirector = true; c.UseDirectorSmoothing = smoothing; return (x, g, c);
             }
             var (y, h, k) = Play(); var level = y.Load(null); var manager = y.Of(level); y.Run(2f);
             var old = manager.Director; manager.AddDirectorIntensity(50f);

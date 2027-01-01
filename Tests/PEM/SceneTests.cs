@@ -29,7 +29,7 @@ static partial class PemTests
         /// <summary> A config whose only rule takes "step" from v while the game is too hard. </summary>
         public static OIDDAConfig Config(float step)
         {
-            var c = new OIDDAConfig { UseDirector = false, UseDDASmoothing = false };
+            var c = new OIDDAConfig { UseDirector = false, UseDDASmoothing = false, UseDirectorSmoothing = false };
             c.Metrics.Add(new Metrics { MetricName = "s", Weight = 1, ThresholdMin = 0, ThresholdMax = 1 });
             c.Rules.Add(new Rule { RuleName = "r", Values = new() { new RuleValue { TargetGlobal = "v", Value = new GameplayValue(step), Operator = AdjustmentOperator.Subtract } } });
             return c;

@@ -80,6 +80,31 @@ static partial class PemTests
             Check("MP H3 the rules of the default player never change the values of another player", p1.QuickReceiver<float>("v0") == 0f, $"{p1.QuickReceiver<float>("v0")}");
         }
 
+        // ---- Smoothing of the Directors: the config sets it for every player, the group config for the group.
+        {
+            (float mine, float theirs) Directed(bool director, bool over, float speed)
+            {
+                var (x, g, c) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f), type: RuleType.Director)); c.UseDirector = true; c.SmoothingSpeed = 0.1f;
+                c.UseDirectorSmoothing = director; c.OverrideDirectorSmoothing = over; c.DirectorSmoothingSpeed = speed;
+                var m = x.Of(x.Load(null)); var d = m.Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f; d.UpdateInterval = 1f;
+                var p1 = m.RegisterPlayer(1); x.Run(5f); return (V(g), p1.QuickReceiver<float>("v"));
+            }
+            var common = Directed(true, false, 0.9f); var own = Directed(true, true, 0.9f); var atOnce = Directed(false, true, 0.9f);
+            Check("MP D1 the Director of every player uses the smoothing and the speed of the config", atOnce.theirs < own.theirs && own.theirs < common.theirs && common.theirs < 100f, $"{atOnce} {own} {common}");
+            Check("MP D2 ... the same as the default player", Near(common.mine, common.theirs) && Near(own.mine, own.theirs) && Near(atOnce.mine, atOnce.theirs), $"{atOnce} {own} {common}");
+
+            float Grouped(bool group, float speed, bool director)
+            {
+                var rule = RuleOn("v0", new GameplayValue(1f)); rule.IgnoreScoreFilter = true;
+                var w = new World(5, 0f, 0f); w.Config.UseDirector = true; w.Config.UseDirectorSmoothing = w.Config.OverrideDirectorSmoothing = director; w.Config.DirectorSmoothingSpeed = 0.9f;
+                w.Start(30f, m => m.GroupConfig = new FlaxEngine.JsonAssetReference<OIDDAGroupConfig> { Instance = new OIDDAGroupConfig { UpdateInterval = 1f, UseSmoothing = group, SmoothingSpeed = speed, GroupRules = new() { rule } } });
+                w.Run(5f); return w.Manager.Group.GetValue<float>("v0");
+            }
+            float whole = Grouped(false, 0.1f, true), slow = Grouped(true, 0.1f, true), fast = Grouped(true, 0.5f, true);
+            Check("MP D3 the group uses the smoothing and the speed of its own config", whole < fast && fast < slow && slow < 0f && whole == System.MathF.Round(whole), $"{whole} {fast} {slow}");
+            Check("MP D4 ... whatever the config of the players says", Grouped(false, 0.1f, false) == whole && Grouped(true, 0.1f, false) == slow);
+        }
+
         // ---- A player's values without the variables of the level: nothing to read or write, no exception.
         {
             var m = new OIDDAManager();
