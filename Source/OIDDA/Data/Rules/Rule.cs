@@ -57,25 +57,31 @@ public class Rule
 
     public IEnumerable<RuleValue> GetValuesToApply(Dictionary<string, object> metrics, DifficultyContext ctx)
     {
-        if (TryGetActiveException(metrics, ctx, out var exception))
-            return exception.GetOwnValues(ctx);
-
-        if (Condition != null && !IsConditionMet(Condition, metrics, ctx)) return Array.Empty<RuleValue>();
-        if (!IsContextSatisfied(ctx)) return Array.Empty<RuleValue>();
-
-        return GetOwnValues(ctx);
+        var source = GetActiveRule(metrics, ctx);
+        return source != null ? source.GetOwnValues(ctx) : Array.Empty<RuleValue>();
     }
+
+    /// <summary>
+    /// The rule whose values count now: the active exception, this rule, or null when none of them acts. With <see cref="Applies"/> it gives the same
+    /// values as <see cref="GetValuesToApply"/> without allocating: the Director asks at every frame.
+    /// </summary>
+    internal Rule GetActiveRule(Dictionary<string, object> metrics, in DifficultyContext ctx)
+    {
+        if (TryGetActiveException(metrics, ctx, out var exception)) return exception;
+        if (Condition != null && !IsConditionMet(Condition, metrics, ctx)) return null;
+        return IsContextSatisfied(ctx) ? this : null;
+    }
+
+    /// <summary> True when this value of the rule passes the score filter (or the rule has none). </summary>
+    internal bool Applies(RuleValue value, in DifficultyContext ctx) =>
+        value != null && (!FilterValuesByScore || IgnoreScoreFilter || value.MatchesScore(ctx));
 
     protected internal IEnumerable<RuleValue> GetOwnValues(DifficultyContext ctx)
     {
         if (Values == null) yield break;
 
         foreach (var v in Values)
-        {
-            if (v == null) continue;
-            if (FilterValuesByScore && !IgnoreScoreFilter && !v.MatchesScore(ctx)) continue;
-            yield return v;
-        }
+            if (Applies(v, ctx)) yield return v;
     }
 
     /// <summary>

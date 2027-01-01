@@ -13,7 +13,7 @@ static partial class PemTests
     {
         // ---- Combat hold.
         {
-            Rig Fight(float hold, float interval = 0f) { var r = new Rig(new DirectorManager { CombatHoldSeconds = hold, IntensityDecayRate = 2f, UpdateInterval = interval }, false); r.D.AddIntensity(50f); return r; }
+            Rig Fight(float hold, float interval = 0f) { var r = new Rig(new DirectorManager { CombatHoldSeconds = hold, IntensityDecayRate = 2f }, false); r.C.DirectorUpdateInterval = interval; r.D.AddIntensity(50f); return r; }
 
             var off = Fight(0f); var plain = Fight(0f);
             for (int i = 0; i < 10; i++) { off.D.ReportCombat(); off.Run(1f); plain.Run(1f); }

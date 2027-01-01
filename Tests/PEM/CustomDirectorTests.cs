@@ -51,7 +51,7 @@ static partial class PemTests
         [NoSerialize] public GroupInputs Seen; [NoSerialize] public int GroupEvaluations;
         protected override float CalculateFatigueScore(float time) => 0f;
     }
-    sealed class NeedyDirector : DDEE { public NeedyDirector(int x) { UpdateInterval = x; } }
+    sealed class NeedyDirector : DDEE { public NeedyDirector(int x) { IntensityDecayRate = x; } }
 
     static void CustomDirectorMultiplayerTests()
     {
@@ -87,7 +87,7 @@ static partial class PemTests
         }
         {
             Debug.Lines.Clear(); var w = Party(m => m.Director = new NeedyDirector(1)); var p = w.Manager.RegisterPlayer(1);
-            Check("DDEE M8 no constructor without parameters: the player gets the standard Director with the common settings, with a warning", p.Director is DirectorManager && p.Director.UpdateInterval == 1f && Warnings("NeedyDirector") == 1);
+            Check("DDEE M8 no constructor without parameters: the player gets the standard Director with the common settings, with a warning", p.Director is DirectorManager && p.Director.IntensityDecayRate == 1f && Warnings("NeedyDirector") == 1);
         }
 
         // ---- A group whose rules are still those of a group after GroupDirector is replaced: a rule of Type DDA runs in it.
@@ -99,7 +99,7 @@ static partial class PemTests
         }
 
         {
-            var w = Party(m => { m.Director = new FrameDirector { UpdateInterval = 1f, IntensityDecayRate = 0f }; m.GroupDirector = new FrameDirector { IntensityDecayRate = 0f }; }); var m = w.Manager; var p = m.RegisterPlayer(1);
+            var w = Party(m => { m.Director = new FrameDirector { IntensityDecayRate = 0f }; m.GroupDirector = new FrameDirector { IntensityDecayRate = 0f }; }); w.Config.DirectorUpdateInterval = 1f; var m = w.Manager; var p = m.RegisterPlayer(1);
             w.Run(10f); var d = (FrameDirector)p.Director; int frames = d.Frames, evaluations = d.Evaluations; p.AddDirectorIntensity(40f); float personal = p.Intensity; p.ExcludedFromGroup = true; m.Group.AddIntensity(40f); w.Run(1f);
             Check("DDEE M11 OnDirectorUpdate and AddIntensity replaced: they work for every player", frames > evaluations * 3 && evaluations is >= 9 and <= 11 && personal == 20f, $"{frames} {evaluations} {personal}");
             Check("DDEE M12 AddGroupBoost replaced: the group goes through it", m.Group.Intensity == 10f, $"{m.Group.Intensity}");
@@ -217,12 +217,12 @@ static partial class PemTests
             }
             var (y, h, k) = Play(); var level = y.Load(null); var manager = y.Of(level); y.Run(2f);
             var old = manager.Director; manager.AddDirectorIntensity(50f);
-            var custom = new ScriptedDirector { UpdateInterval = 0.5f }; manager.Director = custom;
+            var custom = new ScriptedDirector(); k.DirectorUpdateInterval = 0.5f; manager.Director = custom;
             Check("DDEE B3 replaced while playing: it gets the config, and starts from its own state", custom.currentConfig == k && custom.CurrentIntensity == 0f && manager.Intensity == 0f);
             float before = Convert.ToSingle(h.Values["v"]); int threw = y.Run(5f); float moved = before - Convert.ToSingle(h.Values["v"]);
             Check("DDEE B4 ... it runs in place of the old one, with its interval and its thresholds", threw == 0 && custom.Evaluations is >= 9 and <= 11 && Math.Abs(moved - custom.Evaluations) < 0.01f, $"{custom.Evaluations} {moved} {threw}");
 
-            var (z, q, w) = Play(true); var slow = z.Of(z.Load(null)); z.Run(1f); slow.Director = new ScriptedDirector { UpdateInterval = 1000f };
+            var (z, q, w) = Play(true); var slow = z.Of(z.Load(null)); z.Run(1f); w.DirectorUpdateInterval = 1000f; slow.Director = new ScriptedDirector();
             float still = Convert.ToSingle(q.Values["v"]); z.Run(5f);
             Check("DDEE B5 the smoothing of the replaced Director stops", still < 1000f && Convert.ToSingle(q.Values["v"]) == still, $"{still} {q.Values["v"]}");
 
@@ -232,7 +232,7 @@ static partial class PemTests
         }
 
         {
-            var (x, g, c) = Game(100f, 5f); c.UseDirector = true; var m = x.Of(x.Load(null)); var d = new FrameDirector { UpdateInterval = 0.5f, IntensityDecayRate = 0f }; m.Director = d; x.Run(5f); m.AddDirectorIntensity(40f);
+            var (x, g, c) = Game(100f, 5f); c.UseDirector = true; c.DirectorUpdateInterval = 0.5f; var m = x.Of(x.Load(null)); var d = new FrameDirector { IntensityDecayRate = 0f }; m.Director = d; x.Run(5f); m.AddDirectorIntensity(40f);
             Check("DDEE B8 OnDirectorUpdate replaced: called at every frame, and the evaluations keep their interval", d.Frames > d.Evaluations * 5 && d.Evaluations is >= 9 and <= 11, $"{d.Frames} {d.Evaluations}");
             Check("DDEE B9 AddIntensity replaced: the game goes through it", m.Intensity == 20f, $"{m.Intensity}");
         }

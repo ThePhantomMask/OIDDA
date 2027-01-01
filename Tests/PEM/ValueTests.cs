@@ -88,7 +88,7 @@ static partial class PemTests
 
             var (y, h, k) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f)), RuleOn("v", new GameplayValue(1f), type: RuleType.Director)); k.UseDDASmoothing = k.UseDirector = true; k.SmoothingSpeed = 0.1f;
             k.UseDirectorSmoothing = false; k.Rules[1].Type = RuleType.None;
-            var level = y.Load(null); var dir = y.Of(level).Director; dir.StressRiseRate = dir.StressDecayRate = dir.FatigueGainRate = 0f; dir.UpdateInterval = 1f;
+            var level = y.Load(null); var dir = y.Of(level).Director; dir.StressRiseRate = dir.StressDecayRate = dir.FatigueGainRate = 0f; k.DirectorUpdateInterval = 1f;
             y.Run(5.5f); h.Values["s"] = 0.95f; k.Rules[0].Type = RuleType.None; k.Rules[1].Type = RuleType.Director; y.Run(10f); float down = V(h); k.Rules[1].Type = RuleType.None; y.Run(60f);
             Check("VALUE C4 a change the Director made at once is not taken back by an old smoothing", V(h) == down && down < 92f, $"{down} -> {V(h)}");
 
@@ -97,7 +97,7 @@ static partial class PemTests
             {
                 var (x, g, c) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f), type: RuleType.Director)); c.UseDirector = true; c.UseDDASmoothing = dda; c.SmoothingSpeed = 0.1f;
                 c.UseDirectorSmoothing = director; c.OverrideDirectorSmoothing = over; c.DirectorSmoothingSpeed = speed;
-                var s = x.Load(null); var d = x.Of(s).Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f; d.UpdateInterval = 1f;
+                var s = x.Load(null); var d = x.Of(s).Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f; c.DirectorUpdateInterval = 1f;
                 x.Run(5f); return V(g);
             }
             float common = Directed(true, true, false, 0.9f), own = Directed(true, true, true, 0.9f), atOnce = Directed(true, false, true, 0.9f);

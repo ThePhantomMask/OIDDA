@@ -126,7 +126,7 @@ static partial class PemTests
             }
             var counted = new Dictionary<string, Action<OIDDAConfig, DirectorManager>>
             {
-                ["Director smoothing"] = (c, d) => c.UseDirectorSmoothing = true, ["DirectorSmoothingSpeed, when used"] = (c, d) => { c.UseDirectorSmoothing = c.OverrideDirectorSmoothing = true; c.DirectorSmoothingSpeed = 0.5f; }, ["UpdateInterval"] = (c, d) => d.UpdateInterval = 1f,
+                ["Director smoothing"] = (c, d) => c.UseDirectorSmoothing = true, ["DirectorSmoothingSpeed, when used"] = (c, d) => { c.UseDirectorSmoothing = c.OverrideDirectorSmoothing = true; c.DirectorSmoothingSpeed = 0.5f; }, ["DirectorUpdateInterval"] = (c, d) => c.DirectorUpdateInterval = 1f,
                 ["StressRiseRate"] = (c, d) => d.StressRiseRate *= 2f, ["StressDecayRate"] = (c, d) => d.StressDecayRate *= 2f, ["FatigueGainRate"] = (c, d) => d.FatigueGainRate *= 2f, ["FatigueRecoveryRate"] = (c, d) => d.FatigueRecoveryRate *= 2f,
                 ["IntensityDecayRate"] = (c, d) => d.IntensityDecayRate *= 2f, ["IntensityFromMetrics"] = (c, d) => d.IntensityFromMetrics = true, ["IntensityRiseRate, when used"] = (c, d) => { d.IntensityFromMetrics = true; d.IntensityRiseRate *= 2f; },
                 ["PeakThreshold"] = (c, d) => d.PeakThreshold = 60f, ["RelaxThreshold"] = (c, d) => d.RelaxThreshold = 40f, ["MinRelaxDuration"] = (c, d) => d.MinRelaxDuration *= 3f, ["MaxPeakDuration"] = (c, d) => d.MaxPeakDuration *= 3f,

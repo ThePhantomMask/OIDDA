@@ -63,7 +63,7 @@ public class SmoothingManager
 
     public SmoothingManager(IValueStore store) => Store = store;
 
-    public void SetTarget(string variable, GameplayValue targetValue, float smoothingSpeed)
+    public void SetTarget(string variable, in GameplayValue targetValue, float smoothingSpeed)
     {
         _cycle.Add(variable);
         _done.Remove(variable);
@@ -79,22 +79,20 @@ public class SmoothingManager
 
         _smoothedValues[variable] = new SmoothValue
         {
-            Variable = variable,
             TargetValue = targetValue,
             SmoothSpeed = smoothingSpeed
         };
-
     }
 
     public void SmoothUpdate(float deltaTime)
     {
-        if (_smoothedValues == null || _smoothedValues.Count == 0) return;
+        if (_smoothedValues.Count == 0) return;
 
         foreach(var kvp in _smoothedValues)
         {
             var smoothValue = kvp.Value;
 
-            var raw = Store != null ? Store.GetValue<object>(smoothValue.Variable) : ORS.Instance.QuickReceiver<object>(smoothValue.Variable);
+            var raw = Store != null ? Store.GetValue<object>(kvp.Key) : ORS.Instance.QuickReceiver<object>(kvp.Key);
             if (!GameplayValue.TryConvert(raw, smoothValue.TargetValue.Type, out var currentValue))
             {
                 toRemove.Add(kvp.Key);
@@ -107,8 +105,8 @@ public class SmoothingManager
             var newValue = GameplayValueOperations.Lerp(currentValue, smoothValue.TargetValue, t);
 
             // Internal write: must not trigger an analysis (it could add targets while we are enumerating).
-            if (Store != null) Store.SetValue(smoothValue.Variable, newValue.Value);
-            else ORS.Instance.WriteValue(smoothValue.Variable, newValue.Value);
+            if (Store != null) Store.SetValue(kvp.Key, newValue.Value);
+            else ORS.Instance.WriteValue(kvp.Key, newValue.Value);
 
             // Near is not enough: for a small variable, or a small turn, everything is near.
             if (GameplayValueOperations.IsNearTarget(newValue, smoothValue.TargetValue) &&
@@ -119,7 +117,7 @@ public class SmoothingManager
             }
         }
 
-        toRemove.ForEach(Key => _smoothedValues.Remove(Key));
+        foreach (var key in toRemove) _smoothedValues.Remove(key);
         toRemove.Clear();
     }
 
@@ -137,7 +135,6 @@ public class SmoothingManager
 
 class SmoothValue
 {
-    public string Variable;
     public GameplayValue TargetValue;
     public float SmoothSpeed;
     public float Left = 1f; // share of the change still to do

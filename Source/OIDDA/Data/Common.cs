@@ -320,7 +320,7 @@ public class RuleValue
     /// <summary>
     /// Clamps a result to Min/Max, unless no limits were set.
     /// </summary>
-    public GameplayValue ClampResult(GameplayValue value) => HasClamp ? GameplayValueOperations.Clamp(value, MinValue, MaxValue) : value;
+    public GameplayValue ClampResult(in GameplayValue value) => HasClamp ? GameplayValueOperations.Clamp(value, MinValue, MaxValue) : value;
 
     /// <summary>
     /// Applies the specified gameplay value operation to the global variables.

@@ -20,8 +20,8 @@ public abstract class DDEE
     public float MinRelaxDuration = 10f;
     public float MaxPeakDuration = 30f;
 
-    [Tooltip("Seconds between Director evaluations (metrics, rules, pacing). 0 = every frame.")]
-    public float UpdateInterval = 0f;
+    /// <summary> Seconds between two evaluations (metrics, rules, pacing), 0 = every frame: the <see cref="OIDDAConfig.DirectorUpdateInterval"/> of the config in use. </summary>
+    public float UpdateInterval => currentConfig?.DirectorUpdateInterval ?? 0f;
 
     [Tooltip("Stress gained per second when the overall score is at its maximum (and lost at its minimum). A neutral score of 0.5 changes nothing.")]
     public float StressRiseRate = 5f;

@@ -945,9 +945,8 @@ public class OIDDAManager : Script
 
     public bool Connect(string AgentName)
     {
-        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName))
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.TryGetValue(AgentName, out var agent))
         {
-            var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected++;
             _staticORSDB[AgentName] = agent;
             return true; 
@@ -955,22 +954,13 @@ public class OIDDAManager : Script
         return false;
     }
 
-    public bool Connect(string ID, IORSAgentD agentD)
-    {
-        if (!_orsAgentDB.ContainsKey(ID))
-        {
-            _orsAgentDB.Add(ID, agentD);
-            return true;
-        }
-        return false;
-    }
+    public bool Connect(string ID, IORSAgentD agentD) => _orsAgentDB.TryAdd(ID, agentD);
 
     public bool Disconnect(string AgentName)
     {
         // Never under zero: a disconnection too many would make the next connection count for nothing.
-        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.ContainsKey(AgentName) && _staticORSDB[AgentName].TotalORSAgentsConnected > 0)
+        if (!string.IsNullOrEmpty(AgentName) && _staticORSDB.TryGetValue(AgentName, out var agent) && agent.TotalORSAgentsConnected > 0)
         {
-            var agent = _staticORSDB[AgentName];
             agent.TotalORSAgentsConnected--;
             _staticORSDB[AgentName] = agent;
             return true;
@@ -978,19 +968,11 @@ public class OIDDAManager : Script
         return false;
     }
 
-    public bool Disconnect(string ID, ORSType type)
-    {
-        if (!string.IsNullOrEmpty(ID) && _orsAgentDB.ContainsKey(ID))
-        {
-            _orsAgentDB.Remove(ID);
-            return true;
-        }
-        return false;
-    }
+    public bool Disconnect(string ID, ORSType type) => !string.IsNullOrEmpty(ID) && _orsAgentDB.Remove(ID);
 
     public bool ORSIsConnected(string ID) => _orsAgentDB.ContainsKey(ID);
 
-    public bool StaticORSIsConnected(string name) => _staticORSDB.ContainsKey(name) && _staticORSDB[name].ORSStatus is ORSStatus.Connected;
+    public bool StaticORSIsConnected(string name) => _staticORSDB.TryGetValue(name, out var agent) && agent.ORSStatus is ORSStatus.Connected;
 
     public bool VerifyIsReceiver(string ID) => _orsAgentDB[ID].ORSType.CanReceive();
 

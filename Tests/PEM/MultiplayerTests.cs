@@ -86,7 +86,7 @@ static partial class PemTests
             {
                 var (x, g, c) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f), type: RuleType.Director)); c.UseDirector = true; c.SmoothingSpeed = 0.1f;
                 c.UseDirectorSmoothing = director; c.OverrideDirectorSmoothing = over; c.DirectorSmoothingSpeed = speed;
-                var m = x.Of(x.Load(null)); var d = m.Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f; d.UpdateInterval = 1f;
+                var m = x.Of(x.Load(null)); var d = m.Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f; c.DirectorUpdateInterval = 1f;
                 var p1 = m.RegisterPlayer(1); x.Run(5f); return (V(g), p1.QuickReceiver<float>("v"));
             }
             var common = Directed(true, false, 0.9f); var own = Directed(true, true, 0.9f); var atOnce = Directed(false, true, 0.9f);

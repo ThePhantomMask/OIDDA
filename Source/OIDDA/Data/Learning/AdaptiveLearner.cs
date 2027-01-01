@@ -43,7 +43,7 @@ public sealed class AdaptiveLearner
 
         // S3: a change of strategy waits for a second, independent verdict of the same kind (see Confirmed).
         public DecisionOutcome PendingKind = DecisionOutcome.Inconclusive; // Inconclusive = nothing waits
-        public float PendingDecisionTime, PendingEvaluatedAt;
+        public float PendingEvaluatedAt;
         public float LastChange = float.NegativeInfinity;
 
         public float Trust => WeightSum > 0f ? 0.5f + 0.5f * Math.Clamp(ValueSum / WeightSum, -1f, 1f) : 0.5f;
@@ -409,7 +409,6 @@ public sealed class AdaptiveLearner
         if (!waiting)
         {
             b.PendingKind = e.Outcome;
-            b.PendingDecisionTime = e.Decision.Time;
             b.PendingEvaluatedAt = now;
         }
         return false;

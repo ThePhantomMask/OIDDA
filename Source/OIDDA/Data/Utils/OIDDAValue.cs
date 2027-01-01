@@ -47,6 +47,10 @@ public static class OIDDAValue
     /// </summary>
     public static float ToFloat(object value) => TryToFloat(value, out var number) ? number : 0f;
 
+    /// <summary> True for a vector of any kind: what <see cref="VectorAs"/> can convert. </summary>
+    internal static bool IsVector(object value) =>
+        value is Vector2 or Vector3 or Vector4 or Float2 or Float3 or Float4 or Double2 or Double3 or Double4;
+
     /// <summary>
     /// A vector as another type with the same number of components (Vector3, Float3, Double3 are the same to the game, not to C#). Null when it is not one, or the type is not.
     /// </summary>
