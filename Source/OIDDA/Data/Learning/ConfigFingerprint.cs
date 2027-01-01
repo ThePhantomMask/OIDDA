@@ -20,6 +20,7 @@ internal static class ConfigFingerprint
         var b = new StringBuilder();
         AddRule(b, rule);
         AddMetrics(b, config, null);
+        AddForecasts(b, rule, config);
         var experience = config.UseExperienceModel && config.ExperienceSettings != null && config.ExperienceSettings.DdaScoreSource == DdaScoreSource.Model;
         Add(b, easyThreshold, difficultThreshold, windowSeconds, adjustmentCooldown, config.UseDDASmoothing, config.UseDDASmoothing ? config.SmoothingSpeed : 0f, experience);
         // The first saves of these rules came from holdouts that did not stop the Director: they cannot be compared.
@@ -64,7 +65,22 @@ internal static class ConfigFingerprint
         // A custom Director works in its own way. The standard one adds nothing, so the saves made before still match.
         if (!d.UseEmotions) Add(b, "no emotions");
         if (!d.UsePlayerProfile) Add(b, "no styles");
+        if (d.CombatHoldSeconds > 0f) Add(b, "combat hold", d.CombatHoldSeconds);
         if (d.GetType() != typeof(DirectorManager)) Add(b, "custom Director", d.GetType().FullName, d.LearningFingerprint);
+    }
+
+    // Only the forecasts that the score or the conditions of the rule read: the others do not reach it.
+    static void AddForecasts(StringBuilder b, Rule rule, OIDDAConfig config)
+    {
+        if (!config.UseForecast || config.Forecasts == null) return;
+        foreach (var f in config.Forecasts)
+        {
+            if (f == null || string.IsNullOrEmpty(f.OutputVariable)) continue;
+            bool Reads(ConditionBase c) => c?.Clauses != null && c.Clauses.Exists(x => x != null && x.MetricName == f.OutputVariable);
+            if ((config.Metrics?.Exists(m => m != null && m.MetricName == f.OutputVariable) ?? false) || Reads(rule.Condition) ||
+                (rule.RuleExceptions?.Exists(e => e != null && Reads(e.Condition)) ?? false))
+                Add(b, "forecast", f.OutputVariable, f.VariableName, f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds);
+        }
     }
 
     /// <summary> The scale the skill is measured on: the Difficulty metrics and the scale of the model. </summary>

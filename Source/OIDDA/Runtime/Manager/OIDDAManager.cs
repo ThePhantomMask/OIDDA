@@ -834,6 +834,9 @@ public class OIDDAManager : Script
 
     public void AddDirectorIntensity(float amount, string reason = "") => DefaultContext.AddDirectorIntensity(amount, reason);
 
+    /// <summary> The default player is in a fight now. See <see cref="DDEE.ReportCombat"/>. </summary>
+    public void ReportCombat() => DefaultContext.ReportCombat();
+
     public bool IsShouldSpawnEncounter => DefaultContext.IsShouldSpawnEncounter;
     public bool IsInFlowState => DefaultContext.IsInFlowState;
     public DirectorState DirectorState => DefaultContext.DirectorState;
@@ -864,6 +867,21 @@ public class OIDDAManager : Script
 
     /// <summary> Tells the Player Experience Model of the default player that the player succeeded. See <see cref="OIDDAContext.ReportSuccess"/>. </summary>
     public void ReportSuccess(string reason = "") => DefaultContext.ReportSuccess(reason);
+
+    #endregion
+
+    #region Forecasts
+
+    /// <summary> How likely a resource of the default player is to run out soon. See <see cref="OIDDAContext.TryGetShortfallRisk"/>. </summary>
+    public bool TryGetShortfallRisk(string variableName, out float risk) => DefaultContext.TryGetShortfallRisk(variableName, out risk);
+
+    private readonly HashSet<string> _forecastWarnings = new();
+
+    // Said once for every player: they all share the config.
+    internal void WarnForecast(string warning)
+    {
+        if (_forecastWarnings.Add(warning)) Debug.LogWarning(warning);
+    }
 
     #endregion
 

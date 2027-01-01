@@ -20,7 +20,10 @@ public readonly struct GroupInputs
     /// <summary> False when no player of the group has emotions (<see cref="DDEE.UseEmotions"/>): stress and fatigue are then not known. </summary>
     public readonly bool HasEmotions;
 
-    public GroupInputs(float score, float intensity, float stress, float fatigue, float frustration = 0f, bool hasFrustration = false, bool hasEmotions = true)
+    /// <summary> True while some player of the group is in a fight (<see cref="DDEE.InCombat"/>). </summary>
+    public readonly bool InCombat;
+
+    public GroupInputs(float score, float intensity, float stress, float fatigue, float frustration = 0f, bool hasFrustration = false, bool hasEmotions = true, bool inCombat = false)
     {
         Score = score;
         Intensity = intensity;
@@ -29,6 +32,7 @@ public readonly struct GroupInputs
         Frustration = frustration;
         HasFrustration = hasFrustration;
         HasEmotions = hasEmotions;
+        InCombat = inCombat;
     }
 }
 
@@ -52,6 +56,11 @@ public static class OIDDAGroupVariables
     public const string PlayerCount = "Group.PlayerCount";
     /// <summary> Highest frustration of the players (0-100). Only with <see cref="OIDDAGroupConfig.UseGroupFrustration"/>. </summary>
     public const string Frustration = "Group.Frustration";
+    /// <summary>
+    /// Followed by the name of a resource (for example "Group.Risk.Health"): the highest risk of the players that it runs out (0-1). 0 while it is not known for any of them.
+    /// Only with <see cref="OIDDAConfig.UseForecast"/>, for each of the <see cref="OIDDAConfig.Forecasts"/>.
+    /// </summary>
+    public const string RiskPrefix = "Group.Risk.";
 }
 
 /// <summary>
@@ -73,8 +82,19 @@ public sealed class OIDDAGroup
     bool _useFrustration, _hasFrustration;
     float _frustration;
 
-    // True when some player of this cycle has emotions.
-    bool _hasEmotions;
+    // True when some player of this cycle has emotions, or is in a fight.
+    bool _hasEmotions, _inCombat;
+
+    // The highest risk of the players in this cycle, for each forecast of the players' config.
+    sealed class SharedRisk
+    {
+        public string Variable, Published;
+        public float Value;
+        public bool IsKnown;
+    }
+
+    readonly List<SharedRisk> _risks = new();
+    OIDDAConfig _risksOf;
 
     internal OIDDAGroup(OIDDAManager owner, DDEE director, uint id = OIDDAManager.DefaultGroupId)
     {
@@ -187,7 +207,8 @@ public sealed class OIDDAGroup
         _useFrustration = _config.UseGroupFrustration && playerConfig != null && playerConfig.UseExperienceModel && playerConfig.ExperienceSettings != null;
         if (_config.UseGroupFrustration && !_useFrustration && playerConfig != null) _owner.WarnGroupFrustrationWithoutModel();
         if (_useFrustration) _director.currentConfig.ExperienceSettings = playerConfig.ExperienceSettings;
-        _hasFrustration = _hasEmotions = false;
+        _hasFrustration = _hasEmotions = _inCombat = false;
+        ResetRisks(playerConfig);
         _frustration = 0f;
 
         _scores.Clear(); _intensities.Clear(); _stresses.Clear(); _fatigues.Clear(); _weights.Clear();
@@ -201,7 +222,7 @@ public sealed class OIDDAGroup
             GroupAggregator.Aggregate(_intensities, _weights, mode, percentile, 0f, _scratch),
             GroupAggregator.Aggregate(_stresses, _weights, mode, percentile, 0f, _scratch),
             GroupAggregator.Aggregate(_fatigues, _weights, mode, percentile, 0f, _scratch),
-            _frustration, _hasFrustration, _hasEmotions || _scores.Count == 0);
+            _frustration, _hasFrustration, _hasEmotions || _scores.Count == 0, _inCombat);
 
         Score = inputs.Score;
         PlayerCount = _scores.Count;
@@ -214,6 +235,7 @@ public sealed class OIDDAGroup
         Publish(OIDDAGroupVariables.Fatigue, inputs.Fatigue);
         Publish(OIDDAGroupVariables.PlayerCount, PlayerCount);
         if (_config.UseGroupFrustration) Publish(OIDDAGroupVariables.Frustration, Frustration);
+        foreach (var risk in _risks) Publish(risk.Published, risk.Value);
 
         _director.OnGroupUpdate(dt, _store, inputs);
 
@@ -246,6 +268,13 @@ public sealed class OIDDAGroup
         _intensities.Add(player.Intensity);
         _stresses.Add(player.PlayerStress);
         _fatigues.Add(player.PlayerFatigue);
+        _inCombat |= player.Director.InCombat;
+        foreach (var risk in _risks)
+        {
+            if (!player.TryGetShortfallRisk(risk.Variable, out var value)) continue;
+            risk.Value = Mathf.Max(risk.Value, value);
+            risk.IsKnown = true;
+        }
 
         // A player in the warm-up does not count; one without an active model has no frustration to give.
         var experience = player.Experience;
@@ -253,6 +282,43 @@ public sealed class OIDDAGroup
 
         _frustration = _hasFrustration ? Mathf.Max(_frustration, experience.Frustration) : experience.Frustration;
         _hasFrustration = true;
+    }
+
+    void ResetRisks(OIDDAConfig config)
+    {
+        if (!ReferenceEquals(config, _risksOf))
+        {
+            foreach (var risk in _risks) _variables.Remove(risk.Published);
+            _risks.Clear();
+            _risksOf = config;
+            if (config != null && config.UseForecast && config.Forecasts != null)
+                foreach (var f in config.Forecasts)
+                    if (f != null && !string.IsNullOrEmpty(f.VariableName) && !_risks.Exists(r => r.Variable == f.VariableName))
+                        _risks.Add(new SharedRisk { Variable = f.VariableName, Published = OIDDAGroupVariables.RiskPrefix + f.VariableName });
+        }
+
+        foreach (var risk in _risks)
+        {
+            risk.Value = 0f;
+            risk.IsKnown = false;
+        }
+    }
+
+    /// <summary>
+    /// The highest risk (0-1), at the last evaluation, that a resource of <c>OIDDAConfig.Forecasts</c> runs out for a player of the group.
+    /// False, with a risk of 0, while it is not known for any of them.
+    /// </summary>
+    public bool TryGetShortfallRisk(string variableName, out float value)
+    {
+        foreach (var risk in _risks)
+        {
+            if (risk.Variable != variableName) continue;
+            value = risk.Value;
+            return risk.IsKnown;
+        }
+
+        value = 0f;
+        return false;
     }
 
     void Publish(string name, object value)

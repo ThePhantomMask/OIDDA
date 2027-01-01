@@ -149,6 +149,7 @@ public sealed class OIDDAContext
         _owner.WarnIfFlowLevelWithoutSkill(config);
         _owner.WarnIfNamesAreMissing(config);
         _owner.WarnIfOperatorsNeverAct(config);
+        if (HasStore) ConfigureForecasts(config);
         if (HasStore) StartLearningState();
     }
 
@@ -169,6 +170,7 @@ public sealed class OIDDAContext
         _director.ResetSmoothing();
         _profiler.Reset();
         _experience.Reset();
+        _forecasts.Clear();
         _decisionLog.Clear();
         // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
@@ -190,6 +192,7 @@ public sealed class OIDDAContext
 
         if (_owner.Delay != 0f) FlushPendingSends();
         if (_isUseSmoothing) _smoothing.SmoothUpdate(deltaTime);
+        if (_forecasts.Count > 0) UpdateForecasts(deltaTime);
         if (_isUseDirector) _director.OnDirectorUpdate(deltaTime, Effective);
         if (_isUseExperience && _experience.ShouldUpdate(deltaTime)) UpdateExperience();
         if (_useHoldouts) InterruptUnsafeHoldouts();
@@ -831,12 +834,107 @@ public sealed class OIDDAContext
         if (_owner.DebugMode) Debug.Log($"[Director] Intensity added: + {amount} ({reason})");
     }
 
+    /// <summary> This player is in a fight now: see <see cref="DDEE.ReportCombat"/>. </summary>
+    public void ReportCombat()
+    {
+        if (_isUseDirector) _director.ReportCombat();
+    }
+
     public bool IsShouldSpawnEncounter => _isUseDirector ? _director.ShouldSpawnEncounter() : true;
     public bool IsInFlowState => _isUseDirector ? _director.IsInFlowState : false;
     public DirectorState DirectorState => _director.CurrentState;
     public float Intensity => _director.CurrentIntensity;
     public float PlayerStress => _director.StressLevel;
     public float PlayerFatigue => _director.FatigueLevel;
+
+    #endregion
+
+    #region Forecasts
+
+    // Every player has its own, with its own clock: while a player is parked nothing is learned and nothing fades.
+
+    sealed class Forecast
+    {
+        public ResourceForecast Settings;
+        public string Output;
+        public ShortfallEstimator Estimator;
+        public float Written;
+
+        public void Restart()
+        {
+            Estimator = new ShortfallEstimator(Settings.EmptyLevel, Settings.HorizonSeconds, Settings.HalfLifeSeconds, Settings.MinObservedSeconds);
+            Written = float.NaN;
+        }
+    }
+
+    readonly List<Forecast> _forecasts = new();
+
+    void ConfigureForecasts(OIDDAConfig config)
+    {
+        _forecasts.Clear();
+        if (!config.UseForecast || config.Forecasts == null) return;
+
+        // GameplayGlobals.Values can be a marshalled copy: read it once.
+        var values = Store.Values;
+        foreach (var f in config.Forecasts)
+        {
+            if (f == null) continue;
+            if (string.IsNullOrEmpty(f.VariableName) || !values.ContainsKey(f.VariableName))
+            {
+                _owner.WarnForecast($"[OIDDA] Forecast: the variable '{f.VariableName}' does not exist, so this forecast is left out.");
+                continue;
+            }
+
+            var output = string.IsNullOrEmpty(f.OutputVariable) ? null : f.OutputVariable;
+            if (output != null && (output == f.VariableName || !values.TryGetValue(output, out var current) || current is not float))
+            {
+                _owner.WarnForecast($"[OIDDA] Forecast of '{f.VariableName}': the risk cannot be written in '{output}'. It must be another variable, of type Float, in the GameplayGlobals.");
+                output = null;
+            }
+
+            var forecast = new Forecast { Settings = f, Output = output };
+            forecast.Restart();
+            _forecasts.Add(forecast);
+        }
+    }
+
+    // The values of a saved profile have replaced those of this player: that is not something the player lost.
+    internal void RestartForecasts()
+    {
+        foreach (var f in _forecasts) f.Restart();
+    }
+
+    // Every frame: a loss and a gain between two samples would hide each other.
+    void UpdateForecasts(float deltaTime)
+    {
+        foreach (var f in _forecasts)
+        {
+            f.Estimator.Update(OIDDAValue.TryToFloat(Store.GetValue<object>(f.Settings.VariableName), out var level) ? level : float.NaN, deltaTime);
+            if (f.Output == null) continue;
+
+            var risk = f.Estimator.Risk;
+            if (risk == f.Written) continue;
+            f.Written = risk;
+            WriteGlobal(f.Output, risk);
+        }
+    }
+
+    /// <summary>
+    /// How likely (0-1) a resource of <c>OIDDAConfig.Forecasts</c> is to run out for this player within its horizon. False, with a risk of 0, while it is
+    /// not known: forecasts off, no forecast of that variable, or not watched long enough.
+    /// </summary>
+    public bool TryGetShortfallRisk(string variableName, out float risk)
+    {
+        foreach (var f in _forecasts)
+        {
+            if (f.Settings.VariableName != variableName) continue;
+            risk = f.Estimator.Risk;
+            return f.Estimator.IsKnown;
+        }
+
+        risk = 0f;
+        return false;
+    }
 
     #endregion
 

@@ -39,6 +39,8 @@ public abstract class DDEE
     public bool UseEmotions = true;
     [Tooltip("When off, the Director does not read the play styles (Player Profiler): the style clauses of its rules are never met. The DDA goes on reading them.")]
     public bool UsePlayerProfile = true;
+    [Tooltip("The intensity does not decay during a fight, and for this many seconds after the game last called ReportCombat. 0 (default): it always decays.")]
+    public float CombatHoldSeconds = 0f;
     [HideInEditor] public bool isDirectorSmoothing;
     [HideInEditor] public bool DebugMode;
     [HideInEditor] public OIDDAConfig currentConfig;
@@ -54,6 +56,8 @@ public abstract class DDEE
     public float StateTimer => timeInCurrentState;
     /// <summary> Seconds since the last Peak ended (since the start, before the first one). </summary>
     public float TimeSinceLastPeak => timeSinceLastPeak;
+    /// <summary> True from a <see cref="ReportCombat"/> until <see cref="CombatHoldSeconds"/> have gone by without another. Always false when that is 0. </summary>
+    public bool InCombat => combatTimeLeft > 0f;
 
     //  Historical data for analysis
     const int MaxHistory = 50;
@@ -62,6 +66,7 @@ public abstract class DDEE
     float lastHistoryTime;
     float intervalAccumulator;
     float timeSinceLastPeak = 0f, timeInCurrentState = 0f;
+    float combatTimeLeft, combatTime; // combatTime: seconds of combat since the last evaluation
     float stressRate => StressLevel * 0.01f; float fatigueRate => FatigueLevel * 0.01f;
     SmoothingManager smoothingManager = new();
     IValueStore _store;
@@ -207,6 +212,7 @@ public abstract class DDEE
         if (!Advance(ref deltaTime, store)) return;
 
         Evaluate(deltaTime, store.Values);
+        combatTime = 0f;
         RecordIntensityEvent();
     }
 
@@ -220,6 +226,11 @@ public abstract class DDEE
 
         timeInCurrentState += deltaTime;
         timeSinceLastPeak += deltaTime;
+        if (InCombat)
+        {
+            combatTime += Mathf.Min(combatTimeLeft, deltaTime);
+            combatTimeLeft -= deltaTime;
+        }
 
         smoothingManager.SmoothUpdate(deltaTime);
 
@@ -246,8 +257,13 @@ public abstract class DDEE
     {
         UpdatePsychologicalMetrics(deltaTime, values);
         UpdatePacingState();
-        ApplyIntensityDecay(deltaTime);
+        ApplyIntensityDecay(Mathf.Max(0f, deltaTime - combatTime));
     }
+
+    /// <summary>
+    /// The player is in a fight now. Call it again while the fight goes on: there is no end to report. Does nothing when <see cref="CombatHoldSeconds"/> is 0.
+    /// </summary>
+    public virtual void ReportCombat() => combatTimeLeft = Mathf.Max(0f, CombatHoldSeconds);
 
     /// <summary>
     /// Increases the current intensity by the specified amount and records the change in the intensity history.
@@ -305,9 +321,16 @@ public abstract class DDEE
     /// </summary>
     public void OnGroupUpdate(float deltaTime, IValueStore store, GroupInputs inputs)
     {
+        if (inputs.InCombat)
+        {
+            ReportCombat();
+            // A group can be updated less often than its hold lasts: all of this update was in combat.
+            if (InCombat) combatTimeLeft = Mathf.Max(combatTimeLeft, deltaTime);
+        }
         if (!Advance(ref deltaTime, store)) return;
 
-        _groupBoost = Mathf.Max(0f, _groupBoost - IntensityDecay * deltaTime);
+        _groupBoost = Mathf.Max(0f, _groupBoost - IntensityDecay * Mathf.Max(0f, deltaTime - combatTime));
+        combatTime = 0f;
         _playersHaveEmotions = inputs.HasEmotions;
         _hasGroupFrustration = inputs.HasFrustration && currentConfig?.ExperienceSettings != null;
         _groupFrustration = _hasGroupFrustration ? Mathf.Clamp(inputs.Frustration, 0f, 100f) : 0f;
@@ -573,6 +596,7 @@ public abstract class DDEE
     /// <summary>
     /// Lowers the intensity by <see cref="IntensityDecay"/>. Not called for a group, whose intensity comes from the players.
     /// </summary>
+    /// <param name="deltaTime">The time, in seconds, since the last update, without the time in combat (see <see cref="CombatHoldSeconds"/>). Must be non-negative.</param>
     protected virtual void ApplyIntensityDecay(float deltaTime)
     {
         CurrentIntensity = Mathf.Max(0f, (CurrentIntensity - IntensityDecay * deltaTime));

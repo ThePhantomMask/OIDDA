@@ -55,13 +55,14 @@ In the order they run. The levels go from 0 to 100: an override that sets one mu
 | `EvaluateGroup` | Only for a group, in place of `Evaluate`: the rules, the engagement, the pacing cycle. |
 | `CopySettingsFrom` | See [Multiplayer](#multiplayer). |
 | `AddIntensity`, `AddGroupBoost` | The intensity the game adds to a player with `AddDirectorIntensity`, and to a group. |
+| `ReportCombat` | The game says that a fight is going on: see the [combat hold](Forecast.md). `Evaluate` leaves that time out of the decay. |
 | `GetRuleThresholds`, `CalculateScoreByEmotion` | When a Director rule finds the game too easy or too difficult. |
 | `CanSpawnEncounter`, `EncounterProbability`, `ShouldSpawnEncounter` | Whether to send an encounter: the limits, the probability, or the whole answer. |
 | `DifficultyMultiplier` | How the pacing moves the score of the DDA (1 = not at all). |
 | `IsInFlowState`, `DebugInfo` | What the ORS and the log say. |
 | `LearningFingerprint` | See below. |
 
-An override can read `CurrentState`, `StateTimer`, `TimeSinceLastPeak`, the levels, `AverageIntensity()` and `currentConfig`. It can read `Experience` (the Player Experience Model) only
+An override can read `CurrentState`, `StateTimer`, `TimeSinceLastPeak`, `InCombat`, the levels, `AverageIntensity()` and `currentConfig`. It can read `Experience` (the Player Experience Model) only
 when `UsesExperience` is true, and `Profile` (the play styles) only when it is not null. `ChangeState` goes to a state at once, `AddIntensity` moves the intensity.
 
 ## Emotions and play styles

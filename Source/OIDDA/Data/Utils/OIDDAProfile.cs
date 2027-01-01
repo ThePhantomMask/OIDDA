@@ -134,6 +134,7 @@ public static class OIDDAProfile
                 if (current.TryGetValue(entry.Key, out var existing) && existing != null && !SameKind(existing, entry.Value)) continue;
                 store.SetValue(entry.Key, entry.Value);
             }
+            context.RestartForecasts();
 
             return true;
         }

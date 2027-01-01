@@ -60,6 +60,9 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 
 - Several players (`MultiplayerTests.cs`): the skill, the open challenges, the saved learning (export, import, clear, a player parked and resumed) and the holdouts of each player kept apart,
   the rules of one player that never touch the values of another, and a manager with no variables yet. Only `Source/OIDDA` is compiled: the network module is not tested here.
+- Combat hold and forecast (`ForecastTests.cs`): the decay with and without reports, with long intervals, the states during a fight; the forecast against what happens with random losses, gaps in the values,
+  settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint.
+  In multiplayer: each player apart, what the group takes from them, a player parked and resumed, a restored profile, a remote client (a stand-in, without the network module).
 
 ## Traces of master
 
