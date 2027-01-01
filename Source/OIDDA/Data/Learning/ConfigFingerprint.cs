@@ -48,8 +48,8 @@ internal static class ConfigFingerprint
         Add(b, (int)rule.Emotion);
 
         // How much a value moves, and how many times in a window.
-        var smoothing = config.OverrideDirectorSmoothing ? config.UseDirectorSmoothing : config.UseDDASmoothing;
-        Add(b, smoothing, smoothing ? config.SmoothingSpeed : 0f, Math.Max(0f, d.UpdateInterval));
+        var smoothing = config.UseDirectorSmoothing;
+        Add(b, smoothing, smoothing ? config.DirectorSpeedInUse : 0f, Math.Max(0f, d.UpdateInterval));
 
         // Its thresholds are the stress and the fatigue ...
         Add(b, d.StressRiseRate, d.StressDecayRate, d.FatigueGainRate, d.FatigueRecoveryRate);

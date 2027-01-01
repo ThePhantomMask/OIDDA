@@ -120,13 +120,13 @@ static partial class PemTests
             // Every setting of the Director, one at a time.
             string With(RuleType type, bool on, Action<OIDDAConfig, DirectorManager> change)
             {
-                var c = new OIDDAConfig { UseDirector = on, UseDDASmoothing = false, UseExperienceModel = true }; c.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall;
+                var c = new OIDDAConfig { UseDirector = on, UseDDASmoothing = false, UseDirectorSmoothing = false, UseExperienceModel = true }; c.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall;
                 var d = new DirectorManager(); change?.Invoke(c, d);
                 return ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, c, 0.3f, 0.7f, 30f, 60f, d);
             }
             var counted = new Dictionary<string, Action<OIDDAConfig, DirectorManager>>
             {
-                ["Director smoothing"] = (c, d) => { c.OverrideDirectorSmoothing = c.UseDirectorSmoothing = true; }, ["UpdateInterval"] = (c, d) => d.UpdateInterval = 1f,
+                ["Director smoothing"] = (c, d) => c.UseDirectorSmoothing = true, ["DirectorSmoothingSpeed, when used"] = (c, d) => { c.UseDirectorSmoothing = c.OverrideDirectorSmoothing = true; c.DirectorSmoothingSpeed = 0.5f; }, ["UpdateInterval"] = (c, d) => d.UpdateInterval = 1f,
                 ["StressRiseRate"] = (c, d) => d.StressRiseRate *= 2f, ["StressDecayRate"] = (c, d) => d.StressDecayRate *= 2f, ["FatigueGainRate"] = (c, d) => d.FatigueGainRate *= 2f, ["FatigueRecoveryRate"] = (c, d) => d.FatigueRecoveryRate *= 2f,
                 ["IntensityDecayRate"] = (c, d) => d.IntensityDecayRate *= 2f, ["IntensityFromMetrics"] = (c, d) => d.IntensityFromMetrics = true, ["IntensityRiseRate, when used"] = (c, d) => { d.IntensityFromMetrics = true; d.IntensityRiseRate *= 2f; },
                 ["PeakThreshold"] = (c, d) => d.PeakThreshold = 60f, ["RelaxThreshold"] = (c, d) => d.RelaxThreshold = 40f, ["MinRelaxDuration"] = (c, d) => d.MinRelaxDuration *= 3f, ["MaxPeakDuration"] = (c, d) => d.MaxPeakDuration *= 3f,
@@ -136,8 +136,8 @@ static partial class PemTests
             var prints = counted.Values.Select(x => With(RuleType.All, true, x)).Append(With(RuleType.All, true, null)).ToList();
             Check($"HOLD D16 Type All, Director on: each of {counted.Count} settings gives another fingerprint", prints.Distinct().Count() == prints.Count, string.Join(", ", counted.Keys.Where(k => With(RuleType.All, true, counted[k]) == With(RuleType.All, true, null))));
             Check("HOLD D17 ... and none does for a rule of the DDA alone, nor with the Director off", counted.Values.All(x => With(RuleType.DDA, true, x) == With(RuleType.DDA, true, null) && With(RuleType.All, false, x) == With(RuleType.All, false, null)));
-            Check("HOLD D18 what is not used does not count: the rate with IntensityFromMetrics off, the smoothing speed with no smoothing, the Director smoothing without its override",
-                new Action<OIDDAConfig, DirectorManager>[] { (c, d) => d.IntensityRiseRate *= 2f, (c, d) => c.SmoothingSpeed = 0.5f, (c, d) => c.UseDirectorSmoothing = !c.UseDirectorSmoothing, (c, d) => d.DebugMode = true }.All(x => With(RuleType.All, true, x) == With(RuleType.All, true, null)));
+            Check("HOLD D18 what is not used does not count: the rate with IntensityFromMetrics off, the smoothing speed with no smoothing, the speed of the Director without its smoothing",
+                new Action<OIDDAConfig, DirectorManager>[] { (c, d) => d.IntensityRiseRate *= 2f, (c, d) => c.SmoothingSpeed = 0.5f, (c, d) => { c.OverrideDirectorSmoothing = true; c.DirectorSmoothingSpeed = 0.5f; }, (c, d) => d.DebugMode = true }.All(x => With(RuleType.All, true, x) == With(RuleType.All, true, null)));
 
             // Through the manager: a state saved with one Director, read with another.
             World Game(RuleType type, Action<OIDDAManager> before = null) { var w = new World(3, 0.5f, 0f) { Period = 45f }; w.Config.UseDirector = true; w.Config.Rules[0].Type = type; return w.Start(30f, before); }

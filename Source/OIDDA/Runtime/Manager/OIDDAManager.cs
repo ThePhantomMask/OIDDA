@@ -140,9 +140,6 @@ public class OIDDAManager : Script
             {
                 Director.currentConfig = _pluginInstance.CurrentOIDDAConfig.Instance;
                 _isUseSmoothing = Director.currentConfig.UseDDASmoothing;
-                Director.isDirectorSmoothing = Director.currentConfig.OverrideDirectorSmoothing
-                    ? Director.currentConfig.UseDirectorSmoothing
-                    : _isUseSmoothing;
                 Director.ShareSmoothing(_smoothingManager);
                 _isUseDirector = Director.currentConfig.UseDirector;
                 _isUseProfiling = Director.currentConfig.UseProfiling;

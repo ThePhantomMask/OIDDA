@@ -94,7 +94,7 @@ With the Director on, a rule of `Type` = `All` acts in both systems, and its cas
 | Counts | Why |
 | --- | --- |
 | `Emotion` of the rule | Moves the score the Director gives it, so it decides when it fires there. |
-| The Director smoothing in use (its own, or that of the DDA), and `SmoothingSpeed` with it | How much each value moves, and for how long. |
+| `UseDirectorSmoothing`, and with it the speed in use (`DirectorSmoothingSpeed` with `OverrideDirectorSmoothing`, otherwise `SmoothingSpeed`) | How much each value moves, and for how long. |
 | `UpdateInterval` | The Director applies the rule once for each evaluation: it is how many times it acts in a window. |
 | `StressRiseRate`, `StressDecayRate`, `FatigueGainRate`, `FatigueRecoveryRate` | Stress and fatigue are the thresholds of the Director's rules. |
 | `IntensityDecayRate`, `IntensityFromMetrics` (and `IntensityRiseRate` with it), `PeakThreshold`, `RelaxThreshold`, `MinRelaxDuration`, `MaxPeakDuration` | They decide how long each state lasts, and with it whether the fatigue rises or falls. |

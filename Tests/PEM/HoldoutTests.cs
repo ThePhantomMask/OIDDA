@@ -39,7 +39,7 @@ static partial class PemTests
         public World(int seed, float probability, params float[] push)
         {
             Push = push; _r = new Random(seed); _effect = new float[push.Length]; _last = new float[push.Length];
-            Config.UseDirector = false; Config.UseDDASmoothing = false; Config.UseExperienceModel = true; Config.UseAdaptiveLearning = true;
+            Config.UseDirector = false; Config.UseDDASmoothing = Config.UseDirectorSmoothing = false; Config.UseExperienceModel = true; Config.UseAdaptiveLearning = true;
             Config.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall; Config.ExperienceSettings.FrustrationRiseRate = 0;
             Config.LearningSettings.DecisionLogSize = 1000;
             Config.LearningSettings.UseHoldouts = probability > 0; Config.LearningSettings.HoldoutProbability = probability; Config.LearningSettings.HoldoutSeed = seed + 1;

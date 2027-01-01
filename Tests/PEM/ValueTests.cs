@@ -79,7 +79,7 @@ static partial class PemTests
             float Write(bool director)
             {
                 var (x, g, c) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f), type: RuleType.All)); c.UseDDASmoothing = c.UseDirector = true; c.SmoothingSpeed = 0.5f;
-                c.OverrideDirectorSmoothing = true; c.UseDirectorSmoothing = director;
+                c.UseDirectorSmoothing = director;
                 var s = x.Load(null); var d = x.Of(s).Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f;
                 x.Run(12f); c.Rules[0].Type = RuleType.None; g.Values["s"] = 0.5f; x.Run(60f); g.Values["v"] = 50f; x.Run(60f); return V(g);
             }
@@ -87,10 +87,22 @@ static partial class PemTests
             Check("VALUE C3 a rule of both systems: once it stops, the variable belongs to the game again", both == 50f && one == 50f, $"{both} {one}");
 
             var (y, h, k) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f)), RuleOn("v", new GameplayValue(1f), type: RuleType.Director)); k.UseDDASmoothing = k.UseDirector = true; k.SmoothingSpeed = 0.1f;
-            k.OverrideDirectorSmoothing = true; k.UseDirectorSmoothing = false; k.Rules[1].Type = RuleType.None;
+            k.UseDirectorSmoothing = false; k.Rules[1].Type = RuleType.None;
             var level = y.Load(null); var dir = y.Of(level).Director; dir.StressRiseRate = dir.StressDecayRate = dir.FatigueGainRate = 0f; dir.UpdateInterval = 1f;
             y.Run(5.5f); h.Values["s"] = 0.95f; k.Rules[0].Type = RuleType.None; k.Rules[1].Type = RuleType.Director; y.Run(10f); float down = V(h); k.Rules[1].Type = RuleType.None; y.Run(60f);
             Check("VALUE C4 a change the Director made at once is not taken back by an old smoothing", V(h) == down && down < 92f, $"{down} -> {V(h)}");
+
+            // The Director alone moves the variable: its smoothing is its own, its speed too when it overrides the common one.
+            float Directed(bool dda, bool director, bool over, float speed)
+            {
+                var (x, g, c) = Game(100f, 5f, RuleOn("v", new GameplayValue(5f), type: RuleType.Director)); c.UseDirector = true; c.UseDDASmoothing = dda; c.SmoothingSpeed = 0.1f;
+                c.UseDirectorSmoothing = director; c.OverrideDirectorSmoothing = over; c.DirectorSmoothingSpeed = speed;
+                var s = x.Load(null); var d = x.Of(s).Director; d.StressRiseRate = d.StressDecayRate = d.FatigueGainRate = 0f; d.UpdateInterval = 1f;
+                x.Run(5f); return V(g);
+            }
+            float common = Directed(true, true, false, 0.9f), own = Directed(true, true, true, 0.9f), atOnce = Directed(true, false, true, 0.9f);
+            Check("VALUE C5 the Director uses its own speed only with the override, and none without its smoothing", atOnce < own && own < common && common < 100f, $"{atOnce} {own} {common}");
+            Check("VALUE C6 the smoothing of the DDA does not change that of the Director", Directed(false, true, false, 0.9f) == common && Directed(false, false, false, 0.9f) == atOnce);
         }
     }
 }
