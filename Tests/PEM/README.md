@@ -59,9 +59,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   In multiplayer: a Director of the same type and settings for each player and each group, the parts a group replaces, emotions off, profiles.
 
 - Several players (`MultiplayerTests.cs`): the skill, the open challenges, the saved learning (export, import, clear, a player parked and resumed) and the holdouts of each player kept apart,
-  the rules of one player that never touch the values of another, and a manager with no variables yet. Of the network module only the message format and the cache of the client are compiled (see below).
+  the rules of one player that never touch the values of another, and a manager with no variables yet.
 - Network messages (`CodecTests.cs`): the Standard format there and back, its size, messages that are cut or damaged, names and risks out of range, and the risk of a forecast from the server to the ORS of a client.
-  The rest of the network module (`OIDDANetworkSync`, the session, the profiles) needs the engine and is not tested here.
+- The server (`ServerTests.cs`): what each client is sent, reconnection, metrics of the clients, and the clients of a server that changes level, stops, or turns its manager off.
+  `FlaxNetworkStub.cs` stands in for the networking of the engine: nothing is sent, so the RPCs and a real connection are not tested.
 - Combat hold and forecast (`ForecastTests.cs`): the decay with and without reports, with long intervals, the states during a fight; the forecast against what happens with random losses, gaps in the values,
   settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint.
   In multiplayer: each player apart, what the group takes from them, a player parked and resumed, a restored profile, a remote client (a stand-in, without the network module).

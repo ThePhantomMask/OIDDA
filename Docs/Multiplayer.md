@@ -289,6 +289,10 @@ The key travels in clear: the engine's default network driver (ENet) does not en
 key and take that player's kept state or profile. A game that needs more can supply keys bound to an account (see above) or use an
 encrypted transport.
 
+**Changing level.** The clients stay connected while the server loads another level, and it keeps their keys: with the new `OIDDAManager`
+they are recognised without sending them again. Their state starts from that of the new level, unless `SaveProfiles` is on: then it goes on from
+their profile. The players kept for a return are dropped with the old level, and come back from their profile too.
+
 ### Saving profiles
 
 Reconnection keeps a player's state in memory for `ReconnectGraceSeconds`. To keep it **between sessions** (a later day, or after
@@ -304,7 +308,8 @@ player (id 0: the host in a listen server, or single player) has none, because i
   The skill estimate and the holdouts are not in the profile: save them with `ORS.Instance.ExportLearningState(playerId)` and load them
   with `ImportLearningState(playerId, state)` (see [Saving what OIDDA has learned](SavedLearning.md#several-players-multiplayer)).
 - **When it is saved:** when the player leaves, every `ProfileAutosaveSeconds` (a few players at a time, with each state update, so many players
-  never stall a frame), and when the `OIDDANetworkSync` stops (the server stops or the scene ends).
+  never stall a frame), and when the `OIDDANetworkSync` or the `OIDDAManager` stops (the server stops or the scene ends),
+  whichever is first. While the manager is off nothing is saved; when it is turned on again the connected players get their profiles back.
 - **When it is loaded:** when a player identifies and the server has nothing waiting for them in memory (see Reconnection). The
   result is logged as `Restored`. A value is applied only if the player has no value of that name yet, or one of the same type, so an
   old profile cannot break a game that changed. A profile that is not valid (another version, damaged, not a number) is ignored as a

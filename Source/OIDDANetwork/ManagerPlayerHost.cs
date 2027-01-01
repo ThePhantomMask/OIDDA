@@ -18,7 +18,8 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
 
     public bool UnregisterPlayer(uint playerId) => Manager.UnregisterPlayer(playerId);
 
-    public object ParkPlayer(uint playerId) => Manager.ParkPlayer(playerId);
+    // While the manager is off the players have their starting values: keeping or saving those would replace the real ones.
+    public object ParkPlayer(uint playerId) => Manager.IsRunning ? Manager.ParkPlayer(playerId) : null;
 
     public bool ResumePlayer(uint playerId, object parked) => parked is OIDDAContext context && Manager.ResumePlayer(playerId, context) != null;
 
@@ -39,7 +40,7 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
 
     public byte[] CaptureProfile(uint playerId)
     {
-        var context = Manager.GetContext(playerId);
+        var context = Manager.IsRunning ? Manager.GetContext(playerId) : null;
         return context == null ? null : OIDDAProfile.Capture(context);
     }
 

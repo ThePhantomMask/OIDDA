@@ -68,6 +68,9 @@ public class OIDDANetworkPlugin : GamePlugin
     {
         var mode = NetworkManager.Mode;
         if (mode != _lastMode || NetworkManager.State != NetworkConnectionState.Connected) Cache?.Clear();
+
+        // Also when no OIDDANetworkSync is there to see it, between two levels.
+        if (NetworkManager.State != NetworkConnectionState.Connected) OIDDANetworkSync.ForgetKeys();
         _lastMode = mode;
     }
 }

@@ -47,7 +47,6 @@ public sealed class OIDDAContext
         _director = director;
     }
 
-    OIDDAGroup _group;
     GroupOverlayStore _overlay;
 
     /// <summary> Seconds since this context started updating. </summary>
@@ -76,7 +75,6 @@ public sealed class OIDDAContext
 
     internal void AttachGroup(OIDDAGroup group)
     {
-        _group = group;
         _overlay = group != null ? new GroupOverlayStore(this, group) : null;
     }
 

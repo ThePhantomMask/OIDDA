@@ -44,7 +44,7 @@ namespace FlaxEngine
         public static float SmoothStep(float from, float to, float t) { t = Saturate(t); t = -2f * t * t * t + 3f * t * t; return to * t + from * (1f - t); }
     }
 
-    public static class Time { public static float GameTime; public static float DeltaTime = 1f / 60f; }
+    public static class Time { public static float GameTime; public static float DeltaTime = 1f / 60f; public static float UnscaledGameTime, UnscaledDeltaTime = 1f / 60f; }
     public static class Debug
     {
         public static List<string> Lines = new();

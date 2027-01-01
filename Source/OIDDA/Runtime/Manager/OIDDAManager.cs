@@ -533,8 +533,15 @@ public class OIDDAManager : Script
         Initialize();
     }
 
+    /// <summary> False while the manager is off: the values of the players have then been reset. </summary>
+    public bool IsRunning => _isEnabled;
+
+    /// <summary> Raised when the manager is turned off (also when its scene ends), before the values of the players are reset: the last moment to save them. </summary>
+    public event System.Action Stopping;
+
     public override void OnDisable()
     {
+        Stopping?.Invoke();
         _isEnabled = false;
         OIDDAReset();
     }
@@ -556,7 +563,8 @@ public class OIDDAManager : Script
             _mustStart = !globals;
 
             if (_pluginInstance.CurrentConfig != null)
-                context.ApplyConfig(_pluginInstance.CurrentConfig);        }
+                context.ApplyConfig(_pluginInstance.CurrentConfig);
+        }
         context.ResetTimers();
 
         // Players registered before this point get the variables and configuration that were not available yet.

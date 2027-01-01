@@ -75,8 +75,18 @@ public class OIDDANetworkSync : Script
     // The network is off in the OIDDA settings: say it once, not for every scene.
     private static bool _warnedOff;
 
+    // Keys of connected clients that no session has now: between two levels, or sent before the first state update. They belong to one run of the
+    // server, because the next one gives out the same client ids again.
+    private static readonly Dictionary<uint, string> _keptKeys = new();
+
+    // The manager was turned off: once it is on again the players get their profiles back.
+    private bool _mustRestore;
+
+    internal static void ForgetKeys() => _keptKeys.Clear();
+
     internal static void ForgetActive()
     {
+        ForgetKeys();
         _active = null;
         _warnedOff = false;
     }
@@ -160,9 +170,28 @@ public class OIDDANetworkSync : Script
 
         NetworkReplicator.RemoveObject(this);
 
-        _session?.FlushProfiles();
+        DropSession();
+    }
+
+    // The session ends but the clients can stay connected: their profiles are saved, and their keys kept for the next session.
+    private void DropSession()
+    {
+        if (_host != null) _host.Manager.Stopping -= OnManagerStopping;
+        if (_session != null)
+        {
+            _session.FlushProfiles();
+            if (!NetworkManager.IsOffline) _session.CopyKeys(_keptKeys);
+        }
         _session = null;
         _host = null;
+        _mustRestore = false;
+    }
+
+    // The values of the players are about to be reset, and this script can be turned off after the manager.
+    private void OnManagerStopping()
+    {
+        _session?.FlushProfiles();
+        _mustRestore = true;
     }
 
     /// <inheritdoc />
@@ -187,7 +216,11 @@ public class OIDDANetworkSync : Script
     private void OnNetworkStateChanged()
     {
         var state = NetworkManager.State;
-        if (state != NetworkConnectionState.Connected) _identified = false;
+        if (state != NetworkConnectionState.Connected)
+        {
+            _identified = false;
+            ForgetKeys();
+        }
 
         // The engine ignores AddObject while it is offline and forgets every object when it stops, so the script registers itself
         // each time the network starts (Connecting comes before any message). Adding it twice does nothing.
@@ -224,11 +257,21 @@ public class OIDDANetworkSync : Script
         // A new scene brings a new manager: start over with it.
         if (_host == null || _host.Manager != manager)
         {
+            DropSession();
             _host = new ManagerPlayerHost(manager);
+            manager.Stopping += OnManagerStopping;
             _session = new OIDDAServerSession(_host, _gate, ReconnectGraceSeconds, 64, SaveProfiles, ProfileAutosaveSeconds, MaxMetricViolations, MetricViolationWindowSeconds);
+            _session.ExpectKeys(_keptKeys);
+            ForgetKeys();
             _timer = 0f;
             _lastRejected = 0;
             _lastStats = default;
+        }
+
+        if (_mustRestore && manager.IsRunning)
+        {
+            _mustRestore = false;
+            _session.RestoreProfiles();
         }
 
         _timer += deltaTime;
@@ -350,7 +393,7 @@ public class OIDDANetworkSync : Script
 
     internal IdentifyResult HandleIdentify(uint senderId, string key)
     {
-        var result = _session?.HandleIdentify(senderId, key, Time.UnscaledGameTime) ?? IdentifyResult.Rejected;
+        var result = _session?.HandleIdentify(senderId, key, Time.UnscaledGameTime) ?? KeepKey(senderId, key);
 
         var manager = OIDDAPlugin.Instance?.Manager;
         if (manager && manager.DebugMode && result != IdentifyResult.Rejected)
@@ -359,6 +402,15 @@ public class OIDDANetworkSync : Script
                 : $"[OIDDA Network] Client {senderId} identified: {result}");
 
         return result;
+    }
+
+    // No session yet (the level is still loading): the client does not send its key again, so it waits here.
+    private IdentifyResult KeepKey(uint senderId, string key)
+    {
+        if (_duplicate || _off || senderId == OIDDANetworkIds.Server || !OIDDAPlayerKey.IsValid(key)) return IdentifyResult.Rejected;
+
+        _keptKeys[senderId] = key;
+        return IdentifyResult.Pending;
     }
 
     internal bool ApplyState(byte[] payload, uint senderId) => OIDDANetworkPlugin.Cache?.Apply(payload, senderId) ?? false;

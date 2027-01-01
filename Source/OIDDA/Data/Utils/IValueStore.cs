@@ -32,6 +32,8 @@ public sealed class DictionaryValueStore : IValueStore
 {
     readonly Dictionary<string, object> _values = new();
     readonly Dictionary<string, object> _initial = new();
+    readonly Dictionary<string, object> _snapshot = new();
+    bool _changed = true;
 
     public DictionaryValueStore(IEnumerable<KeyValuePair<string, object>> initialValues = null)
     {
@@ -46,7 +48,22 @@ public sealed class DictionaryValueStore : IValueStore
 
     public bool IsValid => true;
 
-    public Dictionary<string, object> Values => _values;
+    /// <summary>
+    /// A copy, as the engine gives for a GameplayGlobals: what the rules write while it is in use does not show, so every player's rules see the
+    /// same values. It is the same object every time, refreshed when it is asked for after a change.
+    /// </summary>
+    public Dictionary<string, object> Values
+    {
+        get
+        {
+            if (!_changed) return _snapshot;
+
+            _snapshot.Clear();
+            foreach (var kv in _values) _snapshot[kv.Key] = kv.Value;
+            _changed = false;
+            return _snapshot;
+        }
+    }
 
     /// <summary>
     /// Same contract as GameplayGlobals: a missing name or a different type gives the default value. A vector is read as the vector type
@@ -55,10 +72,15 @@ public sealed class DictionaryValueStore : IValueStore
     public T GetValue<T>(string name) => _values.TryGetValue(name, out var value) ? ValueConversion.Read<T>(value) : default;
 
     /// <summary> A vector keeps the vector type the variable already has. </summary>
-    public void SetValue(string name, object value) => _values[name] = ValueConversion.Write(value, _values.TryGetValue(name, out var current) ? current : null);
+    public void SetValue(string name, object value)
+    {
+        _values[name] = ValueConversion.Write(value, _values.TryGetValue(name, out var current) ? current : null);
+        _changed = true;
+    }
 
     public void ResetValues()
     {
+        _changed = true;
         _values.Clear();
         foreach (var kv in _initial) _values[kv.Key] = kv.Value;
     }
@@ -70,6 +92,7 @@ public sealed class DictionaryValueStore : IValueStore
     {
         if (defaults == null) return;
 
+        _changed = true;
         foreach (var kv in defaults)
         {
             if (_values.ContainsKey(kv.Key)) continue;

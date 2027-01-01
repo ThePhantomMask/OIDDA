@@ -238,6 +238,7 @@ static partial class PemTests
         ValueTests();
         RuleTests();
         MultiplayerTests();
+        ServerTests();
         CustomDirectorTests();
         CustomDirectorMultiplayerTests();
         ForecastTests();

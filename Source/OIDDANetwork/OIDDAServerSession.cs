@@ -168,7 +168,9 @@ public sealed class OIDDAServerSession
     uint[] _allTargets = System.Array.Empty<uint>();
     bool _allTargetsDirty = true;
     OIDDASessionStats _stats;
-    ushort _sequence;
+
+    // Shared by every session: a new level makes a new session, but its clients stay connected and drop the messages that are not newer than the last one.
+    static ushort _sequence;
 
     /// <summary>
     /// Initialize the OIDDA Server session.
@@ -383,6 +385,42 @@ public sealed class OIDDAServerSession
         foreach (var pair in _keyByPlayer) SaveProfile(pair.Key, pair.Value);
     }
 
+    /// <summary> Adds the key of every client that sent one, by client id: for the session that takes the place of this one. </summary>
+    public void CopyKeys(Dictionary<uint, string> into)
+    {
+        foreach (var pair in _pendingKeys) into[pair.Key] = pair.Value;
+        foreach (var pair in _keyByPlayer) into[pair.Key] = pair.Value;
+    }
+
+    /// <summary>
+    /// The keys that clients still connected sent to an earlier session: a client sends its key only once per connection. They are applied by the
+    /// next <see cref="Reconcile(List{uint}, bool, float)"/>, and dropped for the clients that are gone.
+    /// </summary>
+    public void ExpectKeys(Dictionary<uint, string> keys)
+    {
+        foreach (var pair in keys) _pendingKeys.TryAdd(pair.Key, pair.Value);
+    }
+
+    /// <summary>
+    /// Loads again the profile of every identified player: their values were reset while they stayed connected (the manager was turned off and on).
+    /// Does nothing unless profiles are on.
+    /// </summary>
+    public void RestoreProfiles()
+    {
+        if (!_saveProfiles) return;
+
+        foreach (var pair in _keyByPlayer) TryRestoreProfile(pair.Key, pair.Value);
+    }
+
+    bool TryRestoreProfile(uint id, string key)
+    {
+        if (!OIDDAProfileStore.TryLoad(key, out var profile) || !_host.RestoreProfile(id, profile)) return false;
+
+        _stats.Restored++;
+        _needReliable.Add(id);
+        return true;
+    }
+
     void Leave(uint id, float now)
     {
         if (_keyByPlayer.TryGetValue(id, out var key))
@@ -476,12 +514,7 @@ public sealed class OIDDAServerSession
         }
 
         // Nobody was waiting in memory: maybe the player was here in an earlier session.
-        if (result == IdentifyResult.Identified && _saveProfiles && OIDDAProfileStore.TryLoad(key, out var profile) && _host.RestoreProfile(senderId, profile))
-        {
-            _stats.Restored++;
-            result = IdentifyResult.Restored;
-            _needReliable.Add(senderId);
-        }
+        if (result == IdentifyResult.Identified && _saveProfiles && TryRestoreProfile(senderId, key)) result = IdentifyResult.Restored;
 
         _keyByPlayer[senderId] = key;
         _playerByKey[key] = senderId;
