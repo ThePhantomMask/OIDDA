@@ -129,6 +129,16 @@ ORS.Instance.ImportLearningState(state, secret);                 // at the start
 ORS.Instance.ClearLearningState();                               // new game, or another player
 ```
 
+Two more, also off by default, described in [Docs/Forecast.md](Docs/Forecast.md):
+
+* **Combat hold** (`CombatHoldSeconds` of the Director): the intensity does not decay during a fight.
+* **Forecast** (`UseForecast`): how likely a resource, such as health or ammo, is to run out in the next seconds. The rules can use it in their conditions.
+
+```csharp
+ORS.Instance.ReportCombat();                                     // while the fight goes on
+bool known = ORS.Instance.TryGetShortfallRisk("Health", out float risk);
+```
+
 They were tested on simulations, not on players. The sources of the formulas, and which ones are only heuristics, are in [REFERENCES.md](REFERENCES.md).
 
 Other documents: [Player profiling](Docs/PlayerProfiling.md), [Adaptive learning](Docs/AdaptiveLearning.md).

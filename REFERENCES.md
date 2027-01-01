@@ -1,6 +1,6 @@
 # References
 
-Where the formulas of the **skill estimate**, the **level in the flow**, the **holdouts** and the **saved sessions** come from. "Heuristic" means that we chose it by hand, with no study behind it.
+Where the formulas of the **skill estimate**, the **level in the flow**, the **holdouts**, the **saved sessions**, the **forecast** and the **combat hold** come from. "Heuristic" means that we chose it by hand, with no study behind it.
 The formulas that were in OIDDA before (metrics, Director, experience model, profiling, attribution, adaptive learning) are not covered here.
 
 A source here says where the *method* comes from. It does not say that the method makes a game better: nobody has tested OIDDA on players.
@@ -56,6 +56,16 @@ A source here says where the *method* comes from. It does not say that the metho
 | Encryption of a state: AES-256-CBC, then HMAC-SHA256, keys from HKDF-SHA256 | Standard algorithms, in the implementation of .NET. Their specifications were not consulted. |
 | Fingerprint of the config | FNV-1a, 64 bits [12]. Not cryptographic. |
 
+## Forecast (`ShortfallEstimator.cs`) and combat hold (`DDEE.CombatHoldSeconds`)
+
+| Formula | Source |
+| --- | --- |
+| Shortfall `= 1 - F(what is left)`, with `F` the normal distribution of the losses over time | Hamlet [16]. It warns that it is best for the near future, and less accurate with few samples. |
+| Mean `n m` and variance `n v` over `n` seconds | The sum of independent losses, the assumption of [16]. |
+| Mean and variance that fade with a half-life, the minimum time observed, 0 for a resource nobody uses | Heuristic. |
+| Normal distribution | Abramowitz and Stegun, 26.2.17 [17]. |
+| No decay of the intensity while the enemies engage the player | Left 4 Dead [18]. Ending the hold some seconds after the last report is ours. |
+
 ## Sources
 
 1. R. Pelanek, *Applications of the Elo rating system in adaptive educational systems*, Computers & Education, 2016. [doi:10.1016/j.compedu.2016.03.017](https://doi.org/10.1016/j.compedu.2016.03.017). **Read** (accepted manuscript): the logistic form, and its close relation to the Rasch model.
@@ -73,3 +83,6 @@ A source here says where the *method* comes from. It does not say that the metho
 13. Wojtasinski, Tuznik, Jankowski, Cudo, *Analyzing skill-challenge interaction and flow state: Insights from response surface analysis among board gamers*, Journal of Happiness Studies 26(3), 2025. [doi:10.1007/s10902-024-00846-4](https://doi.org/10.1007/s10902-024-00846-4). **Abstract only**.
 14. G. B. Moneta, M. Csikszentmihalyi, *The effect of perceived challenges and skills on the quality of subjective experience*, Journal of Personality 64, 275-310, 1996. **Abstract only**.
 15. ICH, *E9(R1) Addendum on estimands and sensitivity analysis in clinical trials*, [EMA](https://www.ema.europa.eu/documents/scientific-guideline/ich-e9-r1-addendum-estimands-sensitivity-analysis-clinical-trials-guideline-statistical-principles_en.pdf). Known from extracts found by a search; the full text was not read.
+16. R. Hunicke, V. Chapman, *AI for Dynamic Difficulty Adjustment in Games*, Northwestern University. [Hamlet.pdf](https://users.cs.northwestern.edu/~hunicke/pubs/Hamlet.pdf). **Read** (the sections on damage, inventory and shortfalls).
+17. M. Abramowitz, I. A. Stegun, *Handbook of Mathematical Functions*, 1964. **Second hand**: the book was not consulted. The result was compared with known values of the distribution.
+18. M. Booth, *The AI Systems of Left 4 Dead*, Valve, 2009. [Slides](https://cdn.fastly.steamstatic.com/apps/valve/2009/ai_systems_of_l4d_mike_booth.pdf). **Read** (the slides on adaptive dramatic pacing).

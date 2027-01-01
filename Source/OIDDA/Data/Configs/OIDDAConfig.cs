@@ -75,6 +75,16 @@ public class OIDDAConfig
     public ExperienceSettings ExperienceSettings = new();
 
     /// <summary>
+    /// Turns on the forecasts: how likely each resource in <see cref="Forecasts"/> is to run out soon. Read them with the ORS, or in the rules
+    /// through <see cref="ResourceForecast.OutputVariable"/>. Off by default: nothing runs and nothing changes without it.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Forecast")]
+    public bool UseForecast = false;
+
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Forecast")]
+    public List<ResourceForecast> Forecasts = new();
+
+    /// <summary>
     /// True when at least one rule runs in <paramref name="system"/>.
     /// </summary>
     public bool HasRulesFor(RuleType system)

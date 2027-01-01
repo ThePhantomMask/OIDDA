@@ -238,6 +238,7 @@ static partial class PemTests
         ValueTests();
         RuleTests();
         CustomDirectorTests();
+        ForecastTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;

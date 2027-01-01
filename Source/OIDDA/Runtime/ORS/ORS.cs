@@ -98,6 +98,12 @@ public abstract class ORSAgent
     public virtual void CancelAttempt(string challengeId) { }
     #endregion
 
+    #region Combat and forecast API methods
+    public virtual void ReportCombat() { }
+
+    public virtual bool TryGetShortfallRisk(string variableName, out float risk) { risk = 0f; return false; }
+    #endregion
+
     #region Holdout API methods
     public virtual void GetHoldoutEffects(List<HoldoutEffect> result) => result?.Clear();
 
@@ -270,6 +276,26 @@ public class ORS : ORSAgent
     {
         if (!_oiddaManager) return;
         _oiddaManager.AddDirectorIntensity(amount, reason);
+    }
+
+    /// <summary>
+    /// Reports that the player is in a fight now. Call it again while the fight goes on (for example at each hit, or while an enemy has a target):
+    /// the intensity does not decay until <c>CombatHoldSeconds</c> after the last call. Does nothing while that is 0 (the default), or without a Director.
+    /// </summary>
+    public override void ReportCombat()
+    {
+        if (!_oiddaManager) return;
+        _oiddaManager.ReportCombat();
+    }
+
+    /// <summary>
+    /// How likely (0-1) a resource of <c>OIDDAConfig.Forecasts</c> is to run out within its horizon, if the player goes on losing it as now.
+    /// </summary>
+    /// <returns><see langword="false"/>, with a risk of 0, while it is not known: no manager, forecasts off, no forecast of that variable, or not watched long enough.</returns>
+    public override bool TryGetShortfallRisk(string variableName, out float risk)
+    {
+        risk = 0f;
+        return _oiddaManager && _oiddaManager.TryGetShortfallRisk(variableName, out risk);
     }
 
     /// <summary>

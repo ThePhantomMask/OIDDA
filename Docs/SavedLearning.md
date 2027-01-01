@@ -85,6 +85,8 @@ For a rule of `Type` = `All` the Director counts too: see [below](#rules-the-dir
 * a rule that this level's config does not have is kept aside, for the level that has it;
 * two levels with **different configs that share the name of a rule** throw away each other's cases. Give those rules different names.
 
+A rule that reads a [forecast](Forecast.md), in a condition or through a metric, also loses its cases when the settings of that forecast change.
+
 ### Rules the Director runs too
 
 With the Director on, a rule of `Type` = `All` acts in both systems, and its cases measure both. Its old cases are also discarded when one of these changes. Rules of `Type` = `DDA` are not affected.
@@ -96,6 +98,7 @@ With the Director on, a rule of `Type` = `All` acts in both systems, and its cas
 | `UpdateInterval` | The Director applies the rule once for each evaluation: it is how many times it acts in a window. |
 | `StressRiseRate`, `StressDecayRate`, `FatigueGainRate`, `FatigueRecoveryRate` | Stress and fatigue are the thresholds of the Director's rules. |
 | `IntensityDecayRate`, `IntensityFromMetrics` (and `IntensityRiseRate` with it), `PeakThreshold`, `RelaxThreshold`, `MinRelaxDuration`, `MaxPeakDuration` | They decide how long each state lasts, and with it whether the fatigue rises or falls. |
+| `CombatHoldSeconds`, when it is over 0 | The intensity does not decay during a fight, so the states last longer. |
 | `UseExperienceModel`; with it `MeasuredWeight`, `UseSkillEstimate`, `PeakFrustrationLimit`, `RelaxFrustrationThreshold`, `RelaxExitFrustration` | With the model the stress follows the challenge gap, and the frustration moves the states, whatever `DdaScoreSource` says. |
 | The type of a [custom Director](CustomDirector.md), and its `LearningFingerprint`; `UseEmotions` and `UsePlayerProfile` | It works in its own way. The standard Director adds nothing. |
 

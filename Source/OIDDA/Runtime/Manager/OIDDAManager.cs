@@ -161,6 +161,7 @@ public class OIDDAManager : Script
                 WarnIfFlowLevelWithoutSkill(Director.currentConfig);
                 WarnIfNamesAreMissing(Director.currentConfig);
                 WarnIfOperatorsNeverAct(Director.currentConfig);
+                if (_currentGlobal) ConfigureForecasts(Director.currentConfig);
                 if (_currentGlobal) StartLearningState();
             }
         }
@@ -178,6 +179,7 @@ public class OIDDAManager : Script
         Director.ResetSmoothing();
         _profiler.Reset();
         _experience.Reset();
+        _forecasts.Clear();
         _decisionLog.Clear();
         // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
@@ -831,6 +833,7 @@ public class OIDDAManager : Script
 
         if (_delay != 0f) FlushPendingSends();
         if (_isUseSmoothing) _smoothingManager.SmoothUpdate(Time.DeltaTime);
+        if (_forecasts.Count > 0) UpdateForecasts(Time.DeltaTime);
         if (_isUseDirector) Director.OnDirectorUpdate(Time.DeltaTime, _currentGlobal);
         if (_isUseExperience && _experience.ShouldUpdate(Time.DeltaTime)) UpdateExperience();
         if (_useHoldouts) InterruptUnsafeHoldouts();
@@ -1103,6 +1106,82 @@ public class OIDDAManager : Script
 
     #endregion
 
+    #region Forecasts
+
+    private sealed class Forecast
+    {
+        public string Variable, Output;
+        public ShortfallEstimator Estimator;
+        public float Written = float.NaN;
+    }
+
+    private readonly List<Forecast> _forecasts = new();
+
+    void ConfigureForecasts(OIDDAConfig config)
+    {
+        _forecasts.Clear();
+        if (!config.UseForecast || config.Forecasts == null) return;
+
+        // GameplayGlobals.Values can be a marshalled copy: read it once.
+        var values = _currentGlobal.Values;
+        foreach (var f in config.Forecasts)
+        {
+            if (f == null) continue;
+            if (string.IsNullOrEmpty(f.VariableName) || !values.ContainsKey(f.VariableName))
+            {
+                Debug.LogWarning($"[OIDDA] Forecast: the variable '{f.VariableName}' does not exist, so this forecast is left out.");
+                continue;
+            }
+
+            var output = string.IsNullOrEmpty(f.OutputVariable) ? null : f.OutputVariable;
+            if (output != null && (output == f.VariableName || !values.TryGetValue(output, out var current) || current is not float))
+            {
+                Debug.LogWarning($"[OIDDA] Forecast of '{f.VariableName}': the risk cannot be written in '{output}'. It must be another variable, of type Float, in the GameplayGlobals.");
+                output = null;
+            }
+
+            _forecasts.Add(new Forecast
+            {
+                Variable = f.VariableName, Output = output,
+                Estimator = new ShortfallEstimator(f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds)
+            });
+        }
+    }
+
+    // Every frame: a loss and a gain between two samples would hide each other.
+    void UpdateForecasts(float deltaTime)
+    {
+        foreach (var f in _forecasts)
+        {
+            f.Estimator.Update(OIDDAValue.TryToFloat(_currentGlobal.GetValue(f.Variable), out var level) ? level : float.NaN, deltaTime);
+            if (f.Output == null) continue;
+
+            var risk = f.Estimator.Risk;
+            if (risk == f.Written) continue;
+            f.Written = risk;
+            WriteGlobal(f.Output, risk);
+        }
+    }
+
+    /// <summary>
+    /// How likely (0-1) a resource of <c>OIDDAConfig.Forecasts</c> is to run out within its horizon. False, with a risk of 0, while it is not known:
+    /// forecasts off, no forecast of that variable, or not watched long enough.
+    /// </summary>
+    public bool TryGetShortfallRisk(string variableName, out float risk)
+    {
+        foreach (var f in _forecasts)
+        {
+            if (f.Variable != variableName) continue;
+            risk = f.Estimator.Risk;
+            return f.Estimator.IsKnown;
+        }
+
+        risk = 0f;
+        return false;
+    }
+
+    #endregion
+
     #region Director Agent Management
 
     public void AddDirectorIntensity(float amount, string reason = "")
@@ -1111,6 +1190,12 @@ public class OIDDAManager : Script
         Director.AddIntensity(amount, reason);
 
         if (DebugMode) Debug.Log($"[Director] Intensity added: + {amount} ({reason})");
+    }
+
+    /// <summary> The player is in a fight now: see <see cref="DDEE.ReportCombat"/>. </summary>
+    public void ReportCombat()
+    {
+        if (_isUseDirector) Director.ReportCombat();
     }
 
     public bool IsShouldSpawnEncounter => _isUseDirector ? Director.ShouldSpawnEncounter() : true;
