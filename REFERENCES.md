@@ -1,6 +1,6 @@
 # References
 
-Where the formulas of the **skill estimate**, the **level in the flow**, the **holdouts**, the **saved sessions**, the **forecast** and the **combat hold** come from. "Heuristic" means that we chose it by hand, with no study behind it.
+Where the formulas of the **skill estimate**, the **level in the flow**, the **holdouts**, the **saved sessions**, the **forecast**, the **combat hold** and the **fuzzy logic** come from. "Heuristic" means that we chose it by hand, with no study behind it.
 The formulas that were in OIDDA before (metrics, Director, experience model, profiling, attribution, adaptive learning) are not covered here.
 
 A source here says where the *method* comes from. It does not say that the method makes a game better: nobody has tested OIDDA on players.
@@ -72,6 +72,16 @@ A source here says where the *method* comes from. It does not say that the metho
 | Normal distribution | Abramowitz and Stegun, 26.2.17 [17]. |
 | No decay of the intensity while the enemies engage the player | Left 4 Dead [18]. Ending the hold some seconds after the last report is ours. |
 
+## Fuzzy logic (`ConditionBase.Degree`, `StrengthScaler.ScaleByDegree`)
+
+| Formula | Source |
+| --- | --- |
+| A condition has a degree from 0 to 1, and what the rule does is a number, not a fuzzy set | Takagi and Sugeno [23]. Ours is the simplest form, known as zero-order Sugeno, and only a part of it: **one rule at a time**. Their last step, the mean of what the rules say weighted by their degrees, is **not** done here: each rule moves its value on its own, by its degree. |
+| AND = lowest degree, OR = highest | Zadeh [24]. |
+| A straight ramp around the threshold, 0.5 at the threshold | A common shape, chosen by hand. |
+| Whole numbers rounded to the nearest; bool, string and the like from 0.5 up | Heuristic. |
+| Learned strength x degree, with the two kept apart in the learning | Ours. |
+
 ## Sources
 
 1. R. Pelanek, *Applications of the Elo rating system in adaptive educational systems*, Computers & Education, 2016. [doi:10.1016/j.compedu.2016.03.017](https://doi.org/10.1016/j.compedu.2016.03.017). **Read** (accepted manuscript): the logistic form, and its close relation to the Rasch model.
@@ -96,3 +106,5 @@ A source here says where the *method* comes from. It does not say that the metho
 20. J. G. Ibrahim, M.-H. Chen, *Power prior distributions for regression models*, Statistical Science 15(1), 46-60, 2000. [doi:10.1214/ss/1009212673](https://doi.org/10.1214/ss/1009212673). **Record only**.
 21. I. Gravestock, L. Held, *Adaptive power priors with empirical Bayes for clinical trials*, Pharmaceutical Statistics 16(5), 349-360, 2017. [doi:10.1002/pst.1814](https://doi.org/10.1002/pst.1814). **Record only**.
 22. *Comparison of Bayesian methods for extrapolation of treatment effects: a simulation study*, 2025. [arXiv:2504.01949](https://arxiv.org/abs/2504.01949). **Second hand**: the formula (appendix A.3) is known from an automatic summary of the page, not from the text itself. We derived it again and found the same.
+23. T. Takagi, M. Sugeno, *Fuzzy identification of systems and its applications to modeling and control*, IEEE Transactions on Systems, Man, and Cybernetics SMC-15(1), 116-132, 1985. [doi:10.1109/TSMC.1985.6313399](https://doi.org/10.1109/TSMC.1985.6313399). **Record only**; the method, and the name "zero-order", are known second hand.
+24. L. A. Zadeh, *Fuzzy sets*, Information and Control 8(3), 338-353, 1965. [doi:10.1016/S0019-9958(65)90241-X](https://doi.org/10.1016/S0019-9958%2865%2990241-X). **Record only**; the use of minimum and maximum is known second hand.
