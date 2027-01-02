@@ -63,6 +63,7 @@ A source here says where the *method* comes from. It does not say that the metho
 | Shortfall `= 1 - F(what is left)`, with `F` the normal distribution of the losses over time | Hamlet [16]. It warns that it is best for the near future, and less accurate with few samples. |
 | Mean `n m` and variance `n v` over `n` seconds | The sum of independent losses, the assumption of [16]. |
 | Mean and variance that fade with a half-life, the minimum time observed, 0 for a resource nobody uses | Heuristic. |
+| Play segments: the weight of the past ones, and how long they count in a new one (`K / (K + n)`) | Heuristic. |
 | Normal distribution | Abramowitz and Stegun, 26.2.17 [17]. |
 | No decay of the intensity while the enemies engage the player | Left 4 Dead [18]. Ending the hold some seconds after the last report is ours. |
 

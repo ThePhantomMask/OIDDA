@@ -176,7 +176,7 @@ public class OIDDAManager : Script
         Director.ResetSmoothing();
         _profiler.Reset();
         _experience.Reset();
-        _forecasts.Clear();
+        ClearForecasts();
         _decisionLog.Clear();
         // What was being watched is not dropped in silence: it comes out as an interrupted verdict (event and log), then the learning starts over.
         _evaluations.Clear();
@@ -578,7 +578,7 @@ public class OIDDAManager : Script
     }
 
     /// <summary>
-    /// Forgets everything learned about the player: the skill, the holdouts and the saved sessions, the adaptive learning, the play style and the experience model.
+    /// Forgets everything learned about the player: the skill, the holdouts and the saved sessions, the adaptive learning, the play style, the experience model and the play segments of the forecasts.
     /// For a new game or another player. The save itself belongs to the game: overwrite it or delete it.
     /// </summary>
     public void ClearLearningState()
@@ -593,6 +593,8 @@ public class OIDDAManager : Script
         _evaluations.Clear();
         _learner.Clear();
         _holdouts.Clear();
+        _openAttempts.Clear();
+        foreach (var f in _forecasts) f.Estimator.ClearSegments();
         if (_learningReady) StartLearningState();
     }
 
@@ -1021,16 +1023,27 @@ public class OIDDAManager : Script
     /// <summary>
     /// Starts a challenge and remembers how hard the game is now. Starting again a challenge that is still open abandons the first one.
     /// </summary>
-    public void BeginAttempt(string challengeId) => LogAttempt(_experience.BeginAttempt(challengeId), "started", challengeId);
+    public void BeginAttempt(string challengeId)
+    {
+        BeginSegment(challengeId);
+        LogAttempt(_experience.BeginAttempt(challengeId), "started", challengeId);
+    }
 
     /// <summary>
     /// Ends a challenge: the skill estimate learns from it, with the difficulty it started with. Ignored when it was not started, or already ended or cancelled.
     /// </summary>
-    public void EndAttempt(string challengeId, bool success) =>
+    public void EndAttempt(string challengeId, bool success)
+    {
+        EndSegment(challengeId, true);
         LogAttempt(_experience.EndAttempt(challengeId, success), success ? "won" : "lost", challengeId);
+    }
 
     /// <summary> Abandons a challenge: it counts neither as a success nor as a failure. </summary>
-    public void CancelAttempt(string challengeId) => LogAttempt(_experience.CancelAttempt(challengeId), "cancelled", challengeId);
+    public void CancelAttempt(string challengeId)
+    {
+        EndSegment(challengeId, false);
+        LogAttempt(_experience.CancelAttempt(challengeId), "cancelled", challengeId);
+    }
 
     private bool _warnedNoAttempts, _warnedNoDifficulty, _warnedSkillWithoutModel;
     private float _timeWithoutAttempts;
@@ -1116,10 +1129,25 @@ public class OIDDAManager : Script
 
     private readonly List<Forecast> _forecasts = new();
 
-    void ConfigureForecasts(OIDDAConfig config)
+    // The play segment goes from the first attempt opened to the last one closed, so a loss is counted once also when several are open.
+    // Kept here: the skill estimate knows its attempts only while it is on.
+    private readonly HashSet<string> _openAttempts = new();
+    private bool _isUseSegments;
+    private float _segmentTime, _segmentMaxSeconds;
+
+    void ClearForecasts()
     {
         _forecasts.Clear();
+        _openAttempts.Clear();
+        _isUseSegments = false;
+    }
+
+    void ConfigureForecasts(OIDDAConfig config)
+    {
+        ClearForecasts();
         if (!config.UseForecast || config.Forecasts == null) return;
+        _isUseSegments = config.UseSegmentHistory;
+        _segmentMaxSeconds = config.SegmentMaxSeconds;
 
         // GameplayGlobals.Values can be a marshalled copy: read it once.
         var values = _currentGlobal.Values;
@@ -1142,17 +1170,57 @@ public class OIDDAManager : Script
             _forecasts.Add(new Forecast
             {
                 Variable = f.VariableName, Output = output,
-                Estimator = new ShortfallEstimator(f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds)
+                Estimator = new ShortfallEstimator(f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds,
+                    _isUseSegments ? new PlaySegmentHistory(config.SegmentHistorySize, f.MinObservedSeconds) : null, config.SegmentPriorSeconds)
             });
         }
+    }
+
+    // NaN while the variable has no value.
+    float LevelOf(Forecast f) => OIDDAValue.TryToFloat(_currentGlobal.GetValue(f.Variable), out var level) ? level : float.NaN;
+
+    void BeginSegment(string challengeId)
+    {
+        if (!_isUseSegments) return;
+        _openAttempts.Add(challengeId ?? "");
+        // Another attempt is open: the segment goes on. The same one, started again: a new segment, and the first is dropped.
+        if (_openAttempts.Count > 1) return;
+        _segmentTime = 0f;
+        foreach (var f in _forecasts) f.Estimator.BeginSegment();
+    }
+
+    void EndSegment(string challengeId, bool counts)
+    {
+        if (!_isUseSegments || !_openAttempts.Remove(challengeId ?? "") || _openAttempts.Count > 0) return;
+        foreach (var f in _forecasts)
+        {
+            if (counts) f.Estimator.EndSegment(LevelOf(f));
+            else f.Estimator.DiscardSegment();
+        }
+    }
+
+    // An attempt the game forgot to close would leave every other fight without the history. The skill estimate keeps it open: nobody knows how it ended.
+    void CloseLongSegment(float deltaTime)
+    {
+        if (_openAttempts.Count == 0 || !(_segmentMaxSeconds > 0f)) return;
+
+        _segmentTime += deltaTime;
+        if (_segmentTime < _segmentMaxSeconds) return;
+
+        if (DebugMode)
+            Debug.LogWarning($"[OIDDA] Forecast: a play segment was still open after {_segmentMaxSeconds:F0} seconds (SegmentMaxSeconds), so it was closed and is not kept. " +
+                             $"Attempts that were open: '{string.Join("', '", _openAttempts)}'. Call EndAttempt or CancelAttempt for each one.");
+        _openAttempts.Clear();
+        foreach (var f in _forecasts) f.Estimator.DiscardSegment();
     }
 
     // Every frame: a loss and a gain between two samples would hide each other.
     void UpdateForecasts(float deltaTime)
     {
+        if (_isUseSegments) CloseLongSegment(deltaTime);
         foreach (var f in _forecasts)
         {
-            f.Estimator.Update(OIDDAValue.TryToFloat(_currentGlobal.GetValue(f.Variable), out var level) ? level : float.NaN, deltaTime);
+            f.Estimator.Update(LevelOf(f), deltaTime);
             if (f.Output == null) continue;
 
             var risk = f.Estimator.Risk;

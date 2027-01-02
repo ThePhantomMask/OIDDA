@@ -62,7 +62,69 @@ variance `n v`; the risk is the probability that they reach what is left.
   how often the resource really ran out.
 * Each level starts from zero.
 
+## Play segments: start from the past fights
+
+When a fight starts, the forecast still remembers the quiet minute before it, and for several seconds the risk is too low. With `UseSegmentHistory` (group **Forecast**, **off** by default) OIDDA keeps a
+summary of the past fights of the level, and each new one starts from it.
+
+A **play segment** is a fight or an attempt. It is not an *episode* of `UseEpisodes`, which groups the decisions of the [adaptive learning](AdaptiveLearning.md).
+
+| Setting | Default | |
+| --- | --- | --- |
+| `UseSegmentHistory` | off | It needs `UseForecast`. |
+| `SegmentHistorySize` | 10 | How many past segments to keep (1-100), for each resource. |
+| `SegmentPriorSeconds` | 10 | How many seconds watched the history is worth at the start of a segment (at least 1). |
+| `SegmentMaxSeconds` | 600 | A segment still open after this time is closed and not kept. Set it over your longest fight. 0: never. |
+
+Mark the segments with the same calls as the [skill estimate](SkillEstimate.md), which can stay off:
+
+```csharp
+ORS.Instance.BeginAttempt("warehouse_fight");
+ORS.Instance.EndAttempt("warehouse_fight", playerWon);
+```
+
+* There is one segment at a time, from the first attempt opened to the last one closed. Attempts inside another are **one** segment: if an attempt lasts as long as the level, the fights in it have no history.
+* **Always close an attempt**, with `EndAttempt` or `CancelAttempt`. While one is left open no other fight starts from the history.
+  After `SegmentMaxSeconds` OIDDA closes the segment by itself and does not keep it, since most of it was not a fight; the next `BeginAttempt` starts from the history again. With `DebugMode` a warning names
+  the attempts that were open. Only the forecast does this: the skill estimate still waits for their `EndAttempt`, because nobody knows how they ended.
+* `CancelAttempt` drops the segment when it closes it. So does starting again the only attempt that is open.
+* `ReportCombat` is not used: it has no end, and the seconds of the hold would count as seconds without losses. Nor is `ReportAttempt`, which has no start.
+* The history is the same for every `challengeId`: a boss and a small fight are mixed.
+* It is not saved. The first segment of a level has no history, and its forecast is the same as with the option off.
+
+### How it works
+
+For each segment and resource OIDDA keeps the seconds watched, and the mean and the variance of what was lost in each second, the seconds without losses too. The seconds in which the resource has no value do not count.
+
+* The summary is a weighted mean. A segment counts half as much as the one three segments later, and one shorter than `MinObservedSeconds` counts less, in proportion. Its variance has also the difference between the segments.
+* At the start of a segment the summary takes the place of the mean and the variance of the forecast. After `n` seconds it still counts `K / (K + n)`, with `K` = `SegmentPriorSeconds` (never more than the seconds in the
+  history); later it fades with the half-life. `TryGetShortfallRisk` knows the risk at once, if the resource has a value.
+* While the whole history is shorter than `MinObservedSeconds` it is not used.
+
+### When it helps, and when it does not
+
+A simulation: fights of 30 s with hits at random, 30 s of rest between them, 1500 games of 12 fights. The table has the mean distance between the forecast and the real risk, **without > with** the history. Lower is better.
+
+| Player | At the start | After 5 s | After 10 s | After 20 s |
+| --- | --- | --- | --- | --- |
+| The same player | 0.17 > 0.04 | 0.15 > 0.06 | 0.13 > 0.06 | 0.10 > 0.06 |
+| Gets better slowly | 0.16 > 0.08 | 0.14 > 0.07 | 0.12 > 0.07 | 0.09 > 0.06 |
+| Suddenly much better, the next 3 fights | 0.05 > 0.27 | 0.04 > 0.18 | 0.04 > 0.13 | 0.04 > 0.09 |
+| Suddenly much worse, the next 3 fights | 0.31 > 0.28 | 0.28 > 0.19 | 0.24 > 0.15 | 0.18 > 0.10 |
+| Easy and hard fights in turn | 0.22 > 0.22 | 0.20 > 0.15 | 0.17 > 0.12 | 0.13 > 0.08 |
+| ... the easy ones (the last) | 0.06 > 0.20 | 0.06 > 0.13 | 0.05 > 0.09 | 0.04 > 0.06 |
+| ... the hard ones (the last) | 0.35 > 0.22 | 0.32 > 0.15 | 0.28 > 0.12 | 0.21 > 0.09 |
+| Rare, heavy hits | 0.13 > 0.10 | 0.12 > 0.13 | 0.12 > 0.14 | 0.12 > 0.13 |
+| The same player, no rest between the fights | 0.07 > 0.04 | 0.09 > 0.06 | 0.08 > 0.06 | 0.07 > 0.06 |
+
+**It makes the forecast worse** when the past fights were not like this one: a player who suddenly gets much better, or an easy fight after hard ones, is believed in danger for the first seconds.
+With rare and heavy hits it helps only at the start. If your fights are very different from each other, or the player gets new equipment often, use a lower `SegmentPriorSeconds` or leave it off.
+
+The Brier score, against what then happened, gives the same picture with one exception: with easy and hard fights in turn it is a little better with the history also at the start.
+The tests print both (`SegmentSimulation` in `Tests/PEM/ForecastTests.cs`).
+
 ## Saved learning
 
 `CombatHoldSeconds`, when it is on, counts like the other settings of the Director. The settings of a forecast count for the rules that read its `OutputVariable`, in a condition or through a metric.
+`SegmentHistorySize`, `SegmentPriorSeconds` and `SegmentMaxSeconds` count with them while `UseSegmentHistory` is on, and so does turning it on or off.
 Changing them discards the saved holdouts of those rules. See [SavedLearning.md](SavedLearning.md).
