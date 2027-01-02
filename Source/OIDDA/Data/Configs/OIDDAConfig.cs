@@ -22,15 +22,20 @@ public class OIDDAConfig
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("DDA")]
     public bool UseDDASmoothing = true;
     /// <summary>
+    /// Turns on the Director (pacing and Director rules). The other settings of the Director are shown, and count, only while it is on.
+    /// </summary>
+    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director"), Tooltip("Turns on the Director (pacing and Director rules). Its other settings count only while it is on.")]
+    public bool UseDirector = true;
+    /// <summary>
     /// Whether the changes of the Director rules are smoothed. It does not depend on <see cref="UseDDASmoothing"/>.
     /// </summary>
-    [EditorDisplay("Director"), Tooltip("Whether the changes of the Director rules are smoothed. It does not depend on the DDA smoothing.")]
+    [EditorDisplay("Director"), VisibleIf(nameof(UseDirector)), Tooltip("Whether the changes of the Director rules are smoothed. It does not depend on the DDA smoothing.")]
     public bool UseDirectorSmoothing = true;
     /// <summary>
     /// Optional. When off (default) the Director smooths at <see cref="SmoothingSpeed"/>, like the DDA.
     /// Turn it on to give the Director its own speed, <see cref="DirectorSmoothingSpeed"/>.
     /// </summary>
-    [EditorDisplay("Director"), VisibleIf(nameof(UseDirectorSmoothing)), Tooltip("Gives the Director its own smoothing speed. Off: it uses SmoothingSpeed, like the DDA.")]
+    [EditorDisplay("Director"), VisibleIf(nameof(hasDirectorSmoothing)), Tooltip("Gives the Director its own smoothing speed. Off: it uses SmoothingSpeed, like the DDA.")]
     public bool OverrideDirectorSmoothing = false;
     /// <summary>
     /// Smoothing speed of the Director, used only when <see cref="UseDirectorSmoothing"/> and <see cref="OverrideDirectorSmoothing"/> are on.
@@ -38,15 +43,11 @@ public class OIDDAConfig
     [EditorDisplay("Director"), VisibleIf(nameof(hasDirectorSpeed)), Range(0, 1), Tooltip("Share of a change of the Director done in one second. 0: nothing changes. 1: all at once.")]
     public float DirectorSmoothingSpeed = 0.1f;
     /// <summary>
-    /// Gets or sets a value indicating whether Director pacing is enabled.
+    /// Seconds between two evaluations of the Director (metrics, rules, pacing). It starts from the initial value of <see cref="OIDDASettings.UpdateInterval"/>,
+    /// and then it is its own: changing one does not change the other. 0: at every frame. The timers and the smoothing always run at every frame.
     /// </summary>
-    [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director")]
-    public bool UseDirector = true;
-    /// <summary>
-    /// Seconds between two evaluations of the Director (metrics, rules, pacing). 0 (default): at every frame. The timers and the smoothing always run at every frame.
-    /// </summary>
-    [EditorDisplay("Director"), Tooltip("Seconds between Director evaluations (metrics, rules, pacing). 0 = every frame.")]
-    public float DirectorUpdateInterval = 0f;
+    [EditorDisplay("Director"), VisibleIf(nameof(UseDirector)), Tooltip("Seconds between Director evaluations (metrics, rules, pacing). 0 = every frame.")]
+    public float DirectorUpdateInterval = OIDDASettings.InitialUpdateInterval;
     [EditorOrder(2), EditorDisplay("Config"), Range(0, 1), Tooltip("Share of a change done in one second, when the smoothing is on. 0: nothing changes. 1: all at once.")]
     public float SmoothingSpeed = 0.1f;
     /// <summary>
@@ -113,7 +114,8 @@ public class OIDDAConfig
     [Tooltip("A segment still open after this many seconds of game is closed and not kept: the game probably forgot to end an attempt. Set it over your longest fight. 0: never.")]
     public float SegmentMaxSeconds = 600f;
 
-    private bool hasDirectorSpeed => UseDirectorSmoothing && OverrideDirectorSmoothing;
+    private bool hasDirectorSmoothing => UseDirector && UseDirectorSmoothing;
+    private bool hasDirectorSpeed => hasDirectorSmoothing && OverrideDirectorSmoothing;
 
     /// <summary> The smoothing speed the Director uses: its own with the override, otherwise the common one. </summary>
     internal float DirectorSpeedInUse => OverrideDirectorSmoothing ? DirectorSmoothingSpeed : SmoothingSpeed;

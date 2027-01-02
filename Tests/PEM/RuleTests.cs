@@ -53,7 +53,7 @@ static partial class PemTests
             Check("RULE B7 a variable that does not exist: said once, nothing else", !i.Values.ContainsKey("missing") && Warnings("'missing'") == 1, $"{Warnings("'missing'")}");
 
             var hold = RuleOn("v", new GameplayValue(1), type: RuleType.Director); hold.IgnoreScoreFilter = true; hold.Values[0].MinValue = new GameplayValue(0); hold.Values[0].MaxValue = new GameplayValue(10);
-            var (o, p, q) = Game(3, 5f, hold); q.UseDirector = q.UseDDASmoothing = q.UseDirectorSmoothing = true; o.Load(null); o.Run(20f); bool atLimit = p.Values["v"] is 0; p.Values["v"] = 7; o.Run(0.05f);
+            var (o, p, q) = Game(3, 5f, hold); q.UseDirector = q.UseDDASmoothing = q.UseDirectorSmoothing = true; q.DirectorUpdateInterval = 0f; o.Load(null); o.Run(20f); bool atLimit = p.Values["v"] is 0; p.Values["v"] = 7; o.Run(0.05f);
             Check("RULE B9 the Director still holds a variable at its limit: moved by the game, it goes back at once", atLimit && p.Values["v"] is int back && back < 7, $"{atLimit} {p.Values["v"]}");
 
             var w = new World(5, 0.5f, 0f); w.Config.Rules[0].Values[0].MinValue = new GameplayValue(-1f); w.Config.Rules[0].Values[0].MaxValue = new GameplayValue(1f); w.Start().Run(7200f);
