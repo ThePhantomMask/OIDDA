@@ -20,6 +20,9 @@ public class OIDDANetwork : GameModule
         Tags["Network"] = string.Empty;
         options.PublicDependencies.Add("Networking");
 
+        // UTF8Encoding, in OIDDAStandardCodec.
+        options.ScriptingAPI.SystemReferences.Add("System.Text.Encoding.Extensions");
+
         BuildNativeCode = false;
     }
 }
