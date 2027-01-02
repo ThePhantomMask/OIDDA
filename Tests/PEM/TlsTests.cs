@@ -162,11 +162,38 @@ static partial class PemTests
             bool freed = TlsWait(() => s.T.AliveCount == 0, 4, s); using var good = new TlsEnd().Dial(s.T.Port, certs.Own); Check("TLS D4 40 connections that never become protected: 8 are held, and for a second", alive == 8 && refused == 32 && freed && s.Got.Count == 0, $"{alive} {refused}"); Check("TLS D5 ... then a player gets in", TlsWait(() => good.Count(Kind.Connected) == 1, 10, s, good)); foreach (var c in silent) c.Dispose();
         }
         {
-            using var s = new TlsEnd(new() { MaxPerAddress = 3 }).Serve(certs.Own); var many = Enumerable.Range(0, 6).Select(_ => new TlsEnd().Dial(s.T.Port, certs.Own)).ToArray(); var all = many.Append(s).ToArray(); TlsWait(() => many.Count(c => c.Count(Kind.Connected) + c.Count(Kind.Disconnected) == 1) == 6, 10, all);
+            using var s = new TlsEnd(new() { MaxPerAddress = 3 }).Serve(certs.Own); var many = Enumerable.Range(0, 6).Select(_ => new TlsEnd().Dial(s.T.Port, certs.Own)).ToArray(); var all = many.Append(s).ToArray(); TlsWait(() => many.Count(c => c.Count(Kind.Connected) + c.Count(Kind.Disconnected) == 1) == 6 && s.Count(Kind.Connected) >= 3, 10, all);
             Check("TLS D6 at most so many connections from one address", s.Count(Kind.Connected) == 3 && s.Why == "too many connections from one address", $"{s.Count(Kind.Connected)} {s.Why}"); many.First(c => c.Count(Kind.Connected) == 1).Dispose(); TlsWait(() => s.T.AliveCount == 2, 5, s); using var next = new TlsEnd().Dial(s.T.Port, certs.Own); Check("TLS D7 ... one leaves, and there is a place again", TlsWait(() => next.Count(Kind.Connected) == 1, 10, s, next)); foreach (var c in many) c.Dispose();
         }
         {
             using var s = new TlsEnd(new() { MaxConnections = 2 }).Serve(certs.Own); var many = Enumerable.Range(0, 6).Select(_ => new TlsEnd().Dial(s.T.Port, certs.Own)).ToArray(); TlsWait(() => s.Count(Kind.Connected) == 2 && s.Refused == 4, 10, many.Append(s).ToArray()); Check("TLS D8 never more connections than the engine has places", s.Count(Kind.Connected) == 2 && s.Refused == 4, $"{s.Count(Kind.Connected)} {s.Refused}"); foreach (var c in many) c.Dispose();
+        }
+        {
+            // A connection can end at any moment, also while it is being written, read or still becoming protected. It is the system's library that does the rest, and a wrong moment there is not an exception: the process is gone.
+            int ended = 0, left = 0; string wrong = null; var watch = Stopwatch.StartNew();
+            var pairs = Enumerable.Range(0, 6).Select(n => new Thread(() =>
+            {
+                try
+                {
+                    var rnd = new Random(n); using var s = new TlsEnd(new() { MaxPerAddress = 100 }).Serve(certs.Own); var open = new List<(TlsEnd End, double Until, int How)>();
+                    while (watch.Elapsed.TotalSeconds < 6)
+                    {
+                        while (open.Count < 8) open.Add((new TlsEnd().Dial(s.T.Port, certs.Own), watch.Elapsed.TotalMilliseconds + rnd.Next(60), rnd.Next(3)));
+                        s.Pump(); foreach (var e in s.Got) if (e.Kind == Kind.Message) s.T.Send(e.Id, e.Data, false); s.Got.Clear();
+                        foreach (var (end, _, _) in open) { end.Pump(); end.Got.Clear(); for (int i = 0; i < 5; i++) end.T.Send(0, ascii, false); }
+                        for (int i = open.Count - 1; i >= 0; i--)
+                        {
+                            if (watch.Elapsed.TotalMilliseconds < open[i].Until) continue;
+                            if (open[i].How == 0) open[i].End.T.Disconnect(0); // it says goodbye, and then the game stops its network
+                            else if (open[i].How == 1) for (uint id = 1; id < 20000; id++) if (s.T.IsProtected(id)) { s.T.Disconnect(id); break; }
+                            open[i].End.Dispose(); open.RemoveAt(i); Interlocked.Increment(ref ended);
+                        }
+                    }
+                    foreach (var (end, _, _) in open) end.Dispose(); if (!TlsWait(() => s.T.AliveCount == 0, 8, s)) Interlocked.Add(ref left, s.T.AliveCount);
+                }
+                catch (Exception e) { wrong = e.ToString(); }
+            })).ToList(); pairs.ForEach(t => t.Start()); bool all = pairs.All(t => t.Join(30000));
+            Check("TLS D14 hundreds of connections that end at any moment, in three ways, while both sides talk: every one is closed", all && wrong == null && left == 0 && ended > 100, $"{all} {ended} ended, {left} left, {wrong}"); Console.WriteLine($"FACT {ended} connections ended");
         }
         {
             using var s = new TlsEnd().Serve(certs.Own); using var good = new TlsEnd().Dial(s.T.Port, certs.Own); TlsWait(() => s.Count(Kind.Connected) == 1, 10, s, good); uint id = s.Got[0].Id; using var flood = TlsStranger(s.T.Port); long wrote = 0; var one = Enumerable.Repeat(TlsFrame(7), 500).SelectMany(f => f).ToArray();
