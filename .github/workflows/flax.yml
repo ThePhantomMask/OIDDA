@@ -33,22 +33,33 @@ jobs:
         run: |
           mkdir -p packages flax
           for p in Editor Windows Linux; do [ -s packages/$p.zip ] || curl -sSf --retry 3 -o packages/$p.zip "$PACKAGE/$p.zip"; done
-          sha256sum packages/*.zip
+          sha256sum -c <<'E'
+          b64466a9e23413a836330c69160ce312f5353cbb59d50a9315190b437059d264 *packages/Editor.zip
+          2b05f0f8f27ed776312636ba79cabdaaf6dfe0aa855518323ed3151ed0d7471c *packages/Linux.zip
+          01780dd721143092c31d42210835cb7868b38b02ba3b835db0b02ae981138e4c *packages/Windows.zip
+          E
           7z x -y -oflax packages/Editor.zip > /dev/null
           for p in Windows Linux; do 7z x -y -oflax/Source/Platforms/$p packages/$p.zip > /dev/null; done
-          ls flax flax/Source/Platforms/*
+      - name: The .NET of Linux, which Flax looks for among the packs of the SDK
+        run: |
+          root=$(cygpath -u "$DOTNET_ROOT"); dotnet --list-runtimes
+          for v in $(ls "$root/shared/Microsoft.NETCore.App" | grep -E '^1[01]\.[0-9.]+$'); do for k in host runtime; do
+            curl -sSf --retry 3 -o pack.zip "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.$k.linux-x64/$v/microsoft.netcore.app.$k.linux-x64.$v.nupkg"
+            7z x -y "-o$root/packs/Microsoft.NETCore.App.${k^}.linux-x64/$v" pack.zip > /dev/null
+          done; done
+          ls "$root/packs"
       - name: Cook
         run: |
           editor=$(find "$PWD/flax/Binaries/Editor/Win64" -name FlaxEditor.exe | grep -i development | head -1)
           logs() { for l in "$1"/Logs/*.txt; do iconv -f UTF-16 -t UTF-8 "$l"; done | grep -aE "\[(Error|Warning)\]|error CS|cancelled" | sort -u | tail -40; }
-          # The editor ends with 0 also when a build fails: what counts is the game.
-          cook() { timeout 900 "$editor" -project "$(cygpath -w "$PWD/$1")" -headless -null -mute -std "-build=$2" || echo "the editor ended with $?"; [ -n "$(ls "$1/Output/$2" 2>/dev/null)" ]; }
+          # A build that fails can leave half a game: what counts is the exit code, and the file the engine makes near the end.
+          cook() { timeout 900 "$editor" -project "$(cygpath -w "$PWD/$1")" -headless -null -mute -std "-build=$2" || { echo "$1 $2: the editor ended with $?"; return 1; }; [ -s "$1/Output/$2/Content/head" ]; }
           python Tests/Flax/make_project.py games/tls --driver tls --competitive
           python Tests/Flax/make_project.py games/enet --driver enet
           python Tests/Flax/make_project.py games/refused --driver enet --competitive
           for g in tls enet; do for p in Windows Linux; do cook games/$g $p || { logs games/$g; echo "::error::$g was not cooked for $p"; exit 1; }; done; done
           if cook games/refused Windows; then echo "::error::a competitive game with the default driver was cooked"; exit 1; fi
-          logs games/refused | tee refused.txt; grep -q "The game is not built" refused.txt
+          logs games/refused | tee refused.txt; grep -q "The game is not built" refused.txt; [ ! -e games/refused/Output/Windows/Content/head ]
           # As archives: an artifact does not keep which files are programs.
           for p in Windows Linux; do tar -czf games-$p.tar.gz games/{tls,enet}/Output/$p; done; ls -la games-*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -68,7 +79,7 @@ jobs:
           - { os: ubuntu-latest, name: ENet with protection required, game: enet, arguments: server 120 --clear }
           - { os: ubuntu-latest, name: ENet in a competitive game, game: enet, arguments: server --competitive }
           - { os: ubuntu-latest, name: ENet dedicated server, game: enet, arguments: server 300 }
-          - { os: windows-latest, name: TLS dedicated server with 40 ms of delay, game: tls, arguments: server 300 0 40 --tls }
+          - { os: windows-latest, name: 'TLS dedicated server with 40 ms of delay, 3 times', game: tls, arguments: server 300 0 40 --tls, times: 3 }
           - { os: windows-latest, name: ENet in a competitive game, game: enet, arguments: server --competitive }
     name: ${{ matrix.os }}, ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -86,6 +97,6 @@ jobs:
           if [ $system = Linux ]; then chmod +x $out/FlaxGame; program=$out/FlaxGame; ldd $program $out/*.so | grep "not found" || true; else program=$(ls $out/*.exe | head -1); fi
           # The loss of the system itself, on every packet of this computer: TCP has to send them again.
           if [ -n "${{ matrix.network }}" ]; then sudo tc qdisc add dev lo root netem ${{ matrix.network }}; ping -c 5 -i 0.2 127.0.0.1 | tail -2; fi
-          python3 Tests/Flax/play.py "$program" results ${{ matrix.arguments }} || bad=$?
+          for n in $(seq ${{ matrix.times || 1 }}); do python3 Tests/Flax/play.py "$program" results$n ${{ matrix.arguments }} || { bad=$?; break; }; done
           [ -z "${{ matrix.network }}" ] || tc -s qdisc show dev lo
-          [ -z "$bad" ] || { for f in results/out*.txt; do echo "== $f"; tail -60 "$f"; done; exit $bad; }
+          [ -z "$bad" ] || { for f in results$n/log*.txt; do echo "== $f"; grep -aE "RT\]|isconnect|onnecti|\[Error\]|\[Warning\]|NET|rror" "$f" | cut -c1-260 | tail -150; done; exit $bad; }

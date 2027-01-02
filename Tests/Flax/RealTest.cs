@@ -558,7 +558,7 @@ public class RealTest : GamePlugin
             var ms = Probe.RoundTrips.ToList();
             ms.Sort();
             Check("REAL C5 50 reliable RPCs there and back, in order", Probe.Back.SequenceEqual(Enumerable.Range(0, 50)) && ms[0] > 0.5,
-                ms.Count == 0 ? "none" : FormattableString.Invariant($"{ms.Count} back; missing {string.Join(",", Enumerable.Range(0, 50).Except(Probe.Back))}; median {ms[ms.Count / 2]:F0} max {ms[^1]:F0} ms, at {fps:F0} frames per second"));
+                ms.Count == 0 ? "none" : FormattableString.Invariant($"{ms.Count} back; missing {string.Join(",", Enumerable.Range(0, 50).Except(Probe.Back))}; median {ms[ms.Count / 2]:F0} max {ms[^1]:F0} ms, at {fps:F0} frames per second, {NetworkManager.State}"));
             yield return Until("leave", () => Has("leave"));
             NetworkManager.Stop();
             yield return Until("offline", () => NetworkManager.IsOffline);

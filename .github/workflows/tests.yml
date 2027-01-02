@@ -41,6 +41,31 @@ jobs:
           echo "OIDDA_FUZZ_SEED=$OIDDA_FUZZ_SEED"
           dotnet run --project Tests/PEM -c Release --no-build -- --only Fuzz,Integrity,Codec,Profile,Restore,Origin,Tls | grep -vE '^PASS'
 
+  # What depends on the moment shows itself only sometimes: a crash here is a crash of a server. Of one that crashes the report is in the log.
+  tls-again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Tests/PEM -c Release
+      - name: The protected driver, 20 times
+        env:
+          DOTNET_DbgEnableMiniDump: 1
+          DOTNET_DbgMiniDumpType: 1
+          DOTNET_EnableCrashReport: 1
+          DOTNET_DbgMiniDumpName: /tmp/crash.%p
+        run: |
+          one() { dotnet Tests/PEM/bin/Release/net10.0/OIDDA.PemTests.dll --only Tls > tls-$1.txt 2>&1; echo "$1: exit code $?, $(grep -c ^PASS tls-$1.txt) passed"; }; export -f one
+          seq 20 | xargs -P 4 -I{} bash -c 'one {}' | tee all.txt
+          grep -h ^FAIL tls-*.txt || true
+          python3 Tests/Net/crash.py /tmp/crash.*.crashreport.json || true
+          [ "$(grep -c 'exit code 0,' all.txt)" = 20 ] || { for n in $(grep -v 'exit code 0,' all.txt | cut -d: -f1); do echo "== $n"; tail -3 tls-$n.txt; done; exit 1; }
+
   # A server and a client of the same Linux computer, in two networks with a router between them.
   two-networks:
     runs-on: ubuntu-latest

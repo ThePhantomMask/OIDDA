@@ -14,13 +14,21 @@ exe,d,role=os.path.abspath(sys.argv[1]),os.path.abspath(sys.argv[2]),sys.argv[3]
 # Before anything starts, and not shared: a second run at the same time must stop here, or the two would be mixed.
 front=socket.socket(socket.AF_INET,socket.SOCK_STREAM if tls else socket.SOCK_DGRAM); front.bind(('127.0.0.1',7777)); back={}
 home={} if os.name=='nt' else {'XDG_DATA_HOME':d+'/data'}
+def logs(): # the logs of the game of this run: on Linux also what it writes to the console
+    for f,_,names in os.walk(os.path.join(os.environ['LOCALAPPDATA'],'OIDDA Scratch') if os.name=='nt' else d+'/data'):
+        for x in names:
+            if x.startswith('Log_') and os.path.getmtime(os.path.join(f,x))>=t-1: yield os.path.join(f,x)
+def keep(): # next to the results, as plain text
+    for i,x in enumerate(sorted(logs())):
+        b=open(x,'rb').read(); open(f'{d}/log-{i}.txt','wb').write(b.decode('utf-16' if b[:2]==b'\xff\xfe' else 'utf-8','replace').encode())
+    for x in os.listdir(d):
+        if x.startswith('out'): open(f'{d}/log-{x}','wb').write(open(f'{d}/{x}','rb').read())
 if competitive:
     os.makedirs(d); t=time.time(); p=subprocess.Popen([exe,'-headless','-null','-mute','-std'],env=dict(os.environ,OIDDA_RT_ROLE='server',OIDDA_RT_DIR=d,OIDDA_RT_SCENARIO='competitive',**home),cwd=os.path.dirname(exe),stdout=open(f'{d}/out.txt','wb'),stderr=subprocess.STDOUT)
     try: code=p.wait(60)
     except subprocess.TimeoutExpired: p.kill(); code='none: it did not end, and was stopped'
-    # It must be OIDDA that ended it, and not a crash: the reason is in the log of the game. The exit code does not tell: Flax 1.13 gives 0 whatever is asked.
-    logs=[d+'/out.txt']+[os.path.join(f,x) for f,_,names in os.walk(os.path.join(os.environ['LOCALAPPDATA'],'OIDDA Scratch') if os.name=='nt' else d) for x in names if x.startswith('Log_')]
-    said=any(b'The game ends here' in open(x,'rb').read().replace(b'\0',b'') for x in logs if os.path.getmtime(x)>=t-1)
+    # It must be OIDDA that ended it, and not a crash: the reason is in the log of the game. On Windows the exit code does not tell: it is 0, whatever OIDDA asks.
+    keep(); said=any(b'The game ends here' in open(f'{d}/{x}','rb').read() for x in os.listdir(d) if x.startswith('log-'))
     ok=isinstance(code,int) and said and not os.path.exists(d+'/up')
     print('PASS' if ok else 'FAIL',f'a competitive game with the default driver ends before the network starts :: exit code {code} after {time.time()-t:.1f} s, the reason is {"" if said else "NOT "}in the log, the server {"started" if os.path.exists(d+"/up") else "never started"}'); print('ALL GOOD' if ok else 'something is wrong'); sys.exit(not ok)
 os.makedirs(d) # a new folder: the signals of an earlier run would confuse this one
@@ -108,6 +116,7 @@ finally:
     for n,x in p.items():
         if x.poll() is None: print(f'{n} did not end: stopped'); x.kill()
 print(f'{time.time()-t:.0f} s; exit codes',{n:x.wait() for n,x in p.items()})
+keep()
 print(f'TCP, delay {delay} ms each way, in pieces' if tls else f'loss {loss:.0%} delay {delay} ms each way; datagrams',st,'credential readable in them as:',sorted(seen) or 'not found')
 if tls: print('connections',len(first),'; first bytes of each:',sorted(set(first)))
 if clear: print('credential readable before it was meant to be:',early or 'never')

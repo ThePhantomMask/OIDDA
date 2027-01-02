@@ -15,7 +15,7 @@ Flax builds only the modules under `Source`, so none of this is part of a game t
 It runs by itself in the cloud at each push that changes the sources (`.github/workflows/flax.yml`): cooked on Windows for Windows and for Linux, and played on both. By hand, with Flax 1.13 and Python:
 
 1. `python make_project.py <new folder> --driver enet` makes the project from this repository: the plugin, the game, its settings and its scene. Nothing else is needed.
-2. Cook it: `FlaxEditor.exe -project <folder> -headless -null -mute -std -build=Windows` (or `-build=Linux`, also from Windows, with the Linux package of Flax). **The editor ends with the exit code 0 also when the build fails**: look for the game in `Output`, and for the errors in `Logs`.
+2. Cook it: `FlaxEditor.exe -project <folder> -headless -null -mute -std -build=Windows` (or `-build=Linux`, also from Windows, with the Linux package of Flax). The editor ends with the exit code 1 if the build fails, and can leave half a game in `Output`; the errors are in `Logs`. To cook for Linux on Windows it also looks for the .NET of Linux among the packs of the SDK: `flax.yml` shows where to put it.
 3. `python play.py "<the program of the game>" <new folder> server`, then the same with `host 420 0.10 50` in place of `server`, for a host with 10% of the packets lost and 50 ms of delay each way.
 
 In the scene a rule changes `EnemyDamage`, which is among the allowed metrics on purpose, and `aim` has `Require Verification`.

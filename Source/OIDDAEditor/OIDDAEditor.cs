@@ -63,7 +63,6 @@ public class OIDDAEditor : EditorPlugin
         if (problem == null) return;
 
         Debug.LogError($"[OIDDA] The game is not built. {problem}.");
-        // The editor still ends with the exit code 0, as for any build that fails: a build server must look for the game, or for this error.
         GameCooker.Cancel();
     }
 

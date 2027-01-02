@@ -535,8 +535,8 @@ It is **off by default**, because the default driver could never pass: with that
 
 | When | With the default driver, or with no driver in the Network Settings |
 |---|---|
-| The game is cooked | It is not: the error "The game is not built", and no files. The editor ends with the exit code 0, as for any build that fails, so a build server must look for the game or for the error. |
-| A built game starts | It writes the error "The game ends here" and closes before the network can start. The exit code is 0 (Flax 1.13 does not pass on the one it is given): a program that looks after the server must read the log, or see that it closed. |
+| The game is cooked | It is not: the error "The game is not built", and no game. The editor ends with the exit code 1, so a build server notices. |
+| A built game starts | It writes the error "The game ends here" and closes before the network can start. On Windows the exit code is 0 (Flax 1.13 does not pass on the one OIDDA gives): a program that looks after the server must read the log, or see that it closed. |
 | Play mode of the editor | An error, and the network is stopped as soon as it starts. |
 | The code changes the driver later | The driver is looked at again each time the network starts, and the network is stopped. |
 

@@ -23,7 +23,7 @@ internal static class OIDDACompetitive
         if (problem == null) return;
 
         Debug.LogError($"[OIDDA Network] {problem}. {(Engine.IsEditor ? "The network will not start" : "The game ends here")}.");
-        // Flax 1.13 ends with the exit code 0 all the same: the reason is in the log.
+        // On Windows Flax 1.13 ends with the exit code 0 all the same: the reason is in the log.
         if (!Engine.IsEditor) Engine.RequestExit(1);
     }
 
