@@ -113,6 +113,14 @@ public class OIDDAConfig
     [Tooltip("A segment still open after this many seconds of game is closed and not kept: the game probably forgot to end an attempt. Set it over your longest fight. 0: never.")]
     public float SegmentMaxSeconds = 600f;
 
+    /// <summary>
+    /// The history counts less while the losses of the fight are far from those of the past ones, as when the player suddenly gets better or worse.
+    /// It needs <see cref="UseSegmentHistory"/>. Off by default: nothing changes without it.
+    /// </summary>
+    [EditorDisplay("Forecast")]
+    [Tooltip("The history counts less while what is lost in the fight is far from what was lost in the past ones: the player has changed. It needs UseSegmentHistory. Off by default.")]
+    public bool UseAdaptiveSegmentHistory = false;
+
     private bool hasDirectorSpeed => UseDirectorSmoothing && OverrideDirectorSmoothing;
 
     /// <summary> The smoothing speed the Director uses: its own with the override, otherwise the common one. </summary>

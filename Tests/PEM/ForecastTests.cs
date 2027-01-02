@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using FlaxEngine;
 using OIDDA;
 using OIDDA.Data;
@@ -129,10 +130,16 @@ static partial class PemTests
             Check("FORECAST C1 the settings of a forecast count for a rule that reads it, and only for it", new[] { Print(_ => { }), Print(With(10f)), Print(With(20f)) }.Distinct().Count() == 3 && Print(_ => { }, false) == Print(With(10f), false));
             Action<OIDDAConfig> Segments(bool on, int size) => c => { With(10f)(c); c.UseSegmentHistory = on; c.SegmentHistorySize = size; };
             Check("SEGMENT D1 the history counts for the saved learning only when it is on", Print(Segments(false, 5)) == Print(With(10f)) && new[] { Print(With(10f)), Print(Segments(true, 5)), Print(Segments(true, 10)) }.Distinct().Count() == 3);
+            Action<OIDDAConfig> Adaptive(bool history, bool on) => c => { Segments(history, 10)(c); c.UseAdaptiveSegmentHistory = on; };
+            Check("ADAPTIVE D1 the adaptive history counts for the saved learning only when it is on, with the history", Print(Adaptive(true, true)) != Print(Segments(true, 10)) && Print(Adaptive(true, false)) == Print(Segments(true, 10)) &&
+                Print(Adaptive(false, true)) == Print(With(10f)) && Print(Adaptive(true, true), false) == Print(_ => { }, false));
+            // Written by the code before the adaptive history.
+            Check("ADAPTIVE D2 off: the saves made before still match", Print(Segments(true, 10)) == "f9fbc3b01ae8e94f" && Print(With(10f)) == "b904673b97dd6f1c", Print(Segments(true, 10)) + " " + Print(With(10f)));
             Check("COMBAT C1 the hold counts when it is on", Print(_ => { }, false, new DirectorManager()) != Print(_ => { }, false, new DirectorManager { CombatHoldSeconds = 3f }));
         }
 
         SegmentTests();
+        AdaptiveTests();
         SegmentSimulation();
     }
 
@@ -277,8 +284,94 @@ static partial class PemTests
         }
     }
 
+    // The adaptive history (OIDDAConfig.UseAdaptiveSegmentHistory): it counts less while the fight is not like the past ones.
+    static void AdaptiveTests()
+    {
+        // One value of the loss for each second; what is found keeps the level where it is.
+        void Lose(ShortfallEstimator e, float level, params float[] losses) { foreach (var l in losses) { e.Update(level + l, 0f); e.Update(level, 1f); } }
+        float[] Every(int period, float loss, int seconds) => Enumerable.Range(0, seconds).Select(i => i % period == 0 ? loss : 0f).ToArray();
+        void Fight(ShortfallEstimator e, float level, params float[] losses) { e.Update(level, 0f); e.BeginSegment(); Lose(e, level, losses); e.EndSegment(level); }
+        // Without [0] and with [1] the adaptive history, after the same three fights.
+        ShortfallEstimator[] After(float level, float[] past)
+        {
+            var e = new[] { false, true }.Select(on => new ShortfallEstimator(0f, 10f, 20f, 10f, new PlaySegmentHistory(10, 10f), 10f, on)).ToArray();
+            foreach (var x in e) { for (int i = 0; i < 3; i++) Fight(x, level, past); x.BeginSegment(); }
+            return e;
+        }
+        void Both(ShortfallEstimator[] e, float level, params float[] losses) { foreach (var x in e) Lose(x, level, losses); }
+        bool Same(ShortfallEstimator[] e) => Math.Abs(e[0].Risk - e[1].Risk) < 1e-5f;
+        string Risks(ShortfallEstimator[] e) => $"{e[0].Risk} {e[1].Risk}";
+
+        // Hits of 8, one second out of two: 4 lost each second.
+        var half = Every(2, 8f, 30);
+        var start = After(30f, half);
+        Check("ADAPTIVE A1 at the start of a fight nothing was seen yet: the same risk, to the last bit", start[0].Risk == start[1].Risk && start[1].Risk > 0.5f, Risks(start));
+
+        var alike = After(30f, half); bool same = true; foreach (var l in half) { Both(alike, 30f, l); same &= Same(alike); }
+        foreach (var x in alike) x.EndSegment(30f); foreach (var l in new float[60]) { Both(alike, 30f, l); same &= Same(alike); }
+        Check("ADAPTIVE A2 a fight like the past ones, and the calm after it: the same forecast as with the plain history", same, Risks(alike));
+
+        var better = After(30f, half); Both(better, 30f, new float[5]);
+        Check("ADAPTIVE A3 seconds without losses are enough to recognise a player who got better", better[1].Risk < 0.6f * better[0].Risk && better[0].Risk > 0.3f, Risks(better));
+        var worse = After(60f, Every(10, 8f, 30)); Both(worse, 60f, 8f, 8f, 8f, 8f, 8f);
+        Check("ADAPTIVE A4 a player who got worse is recognised too", worse[1].Risk > worse[0].Risk + 0.1f, Risks(worse));
+
+        // A single blow, among seconds without losses or among the usual ones, in the first second or later.
+        bool kept = true; var text = "";
+        foreach (var past in new[] { Every(15, 40f, 30), half, Every(1, 2f, 30), new float[30] })
+            for (int when = 0; when < 5; when++)
+            {
+                var blow = After(50f, past); for (int s = 0; s < 5; s++) { Both(blow, 50f, s == when ? 45f : past[1]); if (s >= when && !Same(blow)) { kept = false; text += $"{when}/{s}: {Risks(blow)}; "; } }
+            }
+        Check("ADAPTIVE A5 a single heavy blow never counts against the history", kept, text);
+
+        var back = After(30f, half); Both(back, 30f, new float[5]); float gap = back[0].Risk - back[1].Risk; Both(back, 30f, 8f, 8f, 8f, 8f);
+        Check("ADAPTIVE A6 the quiet start was chance: the history counts again", gap > 0.1f && Same(back), $"{gap} {Risks(back)}");
+
+        // The fight ends after one second: the comparison would only start later, in the calm.
+        bool calm = true; foreach (var close in new Action<ShortfallEstimator>[] { x => x.EndSegment(30f), x => x.DiscardSegment(), x => x.ClearSegments() })
+        { var e = After(30f, half); Both(e, 30f, 0f); foreach (var x in e) close(x); for (int i = 0; i < 30; i++) { Both(e, 30f, 0f); calm &= Same(e); } }
+        Check("ADAPTIVE A7 once the fight is closed the calm does not count against the history", calm);
+
+        // The first segment has no history, and without segments the option does nothing.
+        var plain = new ShortfallEstimator(0f, 10f, 20f, 10f); var first = new ShortfallEstimator(0f, 10f, 20f, 10f, new PlaySegmentHistory(10, 10f), 10f, true); var none = new ShortfallEstimator(0f, 10f, 20f, 10f, null, 10f, true);
+        var random = new Random(3); float health = 100f; bool equal = true; foreach (var x in new[] { plain, first, none }) x.BeginSegment();
+        for (int i = 0; i < 3000; i++)
+        {
+            health = random.NextDouble() < 0.1 ? 100f : health - (float)random.NextDouble(); float dt = (float)random.NextDouble() * 0.2f;
+            foreach (var x in new[] { plain, first, none }) x.Update(health, dt); equal &= plain.Risk == first.Risk && plain.Risk == none.Risk;
+        }
+        Check("ADAPTIVE A8 no history yet, or no segments: the same forecast as without, to the last bit", equal);
+
+        bool inRange = true;
+        foreach (var prior in new[] { float.NaN, 0f, 10f, 1000f, float.PositiveInfinity })
+            foreach (var past in new[] { new float[30], Every(1, 5f, 30), half })
+            {
+                var e = new ShortfallEstimator(0f, 10f, 20f, 10f, new PlaySegmentHistory(10, 10f), prior, true); Fight(e, 30f, past); e.BeginSegment();
+                for (int i = 0; i < 200; i++) { Lose(e, 30f, random.Next(3) == 0 ? 20f : 0f); inRange &= e.Risk is >= 0f and <= 1f; }
+            }
+        Check("ADAPTIVE A9 past losses all equal or none, settings out of range: never a number out of 0-1", inRange);
+
+        var memory = After(30f, half)[1]; float sum = memory.Risk; long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int n = 0; n < 20; n++) { memory.BeginSegment(); for (int i = 0; i < 300; i++) { memory.Update(40f + i % 2, 0.05f); sum += memory.Risk; } memory.EndSegment(40f); }
+        long used = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check("ADAPTIVE A10 no allocations, in a frame or for a segment", used == 0 && sum > 0f, $"{used}");
+
+        // In the game: a fight that takes 5 a second, kept at 40, then one in which nothing is lost.
+        float[] Game2(bool segments, bool adaptive)
+        {
+            var (x, g, c) = Game(100f, 2f); g.Values["health"] = 40f; c.UseForecast = true; c.UseSegmentHistory = segments; c.UseAdaptiveSegmentHistory = adaptive; c.Forecasts.Add(new ResourceForecast { VariableName = "health" }); x.Load(null);
+            var seen = new List<float>();
+            void Live(float seconds, bool fight) { for (float t = 0f; t < seconds; t += 0.2f) { g.Values["health"] = fight ? 41f : 40f; x.Run(0.1f); g.Values["health"] = 40f; x.Run(0.1f); ORS.Instance.TryGetShortfallRisk("health", out var r); seen.Add(r); } }
+            ORS.Instance.BeginAttempt("a"); Live(15f, true); ORS.Instance.EndAttempt("a", true); Live(30f, false); ORS.Instance.BeginAttempt("a"); Live(5f, false); return seen.ToArray();
+        }
+        var history = Game2(true, false); var adapted = Game2(true, true);
+        Check("ADAPTIVE B1 off by default; in the game it lowers the risk of a player who stops losing", !new OIDDAConfig().UseAdaptiveSegmentHistory && history[^1] > 0.1f && adapted[^1] < 0.5f * history[^1], $"{history[^1]} {adapted[^1]}");
+        Check("ADAPTIVE B2 without UseSegmentHistory it does nothing", Game2(false, false).SequenceEqual(Game2(false, true)));
+    }
+
     // Hits at random: in each second of a fight, with probability "chance", the player loses "hit". The real risk is then known exactly (binomial distribution),
-    // and the forecasts with and without the history are compared with it. The table is in Docs/Forecast.md.
+    // and the forecasts without the history, with it and with the adaptive one are compared with it. The table is in Docs/Forecast.md.
     static void SegmentSimulation()
     {
         const int games = 1500, fights = 12, length = 30;
@@ -291,19 +384,19 @@ static partial class PemTests
             return Math.Clamp(1 - none, 0, 1);
         }
 
-        // Mean distance from the real risk, and Brier score against what then happened, without [0] and with [1] the history, in the fights from "from" to "to" (the first is 0).
+        // Mean distance from the real risk, and Brier score against what then happened, without the history [0], with it [1] and with the adaptive one [2], in the fights from "from" to "to" (the first is 0).
         (double[,] error, double[,] brier) Compare(Func<int, double> chance, float hit, int calm, int from, int to, int seed = 5, float prior = 10f)
         {
-            var error = new double[2, at.Length]; var brier = new double[2, at.Length]; var random = new Random(seed); int n = 0; var hits = new bool[length];
+            var error = new double[3, at.Length]; var brier = new double[3, at.Length]; var random = new Random(seed); int n = 0; var hits = new bool[length];
             for (int g = 0; g < games; g++)
             {
-                var e = new[] { new ShortfallEstimator(0f, 10f, 20f, 10f), new ShortfallEstimator(0f, 10f, 20f, 10f, new PlaySegmentHistory(10, 10f), prior) };
+                var e = new[] { new ShortfallEstimator(0f, 10f, 20f, 10f), new ShortfallEstimator(0f, 10f, 20f, 10f, new PlaySegmentHistory(10, 10f), prior), new ShortfallEstimator(0f, 10f, 20f, 10f, new PlaySegmentHistory(10, 10f), prior, true) };
                 for (int f = 0; f <= to; f++)
                 {
                     float left = 5f + 85f * (float)random.NextDouble(); double p = chance(f);
                     foreach (var x in e) for (int s = 0; s < calm + (f == 0 ? 10 : 0); s++) { x.Update(left, 0.5f); x.Update(left, 0.5f); }
                     for (int s = 0; s < length; s++) hits[s] = random.NextDouble() < p;
-                    for (int k = 0; k < 2; k++)
+                    for (int k = 0; k < 3; k++)
                     {
                         // What is found keeps the level where it is.
                         e[k].Update(left, 0f); e[k].BeginSegment();
@@ -322,33 +415,53 @@ static partial class PemTests
                     if (f >= from) n++;
                 }
             }
-            for (int k = 0; k < 2; k++) for (int j = 0; j < at.Length; j++) { error[k, j] /= n; brier[k, j] /= n; }
+            for (int k = 0; k < 3; k++) for (int j = 0; j < at.Length; j++) { error[k, j] /= n; brier[k, j] /= n; }
             return (error, brier);
         }
 
-        double[,] Row(string name, Func<int, double> chance, float hit, int calm = 30, int from = 1, int to = fights - 1)
+        // The second seed was not looked at while the constants were chosen.
+        int[] seeds = { 5, 2027 };
+        var cases = new (string name, Func<int, double> chance, float hit, int calm, int from, int to)[]
         {
-            var (error, brier) = Compare(chance, hit, calm, from, to);
-            string Line(double[,] v) => string.Join(" | ", at.Select((_, j) => FormattableString.Invariant($"{v[0, j]:F3} > {v[1, j]:F3}")));
-            Console.WriteLine($"     SIM {name} | error | {Line(error)}"); Console.WriteLine($"     SIM {name} | Brier | {Line(brier)}");
-            return error;
+            ("the same player", _ => 0.35, 8f, 30, 1, fights - 1),
+            ("gets better slowly", f => 0.5 - 0.3 * f / (fights - 1), 8f, 30, 1, fights - 1),
+            ("suddenly much better, next 3 fights", f => f < 6 ? 0.5 : 0.1, 8f, 30, 6, 8),
+            ("suddenly much worse, next 3 fights", f => f < 6 ? 0.1 : 0.5, 8f, 30, 6, 8),
+            ("easy and hard in turn", f => f % 2 == 0 ? 0.1 : 0.5, 8f, 30, 1, fights - 1),
+            ("  only the easy ones", f => f % 2 == 0 ? 0.1 : 0.5, 8f, 30, 10, 10),
+            ("  only the hard ones", f => f % 2 == 0 ? 0.1 : 0.5, 8f, 30, 11, 11),
+            ("rare, heavy hits", _ => 0.05, 40f, 30, 1, fights - 1),
+            ("the same player, no rest between fights", _ => 0.35, 8f, 0, 1, fights - 1)
+        };
+
+        // Each case has its own random numbers, so they can run side by side. Half of the processors, to leave some to the rest of the computer.
+        var results = new (double[,] error, double[,] brier)[seeds.Length, cases.Length];
+        Parallel.For(0, seeds.Length * cases.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i =>
+        {
+            var c = cases[i % cases.Length]; results[i / cases.Length, i % cases.Length] = Compare(c.chance, c.hit, c.calm, c.from, c.to, seeds[i / cases.Length]);
+        });
+
+        Console.WriteLine($"     SIM without > with the history > with the adaptive one, at seconds {string.Join(", ", at)} of the fight");
+        string Line(double[,] v) => string.Join(" | ", at.Select((_, j) => FormattableString.Invariant($"{v[0, j]:F3} > {v[1, j]:F3} > {v[2, j]:F3}")));
+        for (int s = 0; s < seeds.Length; s++)
+            for (int c = 0; c < cases.Length; c++)
+            {
+                Console.WriteLine($"     SIM seed {seeds[s]} {cases[c].name} | error | {Line(results[s, c].error)}"); Console.WriteLine($"     SIM seed {seeds[s]} {cases[c].name} | Brier | {Line(results[s, c].brier)}");
+            }
+
+        for (int s = 0; s < seeds.Length; s++)
+        {
+            var steady = results[s, 0].error; var easier = results[s, 2].error;
+            Check($"SEGMENT E1 simulation: with the same player the history lowers the error in the first 10 seconds (seed {seeds[s]})", Enumerable.Range(0, 5).All(j => steady[1, j] < steady[0, j]) && steady[1, 0] < 0.5 * steady[0, 0]);
+            // Known, and written in the documentation: this must not be hidden if the method changes.
+            Check($"SEGMENT E2 simulation: after a sudden improvement the history makes the start of the fight worse (seed {seeds[s]})", easier[1, 0] > easier[0, 0]);
+            // At 3, 5 and 10 seconds.
+            Check($"ADAPTIVE E1 simulation: after a sudden improvement the adaptive history lowers the error at 3, 5 and 10 seconds (seed {seeds[s]})", new[] { 2, 3, 4 }.All(j => easier[2, j] < easier[1, j]),
+                FormattableString.Invariant($"{easier[2, 2] - easier[1, 2]:F4} {easier[2, 3] - easier[1, 3]:F4} {easier[2, 4] - easier[1, 4]:F4}"));
+            Check($"ADAPTIVE E2 simulation: at the start of a fight it changes nothing (seed {seeds[s]})", Enumerable.Range(0, cases.Length).All(c => results[s, c].error[2, 0] == results[s, c].error[1, 0]));
+            double most = at.Select((_, j) => steady[2, j] - steady[1, j]).Max();
+            Check($"ADAPTIVE E3 simulation: with the same player the error grows by 0.01 at most (seed {seeds[s]})", most <= 0.01, FormattableString.Invariant($"{most:F4}"));
         }
-
-        Console.WriteLine($"     SIM without > with the history, at seconds {string.Join(", ", at)} of the fight");
-        var steady = Row("the same player", _ => 0.35, 8f);
-        var better = Row("gets better slowly", f => 0.5 - 0.3 * f / (fights - 1), 8f);
-        var easier = Row("suddenly much better, next 3 fights", f => f < 6 ? 0.5 : 0.1, 8f, 30, 6, 8);
-        var harder = Row("suddenly much worse, next 3 fights", f => f < 6 ? 0.1 : 0.5, 8f, 30, 6, 8);
-        var mixed = Row("easy and hard in turn", f => f % 2 == 0 ? 0.1 : 0.5, 8f);
-        var easy = Row("  only the easy ones", f => f % 2 == 0 ? 0.1 : 0.5, 8f, 30, 10, 10);
-        var hard = Row("  only the hard ones", f => f % 2 == 0 ? 0.1 : 0.5, 8f, 30, 11, 11);
-        var rare = Row("rare, heavy hits", _ => 0.05, 40f);
-        var close = Row("the same player, no rest between fights", _ => 0.35, 8f, 0);
-
-        bool Better(double[,] e, int last) => Enumerable.Range(0, last).All(j => e[1, j] < e[0, j]);
-        Check("SEGMENT E1 simulation: with the same player the history lowers the error in the first 10 seconds", Better(steady, 5) && steady[1, 0] < 0.5 * steady[0, 0]);
-        // Known, and written in the documentation: this must not be hidden if the method changes.
-        Check("SEGMENT E2 simulation: after a sudden improvement the history makes the start of the fight worse", easier[1, 0] > easier[0, 0]);
     }
 }
 #endif
