@@ -194,6 +194,13 @@ static partial class PemTests
             bool both = TlsWait(() => s.Count(Kind.Disconnected) == 1 && c.Count(Kind.Disconnected) == 1, 5, s, c); Check("TLS E2 sent away: both sides know, what was on its way arrives, what was sent in the same moment does not", both && c.Messages().Select(m => m[0]).SequenceEqual(new byte[] { 1 }) && !s.T.IsProtected(id), $"{both} {c.Messages().Count()}");
         }
         {
+            // A socket that closes while it is being read is reset, and Windows then forgets what the other side had not read yet. This client is slow to read, and still writing.
+            using var s = new TlsEnd().Serve(certs.Own); using var slow = TlsStranger(s.T.Port); slow.Write(TlsFrame(7)); TlsWait(() => s.Messages().Count() == 1, 10, s); uint id = s.Got[0].Id; s.T.Send(id, new byte[] { 1 }, false); s.T.Flush(); s.T.Disconnect(id);
+            string got; try { for (int i = 0; i < 6; i++) { Thread.Sleep(50); slow.Write(TlsFrame(8)); } var frame = new byte[3]; slow.ReadExactly(frame); got = Convert.ToHexString(frame) + " then " + slow.Read(new byte[10]); } catch (System.IO.IOException e) { got = e.GetType().Name; }
+            s.Pump(); Check("TLS E4 sent away while it is slow to read and still writes: it gets what was on its way, and what it writes is forgotten", got == "010001 then 0" && s.Messages().Count() == 1, $"{got}, {s.Messages().Count()}");
+            Check("TLS E5 ... and if it never closes, the server does", s.T.AliveCount == 1 && TlsWait(() => s.T.AliveCount == 0, 5, s), $"{s.T.AliveCount}");
+        }
+        {
             bool mapped = OIDDATlsTransport.KeyOf(IPAddress.Parse("::ffff:203.0.113.9")) == "203.0.113.9" && OIDDATlsTransport.KeyOf(IPAddress.Parse("203.0.113.9")) == "203.0.113.9"; string a = OIDDATlsTransport.KeyOf(IPAddress.Parse("2001:db8:1:2::1")), b = OIDDATlsTransport.KeyOf(IPAddress.Parse("2001:db8:1:2:ffff::9")), d = OIDDATlsTransport.KeyOf(IPAddress.Parse("2001:db8:1:3::1")); Check("TLS E3 one address: an IPv4 one however it is written, and the whole /64 of an IPv6 one", mapped && a == b && a != d, $"{a} {b} {d}");
         }
         TlsDriverTests(certs);

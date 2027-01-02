@@ -294,7 +294,10 @@ public class RealTest : GamePlugin
         uint ghost = bob;
         var client = NetworkManager.GetClient(bob);
         NetworkManager.Peer.Disconnect(client.Connection);
-        yield return Until("bob knows", () => Has("c2-kicked"), 30f);
+        // The default driver says it once, and a packet can be lost: then the client only notices that nothing comes any more, after about 30 seconds.
+        float sentAway = Time.UnscaledGameTime;
+        yield return Until("bob knows", () => Has("c2-kicked"), 60f);
+        Write($"FACT the client knew that it was sent away after {Time.UnscaledGameTime - sentAway:F1} s");
         yield return Seconds(3f);
         bool there = NetworkManager.Clients.Any(c => c.ClientId == ghost);
         Write($"FACT after NetworkManager.Peer.Disconnect the client is offline, and 3 seconds later the server still has it in NetworkManager.Clients: {there}{(there ? $" (state {client.State})" : "")}");

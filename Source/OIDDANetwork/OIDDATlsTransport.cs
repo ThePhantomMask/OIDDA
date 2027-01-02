@@ -375,6 +375,7 @@ internal sealed class OIDDATlsTransport : IDisposable
             bool full;
             lock (_gate)
             {
+                if (c.Closing) continue; // read, and forgotten, until the other side closes
                 if (c.Ended) return;
                 c.Spoke = true;
                 c.In.Enqueue(data);
@@ -428,8 +429,10 @@ internal sealed class OIDDATlsTransport : IDisposable
                     }
                     if (last)
                     {
+                        // Not closed here: Read does it when the other side has closed too, or Watch when that takes too long. A socket that closes while it is being read is reset, and the other
+                        // side can lose what it has not read yet.
                         await c.Stream.ShutdownAsync().ConfigureAwait(false);
-                        Dispose(c);
+                        c.Socket.Shutdown(SocketShutdown.Send);
                         return;
                     }
                     if (used == 0) break;
@@ -666,6 +669,11 @@ internal sealed class OIDDATlsTransport : IDisposable
         c.BytesIn = 0;
         c.Closing = true;
         c.Since = Now;
+        if (c.Full)
+        {
+            c.Full = false;
+            c.Room.Release();
+        }
         if (wasReady) Wake(c);
     }
 

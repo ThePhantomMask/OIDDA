@@ -51,7 +51,10 @@ The environment variable `OIDDA_RT_ROLE` chooses the part a process plays. Witho
 | The credential can be read in the packets | **yes**, as UTF-16 | **yes**, as UTF-16 |
 
 The 30.5 seconds are not a slow server: a packet that says goodbye was lost, the engine kept the old connection until its time ran out, and the player waited as `InUse` (see [One player, one connection](../../Docs/NetworkSecurity.md#one-player-one-connection)).
-In an earlier run, with the same losses, the median of the reliable RPC was 367 ms: with lost packets this number changes much from one run to the next.
+In other runs with the same losses the median of the reliable RPC was between 367 and 2067 ms: with lost packets this number changes much from one run to the next.
+
+**A client that is sent away.** In one of these runs the client knew it only after about 31 seconds, and the test, which waited 30, failed. In the next one it knew after 0.4 seconds. This fits with a default driver that says goodbye once, in a packet that can be lost: then the client only notices the
+silence. It was not proved by looking into that packet. The test now waits 60 seconds, and writes how long it took.
 
 ### With the protected driver
 
@@ -61,11 +64,12 @@ The same day and PC, the same five processes, one run of each kind with these so
 |---|---|---|
 | Checks: server, and the four clients | 27, and 13 + 12 + 9 + 13 | 27, and 13 + 12 + 9 + 13 |
 | RPCs and events of the engine on the game thread / elsewhere (server) | 195 / 0 | 199 / 0 |
-| A reliable RPC there and back (50): median / longest | 100 / 100 ms | 100 / 100 ms |
-| A change of group (20): mean / longest | 132 / 187 ms | 123 / 188 ms |
+| A reliable RPC there and back (50): median / longest | 100 / 100 ms | 100 / 133 ms |
+| A change of group (20): mean / longest | 125 / 214 ms | 135 / 195 ms |
+| A client that is sent away: it knows after | 0.4 s | 0.4 s |
 | Four clients reconnect at the same time (6 times): the slowest | 1.0 s | 1.0 s |
 | A client that is killed: noticed after | 0.1 s | 0.1 s |
-| Bytes from the clients / to the clients, the connections included | 45088 / 157233 | 45088 / 163899 |
+| Bytes from the clients / to the clients, the connections included | 45088 / 158243 | 45088 / 165845 |
 | Connections, and how each one starts | 34, all `16 03 01`: a TLS handshake | 34, all `16 03 01` |
 | The credential can be read in the traffic | **not found**, as ASCII or as UTF-16 | **not found** |
 
