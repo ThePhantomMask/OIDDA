@@ -1,0 +1,84 @@
+# The tests that need no engine (Tests/PEM), on Windows and on Linux, and the protected transport over a bad network.
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Tests/PEM -c Release
+      - name: The whole suite
+        run: dotnet run --project Tests/PEM -c Release --no-build -- --parallel 4
+      # Another seed at each run. It is in the log: with it a failure can be repeated.
+      - name: The tests with random damage, with another seed
+        env:
+          OIDDA_FUZZ_SEED: ${{ github.run_number }}
+        run: |
+          echo "OIDDA_FUZZ_SEED=$OIDDA_FUZZ_SEED"
+          dotnet run --project Tests/PEM -c Release --no-build -- --only Fuzz,Integrity,Codec,Profile,Restore,Origin,Tls | grep -vE '^PASS'
+
+  # A server and a client of the same Linux computer, in two networks with a router between them.
+  two-networks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Tests/PEM -c Release
+      - run: sudo apt-get install -y -qq tcpdump iproute2 iptables > /dev/null
+      - run: sudo env "PATH=$PATH" "DOTNET_ROOT=$DOTNET_ROOT" bash Tests/Net/two_networks.sh Tests/PEM/bin/Release/net10.0 results
+
+  # On Windows a program in between delays, stops and cuts. Also the program to try on two computers of one's own.
+  windows-relay:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Tests/PEM -c Release
+      - name: 60 ms of delay, 5 seconds without anything, and two cuts
+        run: |
+          tool=Tests/PEM/bin/Release/net10.0/OIDDA.PemTests.exe
+          $tool --net-server 47001 --seconds 65 --pin-file pin.txt > server.txt & s=$!
+          $tool --net-relay 47002 127.0.0.1 47001 --seconds 65 --delay 60 --stall 8:5 --cut 25,40 > relay.txt & r=$!
+          for _ in $(seq 100); do [ -s pin.txt ] && break; sleep 0.2; done
+          bad=0; $tool --net-client 127.0.0.1 47002 "$(cat pin.txt)" --seconds 55 --reconnect-every 12 --cuts 2 || bad=1
+          wait $s || bad=1; wait $r || bad=1; cat server.txt relay.txt; exit $bad
+      - run: dotnet publish Tests/PEM -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o two-computers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: two-computers-win-x64
+          path: two-computers/OIDDA.PemTests.exe
+          retention-days: 14

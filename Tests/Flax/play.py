@@ -1,23 +1,34 @@
 """A server (or a host) and four clients on this PC, each a process of the cooked game, with a program in the middle that counts, loses and delays the packets.
 
-    python play.py <the .exe of the cooked game> <a new folder for the results> server|host [seconds at most] [lost, 0-1] [delay each way, ms] [--tls | --clear]
+    python play.py <the program of the cooked game> <a new folder for the results> server|host [seconds at most] [lost, 0-1] [delay each way, ms] [--tls | --clear | --competitive]
 
---tls: the game was cooked with OIDDA.Network.OIDDATlsDriver in the Network Settings. The program in the middle carries TCP, and neither loses nor delays.
+--tls: the game was cooked with OIDDA.Network.OIDDATlsDriver in the Network Settings. The program in the middle carries TCP: it can delay it, and it does not lose packets (on Linux the system can: see README.md).
+--competitive: the game was cooked with the default driver, and is told when it starts that it is a competitive one: it must end by itself.
 --clear: the short scenario of a default driver where protection is required: a server and one client.
 
-It stops only the processes it started. Windows only: the program in the middle takes 127.0.0.1, and the server is reached at 127.0.0.2.
+The exit code is 0 if every check passed. It stops only the processes it started. For Windows and Linux: the program in the middle takes 127.0.0.1, and the server is reached at 127.0.0.2.
 """
 import os,socket,subprocess,sys,time
-tls,clear='--tls' in sys.argv,'--clear' in sys.argv; sys.argv=[a for a in sys.argv if not a.startswith('--')]; roles=('c1',) if clear else ('c1','c2','c3','c4')
+tls,clear,competitive=('--'+x in sys.argv for x in ('tls','clear','competitive')); sys.argv=[a for a in sys.argv if not a.startswith('--')]; roles=('c1',) if clear else ('c1','c2','c3','c4')
 exe,d,role=os.path.abspath(sys.argv[1]),os.path.abspath(sys.argv[2]),sys.argv[3]; limit=float(sys.argv[4]) if len(sys.argv)>4 else 240
 # Before anything starts, and not shared: a second run at the same time must stop here, or the two would be mixed.
 front=socket.socket(socket.AF_INET,socket.SOCK_STREAM if tls else socket.SOCK_DGRAM); front.bind(('127.0.0.1',7777)); back={}
+home={} if os.name=='nt' else {'XDG_DATA_HOME':d+'/data'}
+if competitive:
+    os.makedirs(d); t=time.time(); p=subprocess.Popen([exe,'-headless','-null','-mute','-std'],env=dict(os.environ,OIDDA_RT_ROLE='server',OIDDA_RT_DIR=d,OIDDA_RT_SCENARIO='competitive',**home),cwd=os.path.dirname(exe),stdout=open(f'{d}/out.txt','wb'),stderr=subprocess.STDOUT)
+    try: code=p.wait(60)
+    except subprocess.TimeoutExpired: p.kill(); code='none: it did not end, and was stopped'
+    # It must be OIDDA that ended it, and not a crash: the reason is in the log of the game. The exit code does not tell: Flax 1.13 gives 0 whatever is asked.
+    logs=[d+'/out.txt']+[os.path.join(f,x) for f,_,names in os.walk(os.path.join(os.environ['LOCALAPPDATA'],'OIDDA Scratch') if os.name=='nt' else d) for x in names if x.startswith('Log_')]
+    said=any(b'The game ends here' in open(x,'rb').read().replace(b'\0',b'') for x in logs if os.path.getmtime(x)>=t-1)
+    ok=isinstance(code,int) and said and not os.path.exists(d+'/up')
+    print('PASS' if ok else 'FAIL',f'a competitive game with the default driver ends before the network starts :: exit code {code} after {time.time()-t:.1f} s, the reason is {"" if said else "NOT "}in the log, the server {"started" if os.path.exists(d+"/up") else "never started"}'); print('ALL GOOD' if ok else 'something is wrong'); sys.exit(not ok)
 os.makedirs(d) # a new folder: the signals of an earlier run would confuse this one
-def go(r): return subprocess.Popen([exe,'-headless','-null','-mute','-std'],env=dict(os.environ,OIDDA_RT_ROLE=r,OIDDA_RT_DIR=d,OIDDA_RT_DRIVER='tls' if tls else 'enet',OIDDA_RT_SCENARIO='clear' if clear else ''),cwd=os.path.dirname(exe),stdout=open(f'{d}/out-{r}.txt','wb'),stderr=subprocess.STDOUT)
+def go(r): return subprocess.Popen([exe,'-headless','-null','-mute','-std'],env=dict(os.environ,OIDDA_RT_ROLE=r,OIDDA_RT_DIR=d,OIDDA_RT_DRIVER='tls' if tls else 'enet',OIDDA_RT_SCENARIO='clear' if clear else '',**home),cwd=os.path.dirname(exe),stdout=open(f'{d}/out-{r}.txt','wb'),stderr=subprocess.STDOUT)
 loss,delay=(float(sys.argv[5]),float(sys.argv[6])) if len(sys.argv)>6 else (0,0)
 t=time.time(); p={role:go(role)}; time.sleep(3)
 # Between the clients (127.0.0.1:7777) and the server (the same port on 127.0.0.2): counts, looks for the credentials, and loses or delays packets.
-import threading,random,heapq,itertools
+import threading,random,heapq,itertools,queue
 lock=threading.Lock(); st=dict(up=0,down=0,upB=0,downB=0,lost=0,big=0); seen=set(); rnd=random.Random(1); q=[]; n=itertools.count(); wake=threading.Condition()
 early=[] # the ticket was there before the scenario wanted it to be
 def look(data):
@@ -56,17 +67,26 @@ def up():
         st['up']+=1; st['upB']+=len(data); send(back[c],data,('127.0.0.2',7777))
 first=[]
 def carry(a,b,way):
-    tail=b''
+    tail=b''; line=queue.Queue(1000)
+    def out():
+        try:
+            while data:=line.get():
+                at,data=data
+                if (w:=at-time.perf_counter())>0: time.sleep(w)
+                b.sendall(data)
+        except OSError: pass
+        for s in (a,b):
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+    sender=threading.Thread(target=out,daemon=True); sender.start()
     try:
         while data:=a.recv(65536):
             if way=='up' and not tail: first.append(data[:3].hex()) # 16 03 0x: a TLS handshake
             look(tail+data); tail=(tail+data)[-32:]
             with lock: st[way]+=1; st[way+'B']+=len(data); st['big']=max(st['big'],len(data))
-            b.sendall(data)
+            line.put((time.perf_counter()+delay/1000,data))
     except OSError: pass
-    for s in (a,b):
-        try: s.shutdown(socket.SHUT_RDWR)
-        except OSError: pass
+    line.put(None)
 def streams():
     front.listen(64)
     while True:
@@ -88,8 +108,13 @@ finally:
     for n,x in p.items():
         if x.poll() is None: print(f'{n} did not end: stopped'); x.kill()
 print(f'{time.time()-t:.0f} s; exit codes',{n:x.wait() for n,x in p.items()})
-print('TCP, in pieces' if tls else f'loss {loss:.0%} delay {delay} ms each way; datagrams',st,'credential readable in them as:',sorted(seen) or 'not found')
+print(f'TCP, delay {delay} ms each way, in pieces' if tls else f'loss {loss:.0%} delay {delay} ms each way; datagrams',st,'credential readable in them as:',sorted(seen) or 'not found')
 if tls: print('connections',len(first),'; first bytes of each:',sorted(set(first)))
 if clear: print('credential readable before it was meant to be:',early or 'never')
+bad=0
 for r in p:
-    f=f'{d}/result-{r}.txt'; print(f'== {r}'); print(open(f,encoding='utf-8').read() if os.path.exists(f) else '(nothing)')
+    f=f'{d}/result-{r}.txt'; text=open(f,encoding='utf-8').read() if os.path.exists(f) else '(nothing)'; print(f'== {r}'); print(text); bad+=text.count('FAIL ')+(' passed, 0 failed' not in text)
+# What was seen in the traffic: with the protected driver every connection is TLS, and the ticket is nowhere.
+if tls and (seen or not first or any(x[:4]!='1603' for x in first)): bad+=1; print('FAIL the traffic is not what it should be')
+if clear and (early or not seen): bad+=1; print('FAIL the ticket was there too early, or was never found')
+print('ALL GOOD' if not bad else f'{bad} things are wrong'); sys.exit(bool(bad))

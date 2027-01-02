@@ -40,6 +40,17 @@ public class Probe : Script
     }
 }
 
+/// <summary> The scenario "competitive": what a game with that setting does when its driver is the default one. The editor does not build such a game, so the setting is turned on here. </summary>
+public class MakeCompetitive : GamePlugin
+{
+    // Every plugin is made before the first one is initialized, and OIDDAPlugin has read the settings before OIDDANetworkPlugin looks at them.
+    public MakeCompetitive()
+    {
+        if (Environment.GetEnvironmentVariable("OIDDA_RT_SCENARIO") == "competitive")
+            PluginManager.PluginLoading += plugin => { if (plugin is OIDDANetworkPlugin) OIDDAPlugin.Instance.Settings.Competitive = true; };
+    }
+}
+
 [PluginLoadOrder(InitializeAfter = typeof(OIDDANetworkPlugin))]
 public class RealTest : GamePlugin
 {

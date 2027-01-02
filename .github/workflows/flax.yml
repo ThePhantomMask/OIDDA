@@ -1,0 +1,91 @@
+# The real engine: the game of Tests/Flax is made and cooked on Windows, for Windows and for Linux (Flax has no editor for Linux to download), and then played on both.
+name: Flax
+on:
+  push:
+    paths: ['Source/**', 'Tests/Flax/**', 'OIDDA.flaxproj', '.github/workflows/flax.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: flax-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PACKAGE: https://vps3.flaxengine.com/store/builds/Package_1_13_07015
+defaults:
+  run:
+    shell: bash
+jobs:
+  cook:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages
+          key: flax-1_13_07015
+      - name: Flax 1.13, with the packages for Windows and Linux
+        run: |
+          mkdir -p packages flax
+          for p in Editor Windows Linux; do [ -s packages/$p.zip ] || curl -sSf --retry 3 -o packages/$p.zip "$PACKAGE/$p.zip"; done
+          sha256sum packages/*.zip
+          7z x -y -oflax packages/Editor.zip > /dev/null
+          for p in Windows Linux; do 7z x -y -oflax/Source/Platforms/$p packages/$p.zip > /dev/null; done
+          ls flax flax/Source/Platforms/*
+      - name: Cook
+        run: |
+          editor=$(find "$PWD/flax/Binaries/Editor/Win64" -name FlaxEditor.exe | grep -i development | head -1)
+          logs() { for l in "$1"/Logs/*.txt; do iconv -f UTF-16 -t UTF-8 "$l"; done | grep -aE "\[(Error|Warning)\]|error CS|cancelled" | sort -u | tail -40; }
+          # The editor ends with 0 also when a build fails: what counts is the game.
+          cook() { timeout 900 "$editor" -project "$(cygpath -w "$PWD/$1")" -headless -null -mute -std "-build=$2" || echo "the editor ended with $?"; [ -n "$(ls "$1/Output/$2" 2>/dev/null)" ]; }
+          python Tests/Flax/make_project.py games/tls --driver tls --competitive
+          python Tests/Flax/make_project.py games/enet --driver enet
+          python Tests/Flax/make_project.py games/refused --driver enet --competitive
+          for g in tls enet; do for p in Windows Linux; do cook games/$g $p || { logs games/$g; echo "::error::$g was not cooked for $p"; exit 1; }; done; done
+          if cook games/refused Windows; then echo "::error::a competitive game with the default driver was cooked"; exit 1; fi
+          logs games/refused | tee refused.txt; grep -q "The game is not built" refused.txt
+          # As archives: an artifact does not keep which files are programs.
+          for p in Windows Linux; do tar -czf games-$p.tar.gz games/{tls,enet}/Output/$p; done; ls -la games-*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: games
+          path: games-*.tar.gz
+          retention-days: 1
+
+  play:
+    needs: cook
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: TLS dedicated server, game: tls, arguments: server 240 --tls }
+          - { os: ubuntu-latest, name: 'TLS host, 2% of the packets lost and late', game: tls, arguments: host 420 --tls, network: delay 15ms 5ms loss 2% }
+          - { os: ubuntu-latest, name: ENet with protection required, game: enet, arguments: server 120 --clear }
+          - { os: ubuntu-latest, name: ENet in a competitive game, game: enet, arguments: server --competitive }
+          - { os: ubuntu-latest, name: ENet dedicated server, game: enet, arguments: server 300 }
+          - { os: windows-latest, name: TLS dedicated server with 40 ms of delay, game: tls, arguments: server 300 0 40 --tls }
+          - { os: windows-latest, name: ENet in a competitive game, game: enet, arguments: server --competitive }
+    name: ${{ matrix.os }}, ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: games
+      - name: Play
+        run: |
+          system=$([ "$RUNNER_OS" = Linux ] && echo Linux || echo Windows); tar -xzf games-$system.tar.gz; out=games/${{ matrix.game }}/Output/$system
+          if [ $system = Linux ]; then chmod +x $out/FlaxGame; program=$out/FlaxGame; ldd $program $out/*.so | grep "not found" || true; else program=$(ls $out/*.exe | head -1); fi
+          # The loss of the system itself, on every packet of this computer: TCP has to send them again.
+          if [ -n "${{ matrix.network }}" ]; then sudo tc qdisc add dev lo root netem ${{ matrix.network }}; ping -c 5 -i 0.2 127.0.0.1 | tail -2; fi
+          python3 Tests/Flax/play.py "$program" results ${{ matrix.arguments }} || bad=$?
+          [ -z "${{ matrix.network }}" ] || tc -s qdisc show dev lo
+          [ -z "$bad" ] || { for f in results/out*.txt; do echo "== $f"; tail -60 "$f"; done; exit $bad; }

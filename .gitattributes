@@ -12,3 +12,5 @@
 *.jpeg filter=lfs diff=lfs merge=lfs -text
 *.hdr filter=lfs diff=lfs merge=lfs -text
 *.fbx filter=lfs diff=lfs merge=lfs -text
+# Run on Linux
+*.sh text eol=lf
