@@ -91,10 +91,70 @@ public abstract class ConditionBase
     }
 
     /// <summary>
-    /// How much the condition is met, from 0 (not at all) to 1 (fully). With every margin at 0 it is 1 when <see cref="IsMet(Dictionary{string, object}, in DifficultyContext)"/>
+    /// How much the condition is met, from 0 (not at all) to 1 (fully): the lowest degree of its clauses with <see cref="RequireAll"/>, otherwise the highest.
+    /// Style clauses are met or not met, never in part. With every margin at 0 it is 1 when <see cref="IsMet(Dictionary{string, object}, in DifficultyContext)"/>
     /// is true and 0 when it is false. It does not read <see cref="OIDDAConfig.UseFuzzyLogic"/>: who calls it does.
     /// </summary>
-    public float Degree(Dictionary<string, object> metrics, in DifficultyContext ctx) => IsMet(metrics, ctx) ? 1f : 0f;
+    public float Degree(Dictionary<string, object> metrics, in DifficultyContext ctx)
+    {
+        if ((Clauses == null || Clauses.Count == 0) && (StyleClauses == null || StyleClauses.Count == 0) &&
+            (ExperienceClauses == null || ExperienceClauses.Count == 0)) return 1f;
+
+        // Once the degree is at its last value, no other clause can change it.
+        float degree = RequireAll ? 1f : 0f, last = 1f - degree;
+
+        if (Clauses != null)
+        {
+            foreach (var clause in Clauses)
+            {
+                if (clause == null) continue;
+                degree = Combine(degree, clause.Degree(metrics));
+                if (degree == last) return degree;
+            }
+        }
+
+        if (StyleClauses != null)
+        {
+            foreach (var clause in StyleClauses)
+            {
+                if (clause == null) continue;
+                degree = Combine(degree, clause.Evaluate(ctx.Profile) ? 1f : 0f);
+                if (degree == last) return degree;
+            }
+        }
+
+        if (ExperienceClauses != null)
+        {
+            foreach (var clause in ExperienceClauses)
+            {
+                if (clause == null) continue;
+                degree = Combine(degree, clause.Degree(ctx.Experience));
+                if (degree == last) return degree;
+            }
+        }
+
+        return degree;
+    }
+
+    float Combine(float a, float b) => RequireAll ? Math.Min(a, b) : Math.Max(a, b);
+}
+
+/// <summary>
+/// The degrees of the clauses with a margin. They take the distance of the value from the one it is compared with, as a double: no difference of two int or float overflows.
+/// </summary>
+static class FuzzyThreshold
+{
+    /// <summary> False when the margin asks for a sharp threshold: 0, negative or not finite. </summary>
+    internal static bool IsFuzzy(float margin) => margin > 0f && float.IsFinite(margin);
+
+    /// <summary> 0 from a margin under the value, 0.5 at the value, 1 from a margin over it. </summary>
+    internal static float Above(double distance, float margin) => (float)Math.Clamp(0.5 + distance / (2.0 * margin), 0.0, 1.0);
+
+    /// <summary> 1 from a margin under the value, 0.5 at the value, 0 from a margin over it. </summary>
+    internal static float Below(double distance, float margin) => Above(-distance, margin);
+
+    /// <summary> 1 at the value, 0 from a margin away from it, on each side. </summary>
+    internal static float Close(double distance, float margin) => (float)Math.Max(0.0, 1.0 - Math.Abs(distance) / margin);
 }
 
 [Serializable]
@@ -108,13 +168,52 @@ public class ConditionClause
 
     /// <summary>
     /// Used only with <see cref="OIDDAConfig.UseFuzzyLogic"/>, and only for numbers (Float, Int). How far from <see cref="CompareValue"/>, on each side, the clause is
-    /// partly met, in the unit of the variable: its degree goes from 0 to 1 across that distance, and is 0.5 at the value. 0: met or not met, as without fuzzy logic.
+    /// partly met, in the unit of the variable: its degree goes from 0 to 1 across that distance, and is 0.5 at the value. With Equal it is 1 at the value and 0 from that
+    /// distance on, with NotEqual the opposite. 0: met or not met, as without fuzzy logic.
     /// </summary>
     [VisibleIf(nameof(isNumeric)), Tooltip("Only with UseFuzzyLogic. Distance from the value, on each side, over which the clause goes from not met to met, in the unit of the variable. 0: a sharp threshold.")]
     public float FuzzyMargin = 0f;
 
-    /// <summary> How much the clause is met, from 0 to 1. With <see cref="FuzzyMargin"/> at 0 it is <see cref="Evaluate"/>. </summary>
-    public float Degree(Dictionary<string, object> metrics) => Evaluate(metrics) ? 1f : 0f;
+    /// <summary>
+    /// How much the clause is met, from 0 to 1. It is <see cref="Evaluate"/>, as 1 or 0, with <see cref="FuzzyMargin"/> at 0 (or negative, or not finite), and for all that
+    /// is not a Float compared with a Float, or an Int with an Int, both finite.
+    /// </summary>
+    public float Degree(Dictionary<string, object> metrics)
+    {
+        bool met = Evaluate(metrics);
+        if (FuzzyThreshold.IsFuzzy(FuzzyMargin) && TryGetDistance(metrics, out double distance))
+        {
+            switch (Operator)
+            {
+                case ComparisonOperator.Greater:
+                case ComparisonOperator.GreaterOrEqual:
+                    return FuzzyThreshold.Above(distance, FuzzyMargin);
+                case ComparisonOperator.Less:
+                case ComparisonOperator.LessOrEqual:
+                    return FuzzyThreshold.Below(distance, FuzzyMargin);
+                // What Evaluate takes as equal is fully equal, however small the margin is.
+                case ComparisonOperator.Equal:
+                    return met ? 1f : FuzzyThreshold.Close(distance, FuzzyMargin);
+                case ComparisonOperator.NotEqual:
+                    return met ? 1f - FuzzyThreshold.Close(distance, FuzzyMargin) : 0f;
+            }
+        }
+
+        return met ? 1f : 0f;
+    }
+
+    // How far the variable is from CompareValue. It reads the type of the variable itself: ConvertObject turns null and the types it does not know into a Float 0.
+    bool TryGetDistance(Dictionary<string, object> metrics, out double distance)
+    {
+        distance = 0.0;
+        if (string.IsNullOrEmpty(MetricName) || !metrics.TryGetValue(MetricName, out var rawValue)) return false;
+
+        if (rawValue is float number && CompareValue.Type == ValueType.Float) distance = (double)number - CompareValue.FloatValue;
+        else if (rawValue is int count && CompareValue.Type == ValueType.Int) distance = (double)count - CompareValue.IntValue;
+        else return false;
+
+        return double.IsFinite(distance);
+    }
 
     public bool Evaluate(Dictionary<string, object> metrics)
     {
@@ -227,24 +326,46 @@ public class ExperienceClause
     [Range(0, 100), Tooltip("Only with UseFuzzyLogic. Points, on each side of Value, over which the clause goes from not met to met. 0: a sharp threshold.")]
     public float FuzzyMargin = 0f;
 
-    /// <summary> How much the clause is met, from 0 to 1. With <see cref="FuzzyMargin"/> at 0 it is <see cref="Evaluate"/>. </summary>
-    internal float Degree(in PlayerExperience experience) => Evaluate(experience) ? 1f : 0f;
-
-    internal bool Evaluate(in PlayerExperience experience)
+    /// <summary>
+    /// How much the clause is met, from 0 to 1. It is <see cref="Evaluate"/>, as 1 or 0, with <see cref="FuzzyMargin"/> at 0 (or negative, or not finite).
+    /// What is not known is 0, whatever the margin.
+    /// </summary>
+    internal float Degree(in PlayerExperience experience)
     {
+        if (!TryGetKnown(experience, out float value)) return 0f;
+
+        double distance = (double)value - Value;
+        if (!FuzzyThreshold.IsFuzzy(FuzzyMargin) || !double.IsFinite(distance)) return IsMetBy(value) ? 1f : 0f;
+
+        return Mode switch
+        {
+            ExperienceClauseMode.AtLeast => FuzzyThreshold.Above(distance, FuzzyMargin),
+            ExperienceClauseMode.AtMost => FuzzyThreshold.Below(distance, FuzzyMargin),
+            _ => 0f
+        };
+    }
+
+    internal bool Evaluate(in PlayerExperience experience) => TryGetKnown(experience, out float value) && IsMetBy(value);
+
+    // The value of the dimension. False while it is not known.
+    bool TryGetKnown(in PlayerExperience experience, out float value)
+    {
+        value = 0f;
         if (!experience.IsActive || Dimension == ExperienceDimension.Overall) return false;
 
         float confidence = experience.GetConfidence(Dimension);
         if (confidence <= 0f || confidence < MinConfidence) return false;
 
-        float value = experience.Get(Dimension);
-        return Mode switch
-        {
-            ExperienceClauseMode.AtLeast => value >= Value,
-            ExperienceClauseMode.AtMost => value <= Value,
-            _ => false
-        };
+        value = experience.Get(Dimension);
+        return true;
     }
+
+    bool IsMetBy(float value) => Mode switch
+    {
+        ExperienceClauseMode.AtLeast => value >= Value,
+        ExperienceClauseMode.AtMost => value <= Value,
+        _ => false
+    };
 }
 
 public abstract class MetricBase
