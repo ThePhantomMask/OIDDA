@@ -56,14 +56,16 @@ A source here says where the *method* comes from. It does not say that the metho
 | Encryption of a state: AES-256-CBC, then HMAC-SHA256, keys from HKDF-SHA256 | Standard algorithms, in the implementation of .NET. Their specifications were not consulted. |
 | Fingerprint of the config | FNV-1a, 64 bits [12]. Not cryptographic. |
 
-## Forecast (`ShortfallEstimator.cs`) and combat hold (`DDEE.CombatHoldSeconds`)
+## Forecast (`ShortfallEstimator.cs`, `PlaySegmentHistory.cs`) and combat hold (`DDEE.CombatHoldSeconds`)
 
 | Formula | Source |
 | --- | --- |
 | Shortfall `= 1 - F(what is left)`, with `F` the normal distribution of the losses over time | Hamlet [16]. It warns that it is best for the near future, and less accurate with few samples. |
 | Mean `n m` and variance `n v` over `n` seconds | The sum of independent losses, the assumption of [16]. |
 | Mean and variance that fade with a half-life, the minimum time observed, 0 for a resource nobody uses | Heuristic. |
-| Play segments: the weight of the past ones, and how long they count in a new one (`K / (K + n)`) | Heuristic. |
+| Play segments: in a new one the past ones count `K / (K + n)`, and what is seen now `n / (n + K)` | Credibility theory, Buhlmann [19]. There `K` comes from the data (the variance inside a risk over the variance between risks); setting it by hand, and using it for the variance too, is ours. |
+| Play segments: mean and variance of each one; putting them together | Welford [5]; Chan, Golub and LeVeque [11], with weights. |
+| Play segments: the weight halved every 3, less weight to the short ones, `K` = 10, 10 segments, 600 seconds before one is closed | Heuristic. |
 | Normal distribution | Abramowitz and Stegun, 26.2.17 [17]. |
 | No decay of the intensity while the enemies engage the player | Left 4 Dead [18]. Ending the hold some seconds after the last report is ours. |
 
@@ -87,3 +89,4 @@ A source here says where the *method* comes from. It does not say that the metho
 16. R. Hunicke, V. Chapman, *AI for Dynamic Difficulty Adjustment in Games*, Northwestern University. [Hamlet.pdf](https://users.cs.northwestern.edu/~hunicke/pubs/Hamlet.pdf). **Read** (the sections on damage, inventory and shortfalls).
 17. M. Abramowitz, I. A. Stegun, *Handbook of Mathematical Functions*, 1964. **Second hand**: the book was not consulted. The result was compared with known values of the distribution.
 18. M. Booth, *The AI Systems of Left 4 Dead*, Valve, 2009. [Slides](https://cdn.fastly.steamstatic.com/apps/valve/2009/ai_systems_of_l4d_mike_booth.pdf). **Read** (the slides on adaptive dramatic pacing).
+19. H. Buhlmann, *Experience rating and credibility*, ASTIN Bulletin 4(3), 199-207, 1967. [Cambridge](https://www.cambridge.org/core/journals/astin-bulletin-journal-of-the-iaa/article/experience-rating-and-credibility/B9A879CE4A73397C653963B474A7F954). **Record only**; the formula is known from other works that describe it.
