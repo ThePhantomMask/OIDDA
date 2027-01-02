@@ -436,4 +436,7 @@ the client received was compared with the server's (all of it but `ShouldSpawnEn
 and their limits, the removal of a client, reconnection, a restart of the network on the host, profiles read back from disk, a change of group and of level,
 and the `Unreliable` channel.
 
-**Not** tried in the engine: two machines (so no delay and no lost packets), more than one client at a time, and a cooked game.
+A cooked game (Windows, Development) was tried as the client of an editor, which was first the host and then a dedicated server: client metrics, the degree of
+each player, reconnection, and the return of the player after the server had started again.
+
+**Not** tried in the engine: two machines (so no delay and no lost packets), more than one client at a time, and a cooked game as the host or the server.
