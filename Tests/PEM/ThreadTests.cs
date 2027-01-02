@@ -60,14 +60,14 @@ static partial class PemTests
         {
             var accounts = new FakeAccounts(); for (int i = 1; i <= 64; i++) accounts.With($"token.{i}", $"profile-{i:D4}"); OIDDAPlayerAuth.Authenticator = accounts;
             using var s = new Server(false); s.Sync.OnDisable(); s.Metrics = new() { new AllowedClientMetric { Name = "v0", Min = 0f, Max = 1e6f } }; s.LoadManager(65); s.LoadSync(); s.Connect(Enumerable.Range(1, 64).Select(i => (uint)i).ToArray()); s.Run(0.2f);
-            int running = 8; Exception failed = null; bool gameFailed = false;
+            int running = 8, frames = 0; Exception failed = null; bool gameFailed = false;
             var threads = Enumerable.Range(0, 8).Select(t => new Thread(() =>
             {
-                try { for (int n = 0; n < 4000; n++) { s.Sync.TakeReport((uint)(1 + (t * 8 + n) % 64), "v0", n); if (n % 500 == 250) s.Sync.TakeIdentify((uint)(1 + t * 8 + n / 500), $"token.{1 + t * 8 + n / 500}"); } }
+                try { for (int n = 0; n < 4000; n++) { if (n == 2000) { int seen = Volatile.Read(ref frames); SpinWait.SpinUntil(() => Volatile.Read(ref frames) > seen + 1, 10000); } /* the game goes on meanwhile, also with one processor */ s.Sync.TakeReport((uint)(1 + (t * 8 + n) % 64), "v0", n); if (n % 500 == 250) s.Sync.TakeIdentify((uint)(1 + t * 8 + n / 500), $"token.{1 + t * 8 + n / 500}"); } }
                 catch (Exception e) { failed = e; } finally { Interlocked.Decrement(ref running); }
             })).ToList();
-            threads.ForEach(t => t.Start()); int frames = 0; try { while (Volatile.Read(ref running) > 0) { Frame(s); frames++; } } catch { gameFailed = true; } threads.ForEach(t => t.Join()); Frame(s);
-            int known = Enumerable.Range(1, 64).Count(i => s.Sync.TryGetProfileId((uint)i, out var id) && id == $"profile-{i:D4}"); Check("THREAD C1 8 threads, 32000 metrics and 64 credentials while the game runs: no exception, and no credential is lost", failed == null && !gameFailed && known == 64 && frames > 0, $"{failed?.Message} {gameFailed} {known}");
+            threads.ForEach(t => t.Start()); try { while (Volatile.Read(ref running) > 0) { Frame(s); Interlocked.Increment(ref frames); } } catch { gameFailed = true; } threads.ForEach(t => t.Join()); Frame(s);
+            int known = Enumerable.Range(1, 64).Count(i => s.Sync.TryGetProfileId((uint)i, out var id) && id == $"profile-{i:D4}"); Check("THREAD C1 8 threads, 32000 metrics and 64 credentials while the game runs: no exception, and no credential is lost", failed == null && !gameFailed && known == 64 && frames > 1, $"{failed?.Message} {gameFailed} {known}, {frames} frames");
         }
 
         // ---- The network changes on another thread.

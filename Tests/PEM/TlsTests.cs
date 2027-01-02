@@ -81,7 +81,7 @@ static partial class PemTests
         {
             var buffer = new byte[65536];
             try { int n; while ((n = await a.ReceiveAsync(buffer)) > 0) { lock (_seen) _seen.AddRange(buffer.Take(n)); if (Spoil && up) buffer[n - 1] ^= 1; await b.SendAsync(buffer.AsMemory(0, n)); } b.Shutdown(SocketShutdown.Send); }
-            catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException) { a.Dispose(); b.Dispose(); } // a reset goes through too: Linux sends one when a socket is closed before all was read
         }
         public bool Has(byte[] what) { lock (_seen) return _seen.ToArray().AsSpan().IndexOf(what) >= 0; }
         public int Bytes { get { lock (_seen) return _seen.Count; } }
@@ -170,7 +170,10 @@ static partial class PemTests
         }
         {
             using var s = new TlsEnd().Serve(certs.Own); using var good = new TlsEnd().Dial(s.T.Port, certs.Own); TlsWait(() => s.Count(Kind.Connected) == 1, 10, s, good); uint id = s.Got[0].Id; using var flood = TlsStranger(s.T.Port); long wrote = 0; var one = Enumerable.Repeat(TlsFrame(7), 500).SelectMany(f => f).ToArray();
-            var writer = Task.Run(() => { try { while (wrote < 200_000_000) { flood.Write(one); wrote += one.Length; } } catch (Exception e) when (e is System.IO.IOException or ObjectDisposedException) { } }); Thread.Sleep(1200); long before = wrote; Thread.Sleep(300); bool held = wrote == before; good.T.Send(0, ascii, false); good.Pump(); Thread.Sleep(100);
+            var writer = Task.Run(() => { try { while (wrote < 200_000_000) { flood.Write(one); wrote += one.Length; } } catch (Exception e) when (e is System.IO.IOException or ObjectDisposedException) { } }); 
+            // It stops when the buffers of the system are full: after how long depends on the computer.
+            bool held = false; for (var t = Stopwatch.StartNew(); !held && t.Elapsed.TotalSeconds < 15;) { long before = Interlocked.Read(ref wrote); Thread.Sleep(1000); held = before > 0 && Interlocked.Read(ref wrote) == before; }
+             good.T.Send(0, ascii, false); good.Pump(); Thread.Sleep(100);
             s.Got.Clear(); s.T.Flush(); var turn = new List<OIDDATlsTransport.Event>(); while (s.T.TryTake(out var e)) turn.Add(e); int mine = turn.FindIndex(e => e.Kind == Kind.Message && e.Id == id); Check("TLS D9 a flood while the game is busy: it is not read any more, so it holds no memory here", held && wrote < 20_000_000, $"{wrote}");
             Check("TLS D10 ... at most 60 of its messages in one turn, and the message of another client is among the first", turn.Count(e => e.Kind == Kind.Message && e.Id != id) == 60 && mine is >= 0 and <= 3, $"{turn.Count} {mine}"); flood.Dispose(); writer.Wait(3000);
         }

@@ -137,7 +137,10 @@ static partial class PemTests
             using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) { r = Join(s, 2); s.Set(2, 5f); s.Run(3f); }
             bool same = File.ReadAllBytes(file).SequenceEqual(before); s.Run(6f);
             Check("PROVIDER E7 a file that another program holds is not replaced, and is read when it is free", r == IdentifyResult.Identified && same && s.Get(2) == 42f, $"{r} {same} {s.Get(2)}");
-            s.Connect(); s.Run(0.3f); Debug.Lines.Clear(); db.DeleteThrows = true; OIDDAProfileStore.Provider = db; using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) OIDDAProfileStore.Delete(Server.Key);
+            s.Connect(); s.Run(0.3f); Debug.Lines.Clear(); db.DeleteThrows = true; OIDDAProfileStore.Provider = db;
+            // Something that cannot be deleted: on Windows a file in use; elsewhere that can be, and a folder with its name cannot.
+            if (OperatingSystem.IsWindows()) { using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) OIDDAProfileStore.Delete(Server.Key); }
+            else { File.Delete(file); Directory.CreateDirectory(file); OIDDAProfileStore.Delete(Server.Key); Directory.Delete(file); }
             Check("PROVIDER E8 what cannot be deleted, in the database or in the file, is an error in the log", db.Deletes == 1 && Errors("deleting a profile") == 1 && Errors("could not be deleted") == 1, string.Join("\n", Debug.Lines)); Silent("PROVIDER E9 ... without the key");
         }
 

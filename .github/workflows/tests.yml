@@ -71,10 +71,10 @@ jobs:
       - name: 60 ms of delay, 5 seconds without anything, and two cuts
         run: |
           tool=Tests/PEM/bin/Release/net10.0/OIDDA.PemTests.exe
-          $tool --net-server 47001 --seconds 65 --pin-file pin.txt > server.txt & s=$!
-          $tool --net-relay 47002 127.0.0.1 47001 --seconds 65 --delay 60 --stall 8:5 --cut 25,40 > relay.txt & r=$!
+          $tool --net-server 21001 --seconds 65 --pin-file pin.txt > server.txt & s=$!
+          $tool --net-relay 21002 127.0.0.1 21001 --seconds 65 --delay 60 --stall 8:5 --cut 25,40 > relay.txt & r=$!
           for _ in $(seq 100); do [ -s pin.txt ] && break; sleep 0.2; done
-          bad=0; $tool --net-client 127.0.0.1 47002 "$(cat pin.txt)" --seconds 55 --reconnect-every 12 --cuts 2 || bad=1
+          bad=0; $tool --net-client 127.0.0.1 21002 "$(cat pin.txt)" --seconds 55 --reconnect-every 12 --cuts 2 || bad=1
           wait $s || bad=1; wait $r || bad=1; cat server.txt relay.txt; exit $bad
       - run: dotnet publish Tests/PEM -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o two-computers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
