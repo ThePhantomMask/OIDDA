@@ -7,29 +7,25 @@ Flax builds only the modules under `Source`, so none of this is part of a game t
 |---|---|
 | `RealTest.cs` | A game plugin: the steps of the server and of each client, an authenticator whose tickets are good for ever (so that only OIDDA can refuse one used twice), and the script `Probe` with two RPCs of its own. |
 | `Game.Build.cs` | The module of the game. It has the `Network` tag: without it the engine generates no RPC for `Probe`. |
+| `make_project.py` | Makes the Flax project of the test, from this repository alone. |
 | `play.py` | Starts the processes, kills one of them when the test asks for it, and sits between the clients and the server to count, lose and delay the packets, and to look for the tickets in them. |
 
 ## How to run it
 
-In a **new, empty project** of Flax 1.13, not in the one of your game:
+It runs by itself in the cloud at each push that changes the sources (`.github/workflows/flax.yml`): cooked on Windows for Windows and for Linux, and played on both. By hand, with Flax 1.13 and Python:
 
-1. Put a copy of this repository in `Plugins/OIDDA`, and refer to it in the `.flaxproj`.
-2. Copy `RealTest.cs` and `Game.Build.cs` into `Source/Game`.
-3. Make a `GameplayGlobals` with `Health` (100) and `EnemyDamage` (a number), both Float, and an `OIDDAConfig` with one metric, `Health`, and one DDA rule that changes `EnemyDamage`. Set both in the OIDDA settings, with **Enable Network** on.
-4. Make a scene with a camera and these scripts, and make it the first scene of the game:
-   * `OIDDAManager`: `Max Players` 16, a group config with its default values;
-   * `OIDDANetworkSync`: `Replicate State To All` on, `Only Own Group` off, `Group Visibility` Own Group, `State Channel` Unreliable, `Save Profiles` on, `Reconnect Grace Seconds` 60, `Allow Client Metrics` on, `Max Metric Violations` 0, and three
-     allowed metrics: `Health` 0-100, `EnemyDamage` 0-100 (wrong on purpose: a rule changes it), `aim` 0-1 with `Require Verification`;
-   * `Probe`.
-5. Network settings: address 127.0.0.1, port 7777. Windows settings: `Run In Background` on.
-6. Cook it for Windows, Development. From a command line: `FlaxEditor.exe -project <folder> -headless -null -mute -std -build=Development`, with the name of the preset only.
-7. `python play.py "<game>.exe" <new folder> server`, then the same with `host 420 0.10 50` in place of `server`, for a host with 10% of the packets lost and 50 ms of delay each way.
+1. `python make_project.py <new folder> --driver enet` makes the project from this repository: the plugin, the game, its settings and its scene. Nothing else is needed.
+2. Cook it: `FlaxEditor.exe -project <folder> -headless -null -mute -std -build=Windows` (or `-build=Linux`, also from Windows, with the Linux package of Flax). **The editor ends with the exit code 0 also when the build fails**: look for the game in `Output`, and for the errors in `Logs`.
+3. `python play.py "<the program of the game>" <new folder> server`, then the same with `host 420 0.10 50` in place of `server`, for a host with 10% of the packets lost and 50 ms of delay each way.
 
-Two more runs are about the [protection of the connection](../../Docs/NetworkSecurity.md#the-transport):
+In the scene a rule changes `EnemyDamage`, which is among the allowed metrics on purpose, and `aim` has `Require Verification`.
 
-* **The protected driver.** Write `OIDDA.Network.OIDDATlsDriver` as `NetworkDriver` in the Network Settings, cook again, and add `--tls` (with `server`, then with `host`). The server makes its certificate when it starts, and gives the clients the fingerprint in a file of the folder: no key is written there.
-  The program in the middle carries TCP, without losses or delays.
+Other runs are about the [protection of the connection](../../Docs/NetworkSecurity.md#the-transport):
+
+* **The protected driver.** Make the project with `--driver tls --competitive`, cook it, and add `--tls` (with `server`, then with `host`). The server makes its certificate when it starts, and gives the clients the fingerprint in a file of the folder: no key is written there.
+  The program in the middle carries TCP: it can delay it (`server 300 0 40 --tls`: 40 ms each way), but not lose packets. On Linux the system can do that, before starting: `sudo tc qdisc add dev lo root netem delay 15ms 5ms loss 2%`.
 * **The default driver, with protection required.** `python play.py "<game>.exe" <new folder> server 120 --clear`: one client, which must not get in, and the ticket, which must not leave until the scenario turns the protection off on purpose. That last part shows that the program in the middle can find it.
+* **A competitive game with the default driver.** The editor must not cook it (`make_project.py ... --driver enet --competitive`). Then `python play.py "<game cooked with enet>" <new folder> server --competitive`: the game is told when it starts that it is a competitive one, and must close before its network starts, with the reason in the log.
 
 Each process writes `result-<name>.txt` in the folder, with a line `PASS` or `FAIL` for each check. About 100 seconds, and 200 with lost packets: 30 are those the engine takes to notice a process that was killed.
 The environment variable `OIDDA_RT_ROLE` chooses the part a process plays. Without it the plugin does nothing.
