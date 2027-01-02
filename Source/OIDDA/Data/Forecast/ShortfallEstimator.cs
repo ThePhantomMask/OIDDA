@@ -19,8 +19,18 @@ internal sealed class ShortfallEstimator
     float _level = float.NaN, _tickTime, _tickLoss;
     int _ticks;
 
-    public ShortfallEstimator(float emptyLevel, float horizonSeconds, float halfLifeSeconds, float minObservedSeconds)
+    // Null: play segments are not used.
+    readonly PlaySegmentHistory _segments;
+    readonly int _priorTicks;
+    bool _hasPrior;
+
+    /// <param name="segments">What was lost in the latest play segments: each new one starts from it. Null: play segments are not used.</param>
+    /// <param name="priorSeconds">How many seconds watched the history is worth at the start of a segment (at least 1).</param>
+    public ShortfallEstimator(float emptyLevel, float horizonSeconds, float halfLifeSeconds, float minObservedSeconds,
+        PlaySegmentHistory segments = null, float priorSeconds = 1f)
     {
+        _segments = segments;
+        _priorTicks = (int)Math.Min(AtLeastOne(priorSeconds) / TickSeconds, 1e6f);
         _emptyLevel = emptyLevel;
         _horizonTicks = AtLeastOne(horizonSeconds) / TickSeconds;
         _minTicks = AtLeastOne(minObservedSeconds) / TickSeconds;
@@ -30,8 +40,8 @@ internal sealed class ShortfallEstimator
     // NaN too.
     static float AtLeastOne(float seconds) => seconds > 1f ? seconds : 1f;
 
-    /// <summary> False until the resource has been watched long enough, and while it has no value. </summary>
-    public bool IsKnown => _ticks >= _minTicks && !float.IsNaN(_level);
+    /// <summary> False until the resource has been watched long enough, now or in the past play segments, and while it has no value. </summary>
+    public bool IsKnown => (_hasPrior || _ticks >= _minTicks) && !float.IsNaN(_level);
 
     /// <summary> Probability (0-1) that the resource runs out within the horizon. 0 while it is not known. </summary>
     public float Risk
@@ -61,8 +71,10 @@ internal sealed class ShortfallEstimator
         }
 
         // The first value, also after a gap, is where the count starts.
-        if (!float.IsNaN(_level) && level < _level) _tickLoss += _level - level;
+        float loss = !float.IsNaN(_level) && level < _level ? _level - level : 0f;
+        _tickLoss += loss;
         _level = level;
+        _segments?.Observe(loss, deltaTime);
 
         _tickTime += deltaTime;
         if (_tickTime < TickSeconds) return;
@@ -82,6 +94,42 @@ internal sealed class ShortfallEstimator
         _mean += weight * delta;
         _variance = (1.0 - weight) * (_variance + weight * delta * delta);
     }
+
+    /// <summary>
+    /// A play segment starts. What was lost in the past ones takes the place of what was seen until now, which was another moment of the game; then the new seconds
+    /// take its place as they come. With too little history (less than the minimum time to watch) the forecast just goes on.
+    /// </summary>
+    public void BeginSegment()
+    {
+        if (_segments == null) return;
+        _segments.Begin();
+
+        _segments.Summarize(out double mean, out double variance, out int seconds);
+        if (seconds < _minTicks) return;
+
+        _mean = mean;
+        _variance = variance;
+        // The credibility of Buhlmann, with K set by hand: Learn gives a new second the weight 1 / _ticks, so after n seconds the history still counts K / (K + n).
+        // Later, when that weight is under the one of the half-life, it fades with the half-life.
+        _ticks = Math.Min(_priorTicks, seconds);
+        _tickTime = _tickLoss = 0f;
+        _hasPrior = true;
+    }
+
+    /// <summary> The play segment ends, and is kept in the history. </summary>
+    /// <param name="level">The resource now: the blow that ends a fight can come after the last <see cref="Update"/>.</param>
+    public void EndSegment(float level)
+    {
+        if (_segments == null) return;
+        Update(level, 0f);
+        _segments.End();
+    }
+
+    /// <summary> The play segment does not count. The forecast goes on. </summary>
+    public void DiscardSegment() => _segments?.Discard();
+
+    /// <summary> Forgets the play segments. The forecast goes on with what it has. </summary>
+    public void ClearSegments() => _segments?.Clear();
 
     /// <summary> Standard normal distribution. Abramowitz and Stegun 26.2.17: the error is under 1e-7. </summary>
     internal static double NormalCdf(double x)

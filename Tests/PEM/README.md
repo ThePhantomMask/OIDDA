@@ -57,7 +57,8 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   configs that are not filled in yet.
 - Custom Directors (`CustomDirectorTests.cs`): each function of `DDEE` replaced alone, the emotions and the play styles replaced or left out, the Director of the manager replaced before and during the game, the fingerprint of the saved learning.
 - Combat hold and forecast (`ForecastTests.cs`): the decay with and without reports, with long intervals, the states during a fight; the forecast against what happens with random losses, gaps in the values,
-  settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint.
+  settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint. The play segments: what is kept and for how long, the start from the history, a player who changes, attempts cancelled,
+  left without a start or one inside another, no allocations, the option off, and a simulation with and without the history (the lines `SIM`), also where it makes the forecast worse.
 
 ## Traces of master
 
