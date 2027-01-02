@@ -257,7 +257,7 @@ Off by default (`AllowClientMetrics`): then a client cannot send any. When on, a
 4. The value is a finite number.
 5. `MaxPerSecond` of that metric.
 6. The value is brought inside `Min` and `Max`.
-7. The server does not decide that variable itself: one that a rule (or an exception of a rule) of the player or of its group changes, or a `Group.` variable, cannot be reported even if it is on the list. The log says it once: the list is wrong, not the client.
+7. The server does not decide that variable itself: one that a rule (or an exception of a rule) of the player or of its group changes, the `OutputVariable` of a forecast of the player (while `UseForecast` is on), or a `Group.` variable, cannot be reported even if it is on the list. The log says it once: the list is wrong, not the client.
 8. The [validator](#checking-a-report), if there is one.
 9. The variable takes its own type: an `int` is rounded, a `bool` is true from 0.5. A variable that is neither these nor a `float` cannot be reported.
 
@@ -266,11 +266,14 @@ Nothing is written before all of them have passed. The limits do not depend on w
 Reports that fail 3 or 4, or that the validator refuses, are **invalid**: more than `MaxMetricViolations` (10) within `MetricViolationWindowSeconds` (60) remove the client from OIDDA. Too many reports are
 only dropped.
 
+The count is by player, not by connection: with a key or an authenticator, a player that connects again within the window goes on from where it was, and one that was removed is removed again at its next invalid report. A removed client that stays connected is not
+registered in the next level either. A client that never said who it is, or that makes up a new key, starts clean: only an authenticator prevents it. The limits of reports per second start again at each connection. Nothing of this survives a restart of the server.
+
 | Option of an `AllowedClientMetric` | Default | Meaning |
 |---|---|---|
 | `Min`, `Max` | 0, 1 | The range the value is brought into. Both finite, `Min` not above `Max`. |
 | `MaxPerSecond` | 100 | Reports per second of this metric from each client, and how many at once. Finite and above 0. The common limit holds too. |
-| `RequireVerification` | off | Used only if the validator says `Verified`. Without a validator the metric is then never taken from a client. |
+| `RequireVerification` | off | Used only if the validator says `Verified`. Without a validator the metric is then never taken from a client, and it is an error in the log. If a name is on the list twice, it must be verified if either entry says so. |
 
 **A metric that is not set up well is closed.** With a `Min`, `Max` or `MaxPerSecond` outside the rules of the table (NaN, infinite, `Min` above `Max`, 0 or negative), or a name that is too long, nobody can report it. It is an error in the log when the level
 starts, and its name is in `OIDDAMetricGate.Misconfigured`. Nothing is put right silently, and no value means "no limit": ask for a high number instead. Above 10000 per second a limit counts as 10000.
@@ -301,9 +304,28 @@ The report has the value that would be used (`Value`), the one that was sent (`S
 | Answer | Effect |
 |---|---|
 | `Verified` | Used. |
-| `Unverified` | Used, unless the metric has `RequireVerification`. Not held against the client. |
+| `Unverified` | Used, unless the metric has `RequireVerification` or [`OnlyVerifiedMetrics`](#only-verified-metrics) is on. Not held against the client. |
 | `Refused` | Dropped, and counted as an invalid report. |
 | An exception | Dropped, logged, and not held against the client. |
+
+### Only verified metrics
+
+**In a competitive game turn on `OnlyVerifiedMetrics`, or leave `AllowClientMetrics` off.** By default a report that nobody verified is used like any other value: it goes into the score, the rules, the Director and the forecast of that player, and through its score into the difficulty of its **whole group**.
+
+With `OnlyVerifiedMetrics` on, every metric of the list counts as if it had `RequireVerification`: a report is written only if the validator answers `Verified`. `Unverified`, an exception, or no validator at all means that it is not used.
+It is off by default, so that a game that works today does not change, and it is read when the script starts.
+
+The log helps to find a list that is too open, when a level starts:
+
+| Message | Meaning |
+|---|---|
+| Error: "must be verified, and OIDDAClientMetrics.Validator is not set" | No report of those metrics is ever used. |
+| Warning: "The rule '...' depends on '...', and clients may report it without any check" | A modified client decides when that rule acts. |
+| Warning: "'...' measures the performance of the player, and clients may report it without any check" | A modified client can choose its own difficulty. |
+
+The warnings look at the rules and the Performance metrics of the config of the players. Having none does not prove that a list is safe: a metric of another dimension also counts in the analysis.
+
+**Profiles.** A profile does not say where its values came from. One saved while unverified reports were accepted can hold them, and they are restored and read by the rules also after `OnlyVerifiedMetrics` is turned on. Turn it on before the first profile is saved, or delete the old ones.
 
 ### Where a value comes from
 
@@ -318,7 +340,9 @@ The report has the value that would be used (`Value`), the one that was sent (`S
 
 For a ranking, a reward or the skill of a player, use `TryGetTrustedMetric(clientId, name, out value)`: it gives the number only if it is `ServerAuthoritative` or `Verified`.
 
-OIDDA itself does not make this difference: a `ClientReported` value goes into the analysis like any other, so **a client can move its own difficulty with it**. The log warns when a metric with the dimension Performance can be reported without `RequireVerification`.
+The origin says **who writes the variable, not what the value was computed from**: a variable that a rule changes is `ServerAuthoritative` also when that rule looked at a `ClientReported` metric. It also goes by the list of today: a metric taken off the list is `ServerAuthoritative`, even if a profile brought back a value that a client had reported.
+
+`GetMetricOrigin` and `TryGetTrustedMetric` are for the code of the game. The analysis does not look at the origin: to keep unverified values out of it, use [`OnlyVerifiedMetrics`](#only-verified-metrics).
 
 The refused reports are counted in `OIDDAServerSession.Stats` (`ReportsInvalid`, `ReportsLimited`, `ReportsUnverified`, `ReportsServerOwned`), and with `DebugMode` in the log.
 
@@ -345,6 +369,9 @@ OIDDAGroupAccess.Authorizer = (clientId, groupId) => myGame.IsReferee(clientId) 
 A player that changes group, leaves or comes back is looked up again at every state update: nothing of what it could see before is kept, on the server or in the client, which replaces its whole picture with each message.
 
 Clients that see the same groups share one message, so the modes cost little with `ReplicateStateToAll`. Sequence numbers and codecs work as before.
+
+The names of the resources of a group follow the same rule as its state: a message only has the names used by the groups and the players that client may see. A client that the authenticator has not recognised is still a player, in the group the game gives it, and counts in the state of that group:
+to keep it out, give it a group of its own.
 
 ## Reconnection
 
@@ -437,7 +464,7 @@ Everything in OIDDA belongs to the **game thread**: players, groups, sessions, p
 These are up to the game:
 
 * **Encrypt the default driver.** With [another driver](#the-protected-driver) the connection is encrypted; choosing it, and its certificate, are up to the game.
-* **Refuse or drop a connection.** See below. A client removed for invalid reports stays connected to the network, and **if it connects again it starts clean**: to keep it out, remember its account and refuse it in the authenticator or when it connects.
+* **Refuse or drop a connection.** See below. A client removed for invalid reports stays connected to the network. If the same player connects again it is registered again, and within `MetricViolationWindowSeconds` one more invalid report removes it: to keep it out, remember its account and refuse it in the authenticator or when it connects.
 * **Know the address of a client**, or limit the connections, on the default driver. `MaxClients`, `MaxMessagesPerUpdate` and `MaxMessagesPerUpdatePerClient` of the Network Settings of the engine limit what reaches OIDDA; a flood of packets is for the firewall or the host.
 * **Remember used tickets after a restart**, or across servers: that is for the service that gives them out.
 * **Protect the server.** In a listen server the host is a player who can change everything: use a dedicated server for a competitive game.
@@ -450,7 +477,10 @@ Known limits:
 * **The engine throws away what a client sends over `MaxMessagesPerUpdatePerClient` (64) in one update of the server, also on a reliable channel**, and writes a warning for each message. In our test (Development build) a client that sent 300 at once held the server for more than a
   second, and the messages it sent meanwhile were lost too. OIDDA sends a key or a credential only once, so a client that talks a lot can lose its own: keep the messages of your game well under the limit even when the server is late, and call `ResendCredential()` again if the login does not go through.
 * `SaveProfiles` with the encrypted files writes on the game thread (see [The encrypted file](#the-encrypted-file)).
-* The metrics a client may report feed the analysis also when nobody verified them.
+* The metrics a client may report feed the analysis also when nobody verified them, unless `OnlyVerifiedMetrics` is on.
+* A profile does not remember which of its values came from a client (see [Only verified metrics](#only-verified-metrics)).
+* The Standard codec checks the length of a message before it reads the lists in it, so the memory it takes follows the size of what arrived, not the numbers written in it. It refuses a message that is cut or has bytes left over, the same player or group twice, a name that is not valid UTF-8, and a number
+  that is not finite, and a message it refuses changes nothing. A codec of your own has to do the same: of what it reads OIDDA checks only the size of the message and the numbers.
 
 ### The transport
 
@@ -540,7 +570,7 @@ These are limits, not a defence against a flood: whoever has a few hundred addre
 **What it costs.** It is TCP. A packet that is lost holds back everything that comes after it, also on the unreliable channels, where the default driver goes on with newer data: with a bad line the movements of a fast game are less smooth. If that is too much
 for your game, use a transport over UDP that encrypts, and say so to OIDDA as below. The tunnel of a VPN (WireGuard) also protects ENet, but then OIDDA cannot know it alone.
 
-Some things are *different* from the default driver: a client sent away with `NetworkManager.Peer.Disconnect` leaves the server at once (see [Refusing a connection](#refusing-a-connection)), a process that is killed is noticed at once by the other side if its computer is still there, and the port is TCP, not UDP: open that one in the firewall.
+Some things are *different* from the default driver: a client sent away with `NetworkManager.Peer.Disconnect` leaves the server at once (see [Refusing a connection](#refusing-a-connection)), and still gets what was already on its way to it (its socket stays open for that, 2 seconds and a little more at most), a process that is killed is noticed at once by the other side if its computer is still there, and the port is TCP, not UDP: open that one in the firewall.
 
 **The address of a client.** With this driver OIDDA knows where a client comes from, so the limit of the attempts for each address works without `OIDDAPlayerAuth.AddressOf`. Set that if the players arrive through a proxy or a relay: here they would all have its address.
 
@@ -594,7 +624,7 @@ you do it, call `RevokeProfile` too; the player then needs a new ticket. That is
 | `ReplicateStateToAll` | Off, or with `OnlyOwnGroup` on | No client needs the state of its opponents. |
 | `AllowClientMetrics` | Off if you can | A client can make up what it reports. |
 | `ServerOnlyMetrics` | Everything that decides the game | It wins over a mistake in the allowed list. |
-| `RequireVerification` | On for what matters | With a validator. |
+| `OnlyVerifiedMetrics` | On, if `AllowClientMetrics` is on | **Mandatory for a competitive game**, with a validator: otherwise what a client says moves its difficulty and that of its group. |
 | `MaxMetricViolations` | 10 or less, never 0 | 0 never removes anyone. |
 | `OIDDAProfileStore.EncryptionKey` | Your own, from a setting of the server | The default one is kept next to the files. |
 | `OIDDAProfileStore.Provider` | Your database, throwing when it does not answer | So a fault never costs a player its profile. |
@@ -616,7 +646,7 @@ OIDDATransport.RequireProtected = true;
 OIDDAPlayerCredential.Provider = () => session.Ticket;
 ```
 
-The settings of `OIDDANetworkSync` are in the scene: `GroupVisibility`, `AllowClientMetrics`, `AllowedClientMetrics`, `ServerOnlyMetrics`, `SaveProfiles`.
+The settings of `OIDDANetworkSync` are in the scene: `GroupVisibility`, `AllowClientMetrics`, `AllowedClientMetrics`, `ServerOnlyMetrics`, `OnlyVerifiedMetrics`, `SaveProfiles`.
 
 ### What the game must do
 
@@ -651,6 +681,7 @@ The **service** that gives out the tickets has duties that OIDDA cannot take ove
 - [ ] `ClientConnecting` refuses other builds; `MaxClients` and the limits of messages in the Network Settings fit the game.
 - [ ] `GroupVisibility` is not `AllGroups`, and the message of one client, decoded, has nothing of the other teams.
 - [ ] No metric that decides the game is in `AllowedClientMetrics`; the others have a real range and a real `MaxPerSecond`; rewards and rankings use `TryGetTrustedMetric`.
+- [ ] `AllowClientMetrics` is off; or `OnlyVerifiedMetrics` is on, `OIDDAClientMetrics.Validator` is set and answers `Verified` only after comparing with what the server knows, and no profile is older than that.
 - [ ] `EncryptionKey` is your own and has a copy in a safe place; `OIDDAProfileStore.Provider` throws when it cannot tell, and does not wait on the game thread.
 - [ ] The log of a start of the server has no error and no warning of `[OIDDA Network]` that you cannot explain, and someone reads the errors afterwards.
 - [ ] `DebugMode` is off.
@@ -670,6 +701,12 @@ With nothing new configured a game works as before: same RPCs, same message form
 | A metric with `NaN` or an infinite number in its range had no limit, and one with `Min` above `Max` was put right. | It cannot be reported, and it is an error in the log. |
 | A rate that was infinite, negative or very high turned a limit off. | It closes the metric, or counts as 10000 per second. |
 | A client could report a variable that a rule changes, if it was on the list. | It is refused. |
+| The variable a forecast writes could be reported by a client, if it was on the list, and stayed until the risk changed. | It is refused, as for a variable that a rule changes. |
+| A player that connected again had its invalid reports forgotten. | They count until the window ends; one that was removed is removed again at the next. |
+| A client removed for invalid reports was registered again at the next level. | It stays out until it disconnects. |
+| `Verified` could stay on a value that came back with a kept state or a profile, if the number was the same. | It is `ClientReported`. |
+| A metric on the list twice followed the last entry, also when only the first had `RequireVerification`. | It must be verified if either says so. |
+| A metric that must be verified with no validator, and a rule that depends on a metric nobody checks, were not reported. | An error and a warning in the log when the level starts. |
 | After a profile that could not be applied, a store that was not of OIDDA kept the variables it had added, with no value. | See `IRemovableValueStore` above. |
 | A credential that was replaced, withdrawn or expired, or a ticket used by another client, was good again if the service said so. | It is refused (`Replayed`). |
 | Whoever connected again had 5 new attempts, without an end. | There are limits for the address, the account and the whole server. |

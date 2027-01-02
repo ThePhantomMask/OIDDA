@@ -182,8 +182,8 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
   from OIDDA. The engine has no clean way to send a single client away (see [Refusing a connection](NetworkSecurity.md#refusing-a-connection)), so it stays connected to the network, but it gets no state, its
   reports are ignored, it is not registered again, its state is not kept for a return and its profile is not saved; the place it
   held goes to a client that was refused for lack of room. Reports that only exceed `MaxReportsPerSecond` are dropped and do not
-  count, so a client that reports too often is slowed down, not removed. A client that disconnects and connects again is a new
-  client and starts clean.
+  count, so a client that reports too often is slowed down, not removed. A removed client that stays connected is not registered in the
+  next level either. A player that connects again with the same key or account is registered, but its invalid reports still count until the window ends; a client that never said who it is starts clean.
 
 ### `OIDDANetworkSync` settings
 
@@ -204,6 +204,7 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 | `MetricViolationWindowSeconds` | 60 | Seconds, from a client's first invalid report, in which its invalid reports add up. |
 | `AllowedClientMetrics` | empty | The only metrics a client may report. Each has a range (`Min`, `Max`), its own limit of reports per second (`MaxPerSecond`, 100) and `RequireVerification`, to use it only when the validator of the server agrees. One with a range or a limit that makes no sense is closed, with an error in the log. |
 | `ServerOnlyMetrics` | empty | Metrics no client may ever report, even if they are in the list above. |
+| `OnlyVerifiedMetrics` | off | On: a report is used only if `OIDDAClientMetrics.Validator` verified it, whatever the metric's own `RequireVerification` says. Turn it on in a competitive game (see [Only verified metrics](NetworkSecurity.md#only-verified-metrics)). |
 
 Only one `OIDDANetworkSync` may be active: a second one warns and does nothing.
 
@@ -415,9 +416,9 @@ conversion.
 | A returning player starts fresh | `ReconnectGraceSeconds` is 0 or expired, `SendPlayerKey` is off on the client, or the key is not valid. Turn on `DebugMode` on the manager to see "identified / resumed" lines. |
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
 | A client ignores every state message (the log warns that a message cannot be read) | Server and client use a different codec (for example a custom `OIDDANetworkCodec.Current` set on one side only: install the same codec on both sides, and raise the Protocol Version in the Network Settings when the codec changes), or the client is not connected. |
-| Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics` or is in `ServerOnlyMetrics`, its range or `MaxPerSecond` is wrong (an error in the log when the level starts), a rule changes that variable, it has `RequireVerification` and no validator verified it, the variable is not a number, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
+| Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics` or is in `ServerOnlyMetrics`, its range or `MaxPerSecond` is wrong (an error in the log when the level starts), a rule or a forecast of OIDDA changes that variable, it has `RequireVerification`, or `OnlyVerifiedMetrics` is on, and no validator verified it (an error in the log if there is no validator), the variable is not a number, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
 | The server stopped, but a client still reads its last state | The client has not noticed yet: in a test on one PC it stayed `Connected` for about 30 seconds after `NetworkManager.Stop` on the host. If that matters, tell the clients with a message of your own before you stop the server. |
-| A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
+| A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network, also through a change of level; it is registered again after it reconnects, and one more invalid report within the window removes it again. |
 
 With `DebugMode` on in the `OIDDAManager`, the network module logs the mode, `LocalClientId`, the ids of connecting
 clients and the reconnection counters.
