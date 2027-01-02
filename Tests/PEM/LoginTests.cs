@@ -109,6 +109,43 @@ static partial class PemTests
             string mark = (string)typeof(OIDDALoginGuard).GetMethod("MarkOf", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(g, new object[] { "c1" }), other = (string)typeof(OIDDALoginGuard).GetMethod("MarkOf", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(new OIDDALoginGuard(), new object[] { "c1" }); Check("LOGIN C14 ... nor anything that is the same in another process", mark != other && mark.Length == 44);
         }
 
+        // ---- A service that never says yes or no.
+        {
+            var (s, a) = Start(null, 1, 2); using var _ = s; a.Hook = r => r.Credential == "token.stuck" ? OIDDAAuthResult.Pending : null; Send(s, 1, "token.stuck"); Seconds(s, 29f); int busy = a.Calls; bool waits = s.Sync.GetAuthStatus(1) == OIDDAAuthStatus.Pending; Debug.Lines.Clear(); Seconds(s, 60f); int later = a.Calls - busy;
+            Check("LOGIN E1 Pending for 30 seconds is a service that does not answer: it is asked less and less, and the log says it", waits && busy > 100 && later is >= 3 and <= 25 && s.Sync.GetAuthStatus(1) == OIDDAAuthStatus.Unavailable && Debug.Lines.Any(l => l.StartsWith("E ")) && !Debug.Lines.Any(l => l.Contains("token.")), $"{waits} {busy} {later}");
+            Check("LOGIN E2 ... others are not held back", Send(s, 2, "token.bob.1") == IdentifyResult.Identified); Seconds(s, 260f); int calls = a.Calls; Seconds(s, 120f); var c = ((Dictionary<uint, OIDDAServerSession.ClientIdentity>)typeof(OIDDAServerSession).GetField("_identities", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(SessionOf(s)))[1];
+            Check("LOGIN E3 ... after 5 minutes it is given up: not asked about, and not kept", a.Calls == calls && c.Candidate == null && Is(s, 1, null), $"{a.Calls - calls}"); Check("LOGIN E4 ... and a new one is good", Send(s, 1, "token.ann.1") == IdentifyResult.Identified && Is(s, 1, Ann));
+        }
+        {
+            var (s, a) = Start(null, 1); using var _ = s; bool ready = false; a.Hook = r => ready ? null : OIDDAAuthResult.Pending; Send(s, 1, "token.ann.1"); Seconds(s, 100f); bool before = Is(s, 1, null); ready = true; Seconds(s, 61f); Check("LOGIN E5 a service that is slow for 100 seconds, and then answers: the player gets in", before && Is(s, 1, Ann));
+            a.Hook = null; a.Down = true; s.Connect(2); s.Run(0.2f); Send(s, 2, "token.bob.1"); Seconds(s, 200f); a.Down = false; Seconds(s, 61f); Check("LOGIN E6 a fault of 200 seconds: the player gets in when it is over", Is(s, 2, Bob));
+        }
+        {
+            // A lot of clients, all waiting for a service that does not answer: the requests are at most those the limits allow.
+            var (s, a) = Start(l => { l.ServerBurst = 50f; l.ServerPerMinute = 60f; }); using var _ = s; var asked = new HashSet<string>(); a.Hook = r => { asked.Add(r.Credential); return OIDDAAuthResult.Pending; }; s.LoadManager(1000); var ids = Enumerable.Range(1, 900).Select(i => (uint)i).ToArray(); s.Connect(ids); s.Run(0.2f); foreach (var i in ids) Send(s, i, "x" + i + new string('y', 4000)); Seconds(s, 10f);
+            Check("LOGIN E7 900 clients at once, and a service that hangs: it gets 50 requests and then 1 a second", asked.Count is >= 55 and <= 62, $"{asked.Count}"); s.Connect(); s.Run(0.2f); var left = (System.Collections.IDictionary)typeof(OIDDAServerSession).GetField("_identities", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(SessionOf(s)); Check("LOGIN E8 ... and when they leave nothing of them is kept", left.Count == 0, $"{left.Count}");
+        }
+
+        // ---- What OIDDA remembers is of one process.
+        {
+            OIDDAPlayerAuth.ResetForTests(); var used = new HashSet<string>(); OIDDAAuthResult Careless(string t) => OIDDAAuthResult.AcceptOnce(Ann); OIDDAAuthResult Careful(string t) => used.Add(t) ? OIDDAAuthResult.AcceptOnce(Ann) : OIDDAAuthResult.Rejected;
+            // Two servers, or one before and after a restart: each has a memory of its own. Only the service is the same.
+            bool Login(OIDDALoginGuard memory, Func<string, OIDDAAuthResult> service, string ticket) { if (memory.IsSpent(ticket)) return false; var r = service(ticket); if (r.Status != OIDDAAuthStatus.Accepted) return false; memory.Spend(ticket); return true; }
+            var (first, second) = (new OIDDALoginGuard(), new OIDDALoginGuard()); bool again = Login(first, Careless, "t1") && !Login(first, Careless, "t1") && Login(second, Careless, "t1");
+            Check("LOGIN F1 KNOWN LIMIT: a ticket used on one server is good on another, or after a restart, if the service does not mark it", again); Check("LOGIN F2 ... a service that marks it refuses it everywhere", Login(first, Careful, "t2") && !Login(second, Careful, "t2") && !Login(new OIDDALoginGuard(), Careful, "t2"));
+        }
+        {
+            // The same, through the whole server: the second life of the program has an empty memory.
+            bool In(FakeAccounts accounts, bool marks, HashSet<string> taken) { OIDDAPlayerAuth.ResetForTests(); accounts.Hook = r => !marks || taken.Add(r.Credential) ? OIDDAAuthResult.AcceptOnce(Ann) : OIDDAAuthResult.Rejected; OIDDAPlayerAuth.Authenticator = accounts; using var s = new Server(false, 1); s.Run(0.2f); return Send(s, 1, "token.ann.1") == IdentifyResult.Identified; }
+            var f = new FakeAccounts(); var taken = new HashSet<string>(); Check("LOGIN F3 KNOWN LIMIT: the program starts again, and the used ticket gets in if the service does not mark it", In(f, false, taken) && In(f, false, taken)); Check("LOGIN F4 ... and does not if it does", In(f, true, taken) && !In(f, true, taken));
+        }
+
+        // ---- Addresses and accounts that are no use as they are.
+        {
+            OIDDAProviderGuard.Clock = () => 5; var g = new OIDDALoginGuard(); g.Configure(new OIDDALoginLimits { AccountBurst = 2f, ServerBurst = 9999f }); int longest = 0, good = 0; for (int i = 0; i < 50; i++) { string x = null, y = new string('a', 4000) + i; if (g.TryBegin(ref x, ref y)) good++; longest = Math.Max(longest, y.Length); }
+            string n = null, same = new string('a', 4000) + 1; bool second = g.TryBegin(ref n, ref same); same = new string('a', 4000) + 1; n = null; bool third = g.TryBegin(ref n, ref same); Check("LOGIN C15 an account name as long as a credential: it is not kept as it is, and it has its limit all the same", good == 50 && longest <= 64 && second && !third, $"{good} {longest} {second} {third}"); OIDDAProviderGuard.Clock = () => clock;
+        }
+
         // ---- The transport.
         {
             var (s, a) = Start(null, 1, 2); using var _ = s; bool warned = Debug.Lines.Count(l => l.StartsWith("W ") && l.Contains("in clear")) == 1; Check("LOGIN D1 an authenticator, and nothing that says the connection is protected: the log warns, and it still works", warned && Send(s, 1, "token.ann.1") == IdentifyResult.Identified, string.Join("|", Debug.Lines));
@@ -125,6 +162,8 @@ static partial class PemTests
             Ticks(3f); bool nothing = sent.Count == 0 && Debug.Lines.Count(l => l.StartsWith("E ")) == 1; safe = true; Ticks(2f); Check("LOGIN D7 a client does not send its credential in clear, says so once, and sends it when the connection is protected", nothing && sent.SequenceEqual(new[] { "token.ann.1" }), $"{nothing} {sent.Count}");
         }
     }
+
+    static OIDDAServerSession SessionOf(Server s) => (OIDDAServerSession)typeof(OIDDANetworkSync).GetField("_session", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(s.Sync);
 
     sealed class FakeTransport : IOIDDATransportSecurity { public Func<uint, bool> Says; public bool IsProtected(uint clientId) => Says(clientId); }
 }

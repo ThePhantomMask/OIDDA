@@ -23,6 +23,11 @@ public class OIDDANetwork : GameModule
         // UTF8Encoding, in OIDDAStandardCodec.
         options.ScriptingAPI.SystemReferences.Add("System.Text.Encoding.Extensions");
 
+        // SslStream and Socket, in OIDDATlsTransport. They are part of .NET, which the engine ships.
+        options.ScriptingAPI.SystemReferences.Add("System.Net.Security");
+        options.ScriptingAPI.SystemReferences.Add("System.Net.Sockets");
+        options.ScriptingAPI.SystemReferences.Add("Microsoft.Win32.Primitives"); // the base of SocketException
+
         BuildNativeCode = false;
     }
 }

@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using FlaxEngine;
 using FlaxEngine.Networking;
@@ -70,6 +73,10 @@ public class RealTest : GamePlugin
     int _ticket;
     readonly Memory _profiles = new();
     int _slow;
+    // The game was cooked with OIDDATlsDriver in its Network Settings; the short scenario without protection, on the default driver.
+    bool _tls, _clear;
+    X509Certificate2 _certificate;
+    int _asked;
     static OIDDAManager Manager => OIDDAPlugin.Instance.Manager;
     static OIDDANetworkSync Sync => Level.FindScript<OIDDANetworkSync>();
     static OIDDAStateCache Cache => OIDDANetworkPlugin.Cache;
@@ -80,14 +87,17 @@ public class RealTest : GamePlugin
         _role = Environment.GetEnvironmentVariable("OIDDA_RT_ROLE");
         _dir = Environment.GetEnvironmentVariable("OIDDA_RT_DIR");
         if (string.IsNullOrEmpty(_role)) return;
+        _tls = Environment.GetEnvironmentVariable("OIDDA_RT_DRIVER") == "tls";
+        _clear = Environment.GetEnvironmentVariable("OIDDA_RT_SCENARIO") == "clear";
+        if (_tls) OIDDATransport.RequireProtected = true;
         OIDDAProfileStore.Provider = _profiles;
         Scripting.Update += Tick;
         NetworkManager.ClientConnected += _ => Probe.Note();
         NetworkManager.ClientDisconnected += _ => Probe.Note();
         NetworkManager.StateChanged += Probe.Note;
         NetworkManager.ClientConnecting += Connecting;
-        if (_role is "server" or "host") { OIDDAPlayerAuth.Authenticator = _accounts = new Accounts(); _steps = ServerSteps(); }
-        else { OIDDAPlayerCredential.Provider = () => Credential; _steps = ClientSteps(); }
+        if (_role is "server" or "host") { OIDDAPlayerAuth.Authenticator = _accounts = new Accounts(); _steps = _clear ? ClearServerSteps() : ServerSteps(); }
+        else { OIDDAPlayerCredential.Provider = () => { _asked++; return Credential; }; _steps = _clear ? ClearClientSteps() : ClientSteps(); }
     }
     public override void Deinitialize() { Scripting.Update -= Tick; base.Deinitialize(); }
 
@@ -147,6 +157,18 @@ public class RealTest : GamePlugin
     }
     static OIDDASessionStats Stats => ((OIDDAServerSession)typeof(OIDDANetworkSync).GetField("_session", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(Sync)).Stats;
 
+    // A certificate made now, that no authority has signed: the clients know it by its fingerprint. The key never leaves the process, except to the store of Windows, until the certificate is disposed.
+    void MakeCertificate()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=oidda-real-test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var made = request.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(2));
+        _certificate = X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pkcs12), null);
+        OIDDATls.ServerCertificate = _certificate;
+        OIDDATls.ListenAddress = IPAddress.Parse("127.0.0.2"); // the program in the middle is at 127.0.0.1
+        File.WriteAllText(Path.Combine(_dir, "pin"), OIDDATls.FingerprintOf(_certificate));
+    }
+
     IEnumerator<Func<bool>> ServerSteps()
     {
         yield return Until("the scene", () => OIDDAPlugin.Instance && Manager && Sync);
@@ -183,6 +205,15 @@ public class RealTest : GamePlugin
                 $"{r}; Health {v["Health"]}, new variable there {v.ContainsKey("OnlyInProfile")}");
             OIDDAProfile.TryRestore(c, before, out r);
             m.UnregisterPlayer(50);
+        }
+        if (_tls)
+        {
+            bool none = NetworkManager.StartServer();
+            Check("REAL T1 the protected driver without a certificate: the server does not start, and nothing else takes its place", none
+                && NetworkManager.IsOffline, $"{NetworkManager.State}");
+            if (!NetworkManager.IsOffline) NetworkManager.Stop();
+            yield return Seconds(0.3f);
+            MakeCertificate();
         }
         bool host = _role == "host";
         bool failed = host ? NetworkManager.StartHost() : NetworkManager.StartServer();
@@ -266,18 +297,26 @@ public class RealTest : GamePlugin
         yield return Until("bob knows", () => Has("c2-kicked"), 30f);
         yield return Seconds(3f);
         bool there = NetworkManager.Clients.Any(c => c.ClientId == ghost);
-        Write($"FACT after NetworkManager.Peer.Disconnect the client is offline, and 3 seconds later the server still has it in NetworkManager.Clients: {there} (state {client.State})");
+        Write($"FACT after NetworkManager.Peer.Disconnect the client is offline, and 3 seconds later the server still has it in NetworkManager.Clients: {there}{(there ? $" (state {client.State})" : "")}");
         Signal("bob-again");
-        yield return Until("bob waits", () => NetworkManager.Clients.Any(c => Sync.GetAuthStatus(c.ClientId) == OIDDAAuthStatus.InUse), 30f);
-        Check("REAL 15 ... so its profile is in use, and the player that comes back waits", there
-            && NetworkManager.Clients.Any(c => Sync.GetAuthStatus(c.ClientId) == OIDDAAuthStatus.InUse));
+        if (_tls)
+        {
+            yield return Until("bob is back at once", () => IdOf("bob") != 0, 30f);
+            Check("REAL T2 sent away with the protected driver: the server knows too, so its place and its profile are free", !there && IdOf("bob") != 0);
+        }
+        else
+        {
+            yield return Until("bob waits", () => NetworkManager.Clients.Any(c => Sync.GetAuthStatus(c.ClientId) == OIDDAAuthStatus.InUse), 30f);
+            Check("REAL 15 ... so its profile is in use, and the player that comes back waits", there
+                && NetworkManager.Clients.Any(c => Sync.GetAuthStatus(c.ClientId) == OIDDAAuthStatus.InUse));
+        }
         Sync.RevokeProfile("profile-bob");
         yield return Seconds(0.3f);
         Check("REAL 16 RevokeProfile frees it, and withdraws the ticket that was waiting too", IdOf("bob") == 0);
         Signal("revoked");
         yield return Until("bob is back", () => IdOf("bob") != 0, 30f);
         bob = IdOf("bob");
-        Check("REAL 16b ... with a new ticket it is in", bob != 0 && bob != ghost);
+        Check("REAL 16b ... with a new ticket it is in", bob != 0 && (_tls || bob != ghost)); // without a ghost the engine gives the number again
         Manager.GetContext(bob).Store.SetValue("Mark", 5f);
         bool revoked = Sync.RevokeProfile("profile-bob");
         yield return Seconds(0.3f);
@@ -305,8 +344,16 @@ public class RealTest : GamePlugin
             yield return Seconds(0.4f);
         }
         Check("REAL 18 four clients reconnect at the same time, 6 times: each one has its own state", right
-            && Manager.PlayerCount == 5 + NetworkManager.Clients.Count(c => c.ClientId == ghost),
+            && Manager.PlayerCount == 5 + (_tls ? 0 : NetworkManager.Clients.Count(c => c.ClientId == ghost)),
             $"resumed {Stats.Resumed - resumed}, slowest {worst:F0} ms, players {Manager.PlayerCount}");
+
+        if (_tls)
+        {
+            var ids = NetworkManager.Clients.Where(c => c.ClientId != NetworkManager.LocalClientId).Select(c => c.ClientId).ToArray();
+            var type = NetworkManager.Peer.NetworkDriver?.GetType().Name;
+            Check("REAL T3 the streams of all the clients say that they are protected, and nobody else is", ids.Length == 4 && ids.All(OIDDATransport.Security.IsProtected)
+                && !OIDDATransport.Security.IsProtected(4711), $"{ids.Length} clients, driver {type}, bytes {NetworkManager.Peer.NetworkDriver?.GetStats().TotalDataReceived}");
+        }
 
         // ---- A process that dies.
         Signal("die");
@@ -339,6 +386,69 @@ public class RealTest : GamePlugin
     }
     float start2;
 
+    // ---- Without protection, on the default driver: what is refused, and what the program in the middle can read.
+    IEnumerator<Func<bool>> ClearServerSteps()
+    {
+        yield return Until("the scene", () => OIDDAPlugin.Instance && Manager && Sync);
+        OIDDATransport.RequireProtected = true;
+        Check("CLEAR 1 the engine starts as server", !NetworkManager.StartServer());
+        Signal("up");
+        yield return Until("the first client", () => Has("c1-refused"), 60f);
+        yield return Seconds(1f);
+        // ENet does not tell the engine about a client that the server itself sent away, so the engine keeps an entry for it: what counts is that none is connected.
+        Check("CLEAR 2 protection required, default driver: the client never becomes a player, and its ticket is not looked at", !NetworkManager.Clients.Any(In)
+            && !NetworkManager.Clients.Any(c => Manager.HasPlayer(c.ClientId)) && _accounts.Calls == 0, $"{NetworkManager.Clients.Count(In)} connected, {_accounts.Calls} calls");
+        Write($"FACT after 3 refused attempts NetworkManager.Clients has: {string.Join(", ", NetworkManager.Clients.Select(c => $"{c.ClientId} {c.State}"))}");
+        OIDDATransport.RequireProtected = false;
+        Signal("open");
+        yield return Until("the second client", () => Has("c1-silent"), 60f);
+        Check("CLEAR 3 protection required only by the client: it is connected, and sends no ticket", NetworkManager.Clients.Count(In) == 1 && _accounts.Calls == 0
+            && Sync.GetAuthStatus(NetworkManager.Clients.First(In).ClientId) == OIDDAAuthStatus.None, $"{NetworkManager.Clients.Count(In)} connected");
+        Signal("now");
+        yield return Until("ann", () => IdOf("ann") != 0, 30f);
+        Check("CLEAR 4 protection required by nobody: the ticket arrives", IdOf("ann") != 0);
+        OIDDATransport.RequireProtected = true;
+        Sync.RevokeProfile("profile-ann");
+        Signal("again");
+        yield return Until("not protected", () => NetworkManager.Clients.Any(c => In(c) && Sync.GetAuthStatus(c.ClientId) == OIDDAAuthStatus.NotProtected), 30f);
+        Check("CLEAR 5 a client that was already in when protection became required: NotProtected, and the service is not asked", _accounts.Calls == 1
+            && Sync.GetAuthStatus(NetworkManager.Clients.First(In).ClientId) == OIDDAAuthStatus.NotProtected, $"{_accounts.Calls} calls");
+        Signal("finish");
+        yield return Until("the client ends", () => Has("end-c1"), 20f);
+        NetworkManager.Stop();
+    }
+
+    static bool In(NetworkClient c) => c.State == NetworkConnectionState.Connected;
+
+    IEnumerator<Func<bool>> ClearClientSteps()
+    {
+        yield return Until("the server", () => OIDDAPlugin.Instance && Sync && Has("up"), 60f);
+        for (int i = 0; i < 3; i++)
+        {
+            Join();
+            yield return Until("refused", () => NetworkManager.IsOffline || NetworkManager.State == NetworkConnectionState.Disconnected, 40f);
+            Check("CLEAR C1 a server that requires protection refuses the connection", NetworkManager.State != NetworkConnectionState.Connected && _asked == 0, $"{NetworkManager.State}");
+            if (!NetworkManager.IsOffline) NetworkManager.Stop();
+            yield return Seconds(0.5f);
+        }
+        Signal("c1-refused");
+        yield return Until("open", () => Has("open"), 60f);
+        OIDDATransport.RequireProtected = true;
+        Join();
+        yield return Until("connected", () => NetworkManager.State == NetworkConnectionState.Connected, 40f);
+        yield return Seconds(3f);
+        Check("CLEAR C2 a client that requires protection does not even ask for its ticket", NetworkManager.State == NetworkConnectionState.Connected && _asked == 0);
+        Signal("c1-silent");
+        yield return Until("now", () => Has("now"), 60f);
+        Signal("ticket-in-clear"); // from here on the program in the middle can find it
+        OIDDATransport.RequireProtected = false;
+        yield return Until("again", () => Has("again"), 60f);
+        _ticket++;
+        Sync.ResendCredential();
+        yield return Until("finish", () => Has("finish"), 60f);
+        NetworkManager.Stop();
+    }
+
     // ------------------------------------------------------------------ clients
     string Me => _role switch { "c1" => "ann", "c2" => "bob", "c3" => "carl", _ => "dana" };
     string _use;
@@ -353,9 +463,29 @@ public class RealTest : GamePlugin
         yield return Until("the server", () => OIDDAPlugin.Instance && Sync && Has("up"), 60f);
         if (_role != "c1") yield return Until("ann", () => Has("ann-in"), 60f);
         if (_role == "c2") _use = "ticket.ann.1";
+        if (_tls)
+        {
+            OIDDATls.ServerFingerprints = new[] { File.ReadAllText(Path.Combine(_dir, "pin")) };
+        }
         if (_role is "c3" or "c4") yield return Until("the copy", () => Has("copy-refused"), 60f);
         if (_role == "c4")
         {
+            if (_tls)
+            {
+                // The wrong server, as far as this client knows: first by its fingerprint, then by an authority nobody trusts.
+                var right = OIDDATls.ServerFingerprints;
+                for (int i = 0; i < 2; i++)
+                {
+                    OIDDATls.ServerFingerprints = i == 0 ? new[] { new string('A', 64) } : null;
+                    NetworkManager.StartClient();
+                    yield return Until("not the server", () => NetworkManager.IsOffline || NetworkManager.State == NetworkConnectionState.Disconnected, 40f);
+                    Check(i == 0 ? "REAL T4 a server with another certificate: the client does not connect, and does not even ask for its ticket"
+                        : "REAL T5 the same for a certificate that the system does not trust", NetworkManager.State != NetworkConnectionState.Connected && _asked == 0, $"{NetworkManager.State}");
+                    if (!NetworkManager.IsOffline) NetworkManager.Stop();
+                    yield return Seconds(0.3f);
+                }
+                OIDDATls.ServerFingerprints = right;
+            }
             _build = "another-build";
             NetworkManager.StartClient();
             yield return Until("refused", () => NetworkManager.IsOffline || NetworkManager.State == NetworkConnectionState.Disconnected, 40f);
@@ -368,6 +498,7 @@ public class RealTest : GamePlugin
         }
         Join();
         yield return Until("the first state", () => Online, 20f);
+        if (_tls) Check("REAL T6 the stream to the server says that it is protected", OIDDATransport.Security?.IsProtected(NetworkManager.ServerClientId) == true);
         Check("REAL C1 connected, and its own state arrives", Online, $"client {NetworkManager.LocalClientId}");
         if (_role == "c2") { yield return Until("refused", () => Has("copy-refused")); _use = null; Sync.ResendCredential(); }
         yield return Until("the groups", () => Has("groups"), 60f);

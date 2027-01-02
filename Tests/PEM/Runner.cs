@@ -39,6 +39,7 @@ static partial class PemTests
         ("Restore", _ => RestoreTests()),
         ("Auth", _ => AuthTests()),
         ("Login", _ => LoginTests()),
+        ("Tls", _ => TlsTests()),
         ("Gate", _ => GateTests()),
         ("Metric", _ => MetricTests()),
         ("Trust", _ => TrustTests()),

@@ -1,11 +1,12 @@
 using FlaxEngine;
+using FlaxEngine.Networking;
 using System;
 
 namespace OIDDA.Network;
 
 /// <summary>
-/// What the game says about the connection the messages travel on. OIDDA neither encrypts nor can it check: the default driver of the engine (ENet) sends everything in clear, and a game that wants
-/// protection sets a driver of its own (an <c>INetworkDriver</c>, in the Network Settings) or runs inside a protected tunnel.
+/// What the game says about the connection the messages travel on, when it has a protected driver or tunnel of its own. With <see cref="OIDDATlsDriver"/> it is not needed: that one is asked directly.
+/// The default driver of the engine (ENet) sends everything in clear, and OIDDA cannot check what this interface answers.
 /// </summary>
 public interface IOIDDATransportSecurity
 {
@@ -22,11 +23,14 @@ public static class OIDDATransport
 {
     static IOIDDATransportSecurity _security;
     static OIDDAProviderGuard _guard = NewGuard();
+    static double _nextLog = double.NegativeInfinity;
 
-    /// <summary> Null (the default): nothing is known, so no connection counts as protected. </summary>
+    /// <summary>
+    /// Who knows whether a connection is protected. Without one set by the game: <see cref="OIDDATlsDriver"/> if the engine is using it, otherwise null, and then no connection counts as protected.
+    /// </summary>
     public static IOIDDATransportSecurity Security
     {
-        get => _security;
+        get => _security ?? BuiltIn;
         set
         {
             _security = value;
@@ -36,7 +40,7 @@ public static class OIDDATransport
 
     /// <summary>
     /// On: a client does not send its key or credential, and the server does not accept one, on a connection that <see cref="Security"/> does not say is protected. Set it on both sides.
-    /// Off by default, because with the default driver nobody would be recognised.
+    /// The server also refuses the connection itself. Off by default, because with the default driver nobody could play.
     /// </summary>
     public static bool RequireProtected { get; set; }
 
@@ -46,7 +50,7 @@ public static class OIDDATransport
     {
         try
         {
-            return _security != null && _security.IsProtected(clientId);
+            return Security?.IsProtected(clientId) == true;
         }
         catch (Exception e)
         {
@@ -57,4 +61,48 @@ public static class OIDDATransport
 
     /// <summary> True if a secret may be sent to, or taken from, this connection. </summary>
     internal static bool Allows(uint clientId) => !RequireProtected || IsProtected(clientId);
+
+    /// <summary>
+    /// Server side, for <see cref="NetworkManager.ClientConnecting"/>: with <see cref="RequireProtected"/> a connection that is not protected does not become a client at all. It never lets in one that
+    /// somebody else refused.
+    /// </summary>
+    internal static void OnClientConnecting(ref NetworkClientConnectionData data)
+    {
+        if (!RequireProtected || data.Result != 0 || NetworkManager.Mode is not (NetworkManagerMode.Server or NetworkManagerMode.Host)) return;
+        if (data.Client != null && (_security != null ? IsProtected(data.Client.ClientId) : OIDDATlsDriver.InUse?.IsProtected(data.Client.Connection) == true)) return;
+
+        data.Result = 1;
+        var now = OIDDAProviderGuard.Clock();
+        if (now < _nextLog) return;
+        _nextLog = now + 60.0;
+        Debug.LogWarning("[OIDDA Network] A client was refused: OIDDATransport.RequireProtected is on, and its connection is not protected.");
+    }
+
+    /// <summary> Where a client connects from, when the driver knows it. Null: nobody can tell, and there is no limit for each address. </summary>
+    internal static Func<uint, string> AddressOf => OIDDATlsDriver.InUse is { } driver ? id => Find(id) is { } client ? driver.AddressOf(client.Connection) : null : null;
+
+    static IOIDDATransportSecurity BuiltIn => OIDDATlsDriver.InUse is { } driver ? new DriverSecurity(driver) : null;
+
+    static NetworkClient Find(uint clientId) => clientId == OIDDANetworkIds.Server ? null : NetworkManager.GetClient(clientId);
+
+    // The client id leads to the connection of the engine, and that to the stream: nothing here is a setting, or something a client said.
+    sealed class DriverSecurity : IOIDDATransportSecurity
+    {
+        readonly OIDDATlsDriver _driver;
+
+        public DriverSecurity(OIDDATlsDriver driver) => _driver = driver;
+
+        public bool IsProtected(uint clientId)
+        {
+            if (NetworkManager.Mode == NetworkManagerMode.Client) return clientId == OIDDANetworkIds.Server && _driver.IsProtected(default);
+            return Find(clientId) is { } client && _driver.IsProtected(client.Connection);
+        }
+    }
+
+    internal static void ResetForTests()
+    {
+        Security = null;
+        RequireProtected = false;
+        _nextLog = double.NegativeInfinity;
+    }
 }

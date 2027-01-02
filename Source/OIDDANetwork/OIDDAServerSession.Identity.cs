@@ -10,6 +10,12 @@ public sealed partial class OIDDAServerSession
     /// <summary> Seconds a client that was already recognised stays so while the authenticator cannot answer. </summary>
     public const float AuthOutageSeconds = 60f;
 
+    /// <summary> Seconds of <see cref="OIDDAAuthStatus.Pending"/> after which the service counts as not answering. </summary>
+    public const float AuthPendingSeconds = 30f;
+
+    /// <summary> Seconds after which a credential nobody said yes or no about is given up. The client must send one again. </summary>
+    public const float AuthGiveUpSeconds = 300f;
+
     const float FirstRetry = 5f, LongestRetry = 60f;
     const double SecondsBetweenReplayLogs = 60.0;
 
@@ -25,7 +31,7 @@ public sealed partial class OIDDAServerSession
 
         // A credential being checked: the first one, or a new one in place of Credential.
         public string Candidate;
-        public float CandidateAt, RetryDelay;
+        public float CandidateAt, CandidateSince, RetryDelay, PendingSince = -1f;
         public bool CandidateSingleUse;
 
         // The limits beyond this connection: whether the candidate must still take an attempt from them, and from whose.
@@ -150,9 +156,11 @@ public sealed partial class OIDDAServerSession
         c.Candidate = credential;
         c.Waiting = null;
         c.RetryDelay = 0f;
+        c.CandidateSince = now;
+        c.PendingSince = -1f;
         c.MustBegin = true;
         c.Begun = false;
-        c.Address = KeyFor(OIDDAPlayerAuth.AddressOf, id, _addressGuard);
+        c.Address = KeyFor(OIDDAPlayerAuth.AddressOf ?? OIDDATransport.AddressOf, id, _addressGuard);
         c.Account = KeyFor(OIDDAPlayerAuth.AccountOf, credential, _accountGuard);
         return CheckCandidate(id, c, now);
     }
@@ -203,6 +211,15 @@ public sealed partial class OIDDAServerSession
                 if (c.ProfileId == null) c.Status = OIDDAAuthStatus.Expired;
                 return IdentifyResult.Rejected;
             }
+        }
+
+        // It is a secret, and a request of the service: neither is kept for ever without an answer. The attempt stays spent.
+        if (now - c.CandidateSince >= AuthGiveUpSeconds)
+        {
+            c.Candidate = null;
+            _stats.Refused++;
+            if (c.ProfileId == null) c.Status = OIDDAAuthStatus.Unavailable;
+            return IdentifyResult.Rejected;
         }
 
         if (c.MustBegin)
@@ -262,6 +279,7 @@ public sealed partial class OIDDAServerSession
 
             case OIDDAAuthStatus.Pending:
             case OIDDAAuthStatus.Unavailable:
+                answer = StillPending(c, answer, now);
                 c.CandidateAt = NextTry(c, answer.Status, now);
                 if (c.ProfileId == null) c.Status = answer.Status;
                 return IdentifyResult.Pending;
@@ -346,6 +364,22 @@ public sealed partial class OIDDAServerSession
         c.RecheckAt = now + answer.ValidForSeconds;
         c.UnavailableSince = -1f;
         c.RetryDelay = 0f;
+    }
+
+    // A service that says "wait" for too long is not answering: it is asked less and less, like one that says so.
+    OIDDAAuthResult StillPending(ClientIdentity c, OIDDAAuthResult answer, float now)
+    {
+        if (answer.Status != OIDDAAuthStatus.Pending)
+        {
+            c.PendingSince = -1f;
+            return answer;
+        }
+
+        if (c.PendingSince < 0f) c.PendingSince = now;
+        if (now - c.PendingSince < AuthPendingSeconds) return answer;
+
+        _authGuard.Report(null);
+        return OIDDAAuthResult.Unavailable;
     }
 
     static float NextTry(ClientIdentity c, OIDDAAuthStatus status, float now)
@@ -438,12 +472,15 @@ public sealed partial class OIDDAServerSession
             c.WaitingUntil = c.RecheckAt;
             c.Candidate = c.Credential;
             c.CandidateSingleUse = c.SingleUse;
+            c.CandidateSince = now;
             c.MustBegin = c.Begun = false; // it was good already
             c.ProfileId = null;
             CheckCandidate(id, c, now);
             if (c.ProfileId != null && next != null)
             {
                 c.Candidate = next;
+                c.CandidateSince = now;
+                c.PendingSince = -1f;
                 c.MustBegin = true;
             }
         }

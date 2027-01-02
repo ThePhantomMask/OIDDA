@@ -77,7 +77,8 @@ public readonly struct OIDDAAuthResult
 /// </summary>
 /// <remarks>
 /// It is called on the game thread, so it must not wait: start the request to the service, answer <see cref="OIDDAAuthResult.Pending"/>, and give the
-/// result when it is asked again, at the next state updates. It can be asked about the same credential more than once.
+/// result when it is asked again, at the next state updates. It can be asked about the same credential more than once. An answer that stays <see cref="OIDDAAuthResult.Pending"/> for
+/// 30 seconds counts as <see cref="OIDDAAuthResult.Unavailable"/>, and after 5 minutes without a yes or a no the credential is given up: the client must send one again.
 /// An exception counts as <see cref="OIDDAAuthResult.Unavailable"/>. In no case does a client get a player without an <see cref="OIDDAAuthStatus.Accepted"/>.
 /// </remarks>
 public interface IOIDDAPlayerAuthenticator
@@ -99,8 +100,9 @@ public static class OIDDAPlayerAuth
     public static OIDDALoginLimits Limits { get; set; } = new();
 
     /// <summary>
-    /// Server side: where a client connects from (its IP address, or the id of the relay or of the platform user), so that connecting again does not give new attempts. The engine does not say it: only the
-    /// game, which knows its network driver, can. Null (the default): there is no limit for each address. When it is set, the clients it cannot tell about (null, or an exception) share one limit.
+    /// Server side: where a client connects from (its IP address, or the id of the relay or of the platform user), so that connecting again does not give new attempts. The engine does not say it.
+    /// Null (the default): with <see cref="OIDDATlsDriver"/> the address the connection comes from; with another driver nobody knows it, and there is no limit for each address. The clients whose address
+    /// cannot be told (null, or an exception) share one limit.
     /// </summary>
     public static Func<uint, string> AddressOf { get; set; }
 
@@ -120,8 +122,7 @@ public static class OIDDAPlayerAuth
         AddressOf = null;
         AccountOf = null;
         Shared = new();
-        OIDDATransport.Security = null;
-        OIDDATransport.RequireProtected = false;
+        OIDDATransport.ResetForTests();
     }
 }
 
