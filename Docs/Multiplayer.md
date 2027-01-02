@@ -4,6 +4,8 @@ OIDDA adapts difficulty **per player** and, optionally, paces the whole session 
 multiplayer (split screen, hot seat) with no networking at all, and for networked games through the optional `OIDDANetwork`
 module. Single player is unchanged: with no extra player and no group, OIDDA behaves exactly as before.
 
+For a game where players compete, or have something to lose, read [NetworkSecurity.md](NetworkSecurity.md) too: the defaults are made for playing among friends.
+
 ## The three layers
 
 | Layer | What it gives you | Needs the network? |
@@ -148,7 +150,7 @@ been removed meanwhile; if `MaxGroups` is reached by then, the player goes to gr
 `SetPlayerGroup` only stores the id, which takes effect when a group config is assigned. The group id is not part of a saved profile:
 set it again when a player joins. On a remote client `SetPlayerGroup` does nothing and warns once.
 
-**Clients.** A client receives the state of every group and knows which group each player it receives is in (see "State format");
+**Clients.** By default a client receives the state of every group (see `GroupVisibility` below to limit it) and knows which group each player it receives is in (see "State format");
 the group members of its ORS follow its own group, and `ORS.TryGetGroupState(groupId, out state)` reads the others. On the server,
 `ORS.GetGroup` gives the group object itself.
 
@@ -159,9 +161,10 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 
 * **The server is the authority.** Analysis, rules and the Directors only run on the server or host. On a client the
   `OIDDAManager` stays idle.
-* **What a client receives.** By default only its own player's state and the group's. With `ReplicateStateToAll` every client
+* **What a client receives.** By default only its own player's state and that of every group. With `ReplicateStateToAll` every client
   also receives the state of other players (for example to show teammates): the players of its own group, or every player
-  with `OnlyOwnGroup` off (see "State format").
+  with `OnlyOwnGroup` off (see "State format"). `GroupVisibility` limits the groups a client is told about, and their players with them
+  (see [Group visibility](NetworkSecurity.md#group-visibility)).
 * **What a client can do.** Read state through the ORS (`CurrentState`, `CurrentIntensity`, `CurrentStress`, `CurrentFatigue`,
   `IsShouldSpawnEncounter`, `IsInFlowState`, `IsInGroupFlowState`, `Group*`, `LocalPlayerId`, `TryGetPlayerState`, `TryGetGroupState`).
   The snapshots of `TryGetPlayerState` and `TryGetGroupState` also carry `HasExperience`, `Frustration` and `ChallengeGap` of the
@@ -171,8 +174,10 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 * **Client metrics.** Off by default. If you turn on `AllowClientMetrics`, a client can report metrics that only exist on the
   client (a reaction time, say) with `ORS.QuickSender` (or `SenderValue` of a connected agent). The server accepts only the metrics listed in
   `AllowedClientMetrics`, clamps each value to the range given there, and limits each client to `MaxReportsPerSecond`. The
-  sender is taken from the network layer, never from the message, so a client can only report for itself.
-  **Invalid reports** (a name that is not allowed or is too long, or a value that is not a finite number) are logged once per
+  sender is taken from the network layer, never from the message, so a client can only report for itself. A modified client can still make up
+  any value within the range: put what decides the game in `ServerOnlyMetrics`, or check the reports with a validator
+  (see [Client metrics](NetworkSecurity.md#client-metrics)).
+  **Invalid reports** (a name that is not allowed or is too long, a value that is not a finite number, or a report the validator refused) are logged once per
   client and counted: more than `MaxMetricViolations` of them within `MetricViolationWindowSeconds` of the first removes the client
   from OIDDA. The engine has no way to disconnect a single client, so it stays connected to the network, but it gets no state, its
   reports are ignored, it is not registered again, its state is not kept for a return and its profile is not saved; the place it
@@ -186,17 +191,19 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 |---|---|---|
 | `ReplicateStateToAll` | off | See above. |
 | `OnlyOwnGroup` | on | With `ReplicateStateToAll`: each client only receives the players of its own group. Off: every player, whatever the group. |
+| `GroupVisibility` | AllGroups | The groups each client is told about: `AllGroups`, `OwnGroup`, or `AuthorizedGroups` (those that `OIDDAGroupAccess.Authorizer` allows). It comes before the two settings above. |
 | `StateChannel` | Reliable | Channel of the state messages: `Reliable` or `Unreliable` (see below). |
 | `StateSendInterval` | 0.1 s | Seconds between state messages. |
 | `ReconnectGraceSeconds` | 120 | How long the server keeps a disconnected player's state. 0 turns reconnection off. |
-| `SendPlayerKey` | on | Client side: send the player key so a reconnection is recognised. |
+| `SendPlayerKey` | on | Client side: send the player key (or the credential, when `OIDDAPlayerCredential.Provider` is set) so a reconnection is recognised. |
 | `SaveProfiles` | off | Server side: keep each player's profile between sessions (see Saving profiles). |
 | `ProfileAutosaveSeconds` | 60 | Seconds between saves of the connected players' profiles. 0: only when they leave and when the server stops. |
 | `AllowClientMetrics` | off | See above. |
 | `MaxReportsPerSecond` | 10 | Reports per second accepted from each client. |
 | `MaxMetricViolations` | 10 | A client that sends more invalid reports than this within the window is removed from OIDDA. 0 never removes anyone. |
 | `MetricViolationWindowSeconds` | 60 | Seconds, from a client's first invalid report, in which its invalid reports add up. |
-| `AllowedClientMetrics` | empty | The only metrics a client may report, with their range. |
+| `AllowedClientMetrics` | empty | The only metrics a client may report. Each has a range (`Min`, `Max`), its own limit of reports per second (`MaxPerSecond`, 0 for none) and `RequireVerification`, to use it only when the validator of the server agrees. |
+| `ServerOnlyMetrics` | empty | Metrics no client may ever report, even if they are in the list above. |
 
 Only one `OIDDANetworkSync` may be active: a second one warns and does nothing.
 
@@ -246,7 +253,7 @@ public sealed class MyCodec : IOIDDANetworkCodec
 ```
 
 Each player's message part tells which group the player is in, and the message carries the state of **every** group (none without
-a group config), so a client can show the state of all teams. On a client the group members of the ORS (`GroupState`,
+a group config), so a client can show the state of all teams. With another `GroupVisibility` it only carries the groups that client may see. On a client the group members of the ORS (`GroupState`,
 `GroupIntensity`, ...) follow the local player's group, and `ORS.TryGetGroupState(groupId, out state)` reads any group that was sent.
 The numbers are sent as 16-bit values (see "Message format"). Every snapshot also carries the Player Experience Model:
 `HasExperience`, `Frustration` (0-100) and `ChallengeGap` (-100..100). For a player they are its model's values (`HasExperience` is
@@ -273,13 +280,20 @@ the client creates on first use and keeps in a small file (`player.key` in OIDDA
 company, product and the folder name set in the OIDDA settings). It is not
 related to the user. The client sends it once per connection. If the server was keeping that player's state (they identified
 themselves before leaving and came back within `ReconnectGraceSeconds`), it is restored: values, Director state and age
-(so no new warm-up). The state is frozen while the player is away. A game with accounts can supply its own key:
+(so no new warm-up). The state is frozen while the player is away.
+
+The key is a secret, and it is all that is needed to be that player. A game can supply its own (`OIDDAPlayerKey.Provider`, 8 to 64 letters, digits, `-` or `_`),
+for example a random value kept in a cloud save, but **never an account id, a name or anything others can know or guess**. A game with accounts, or a competitive one, uses an
+**authenticator** instead: the client sends a credential, and the service of the game says which player it is.
 
 ```csharp
-OIDDAPlayerKey.Provider = () => myAccountId;   // 8 to 64 letters, digits, '-' or '_'
+OIDDAPlayerAuth.Authenticator = new MyAccounts();          // server: an IOIDDAPlayerAuthenticator
+OIDDAPlayerCredential.Provider = () => mySession.Ticket;   // client
 ```
 
-A key already used by a connected player cannot be claimed again, and at most 64 disconnected players are kept at once (the
+See [Authentication](NetworkSecurity.md#authentication), with a complete example.
+
+A key already used by a connected player cannot be claimed again. The disconnected players kept at once are as many as `OIDDAManager.MaxPlayers`, and never fewer than 64 (the
 oldest is dropped first). The server registers new clients at its next state update, so a key often arrives before the client has
 a player: it is kept and applied as soon as the player exists (logged as `Pending`, then counted as resumed or restored), and dropped
 if the client leaves first.
@@ -289,10 +303,10 @@ When the server stops (`NetworkManager.Stop`), every player is let go at once: a
 The clients can take about 30 seconds to notice (see [Troubleshooting](#troubleshooting)).
 
 The key travels in clear: the engine's default network driver (ENet) does not encrypt. Someone who can read the traffic can copy a
-key and take that player's kept state or profile. A game that needs more can supply keys bound to an account (see above) or use an
-encrypted transport.
+key and take that player's kept state or profile. A game that needs more uses an authenticator with tickets that are short-lived and good for one use, an
+encrypted transport, or both.
 
-**Changing level.** The clients stay connected while the server loads another level, and it keeps their keys: with the new `OIDDAManager`
+**Changing level.** The clients stay connected while the server loads another level, and it keeps their keys (or who the authenticator said they are): with the new `OIDDAManager`
 they are recognised without sending them again. Their state starts from that of the new level, unless `SaveProfiles` is on: then it goes on from
 their profile. The players kept for a return are dropped with the old level, and come back from their profile too.
 
@@ -300,7 +314,7 @@ their profile. The players kept for a return are dropped with the old level, and
 
 Reconnection keeps a player's state in memory for `ReconnectGraceSeconds`. To keep it **between sessions** (a later day, or after
 the server restarts), turn on `SaveProfiles` on the `OIDDANetworkSync` of the server. Everything happens on the server: a client never
-sends state, so it cannot change its own profile. Only identified players (the ones that sent a key) have a profile; the default
+sends state, so it cannot change its own profile. Only identified players (the ones that sent a key, or that the authenticator recognised) have a profile; the default
 player (id 0: the host in a listen server, or single player) has none, because its values live in the game's `GameplayGlobals`.
 
 - **What is saved:** the player's values (by name and type), the pacing state of their personal Director (state, intensity, stress,
@@ -315,29 +329,30 @@ player (id 0: the host in a listen server, or single player) has none, because i
   whichever is first. While the manager is off nothing is saved; when it is turned on again the connected players get their profiles back.
 - **When it is loaded:** when a player identifies and the server has nothing waiting for them in memory (see Reconnection). The
   result is logged as `Restored`. A value is applied only if the player has no value of that name yet, or one of the same type, so an
-  old profile cannot break a game that changed. A profile that is not valid (another version, damaged, not a number) is ignored as a
-  whole. The time they were away does not count: the profile is restored as it was saved.
+  old profile cannot break a game that changed. A profile that is not valid (another version, damaged, a number that is not finite, geometry that makes no sense) is ignored as a
+  whole, and nothing of it is applied. The time they were away does not count: the profile is restored as it was saved.
 - **When it is deleted:** never by itself. A profile stays until it is overwritten by the next save. A profile file is deleted only
   when the provider later saves that player successfully (so an old file cannot come back), or by `OIDDAProfileStore.Delete(key)`
   (for example when an account is deleted). There is no expiry in this version.
 
-**Where it is kept.** A game can set a provider (its own database or cloud save). It is separate from `OIDDAPlayerKey.Provider`,
-which only says *who* the player is:
+**Where it is kept.** A game can set a provider (its own database or cloud save). It is separate from the authenticator and from `OIDDAPlayerKey.Provider`,
+which only say *who* the player is. The key it gets is the profile id of the authenticator, or the player key without one (a secret: do not log it):
 
 ```csharp
 public sealed class MyProfiles : IOIDDAProfileProvider
 {
     public bool TrySave(string key, byte[] data) { /* store it, return true on success */ }
-    public bool TryLoad(string key, out byte[] data) { /* return false if there is none */ }
+    public bool TryLoad(string key, out byte[] data) { /* return false if there is none; throw if the database does not answer */ }
     public bool TryDelete(string key) { /* ... */ }
 }
 
 OIDDAProfileStore.Provider = new MyProfiles();
 ```
 
-The calls are synchronous and run on the server's game thread, so they must answer quickly. If there is no provider, or it returns
-`false` or throws, the profile is written to an **encrypted file** instead (one warning in the log). When loading, both places are
-looked at and the more recent profile wins.
+The calls are synchronous and run on the server's game thread, so they must answer quickly. If there is no provider, or saving returns
+`false` or throws, the profile is written to an **encrypted file** instead (the log says so). When loading, both places are
+looked at and the more recent profile wins. When `TryLoad` throws and there is no file, the player plays on without a profile, nothing is saved over the one that may be there, and the provider
+is asked again about every 5 seconds. A provider that fails 3 times in a row is left alone for 5 seconds, then for longer (see [When a provider fails](NetworkSecurity.md#when-a-provider-fails)).
 
 **The encrypted file.** AES-256-GCM, with a fresh random nonce at every save. The key is derived with HKDF-SHA256 from a secret and a
 random salt stored in each file. The file is bound to its player: a file copied under another player's name is refused, and a changed
@@ -355,7 +370,8 @@ OIDDAProfileStore.EncryptionKey = OIDDAProfileStore.KeyFromPassphrase(passphrase
 
 A key that is not 32 bytes long means no file is written or read. **If you set none, a random key is made and kept in
 `profiles/profile.secret`, next to the profiles.** That only stops casual reading and editing: anyone who can read the folder can
-read the key too. A file written with one key cannot be read with another (the profile is then simply not found).
+read the key too. A file written with one key cannot be read with another: the player starts from scratch, and the old file is kept as `.unreadable` next to the new one,
+to be used again if the right key comes back.
 
 ### Performance
 
@@ -378,7 +394,8 @@ paths. A type without a number is not sent.
 | `Color` | the sum of the channels |
 | `Transform`, `Matrix` | the length of the translation |
 
-The server clamps the number to the range given in `AllowedClientMetrics`. Send a float yourself if you need a different
+The server clamps the number to the range given in `AllowedClientMetrics`, and writes it in the type the variable has on the server: an `int` is rounded, a `bool` is true from 0.5,
+and a variable of any other type but `float` cannot be reported. Send a float yourself if you need a different
 conversion.
 
 ## Troubleshooting
@@ -388,13 +405,15 @@ conversion.
 | A client reads `Build` / 0 for everything | No state received yet, or no `OIDDANetworkSync` on the server, or the client is not connected, or **Enable Network** is off in the OIDDA settings (the log warns once). |
 | Nothing happens on the server | **Enable Network** is off in the OIDDA settings, or there is no `OIDDAManager` in the scene, or `OIDDANetworkSync` is missing or is a duplicate (check the log). |
 | `SetPlayerGroup` returns false | The player is not registered, or `MaxGroups` is reached (the log warns once). |
+| A client is not recognised with an authenticator | See `OIDDANetworkSync.GetAuthStatus(clientId)`: `None`, it sent nothing (`SendPlayerKey` off, or the credential provider gives null); `InUse`, the player is still connected from another client; `Unavailable`, the service does not answer (see the log). |
+| A client sees no group | `GroupVisibility` is `AuthorizedGroups` and `OIDDAGroupAccess.Authorizer` is not set, says no, or throws (see the log). |
 | "N client(s) have no player" warning | `OIDDAManager.MaxPlayers` is smaller than the number of connected clients. |
 | `QuickReceiver` throws on a client | By design: game variables live on the server. Read the replicated state instead. |
 | Profiles are not saved or restored | `SaveProfiles` is off, the player never sent a key (`SendPlayerKey` off on the client, or the key is not valid), or the file could not be written (see the warnings: no AES-GCM, an `EncryptionKey` that is not 32 bytes, a folder that cannot be written). |
 | A returning player starts fresh | `ReconnectGraceSeconds` is 0 or expired, `SendPlayerKey` is off on the client, or the key is not valid. Turn on `DebugMode` on the manager to see "identified / resumed" lines. |
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
-| A client ignores every state message | Server and client use a different codec (for example a custom `OIDDANetworkCodec.Current` set on one side only: install the same codec on both sides, and raise the Protocol Version in the Network Settings when the codec changes), or the client is not connected. |
-| Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics`, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
+| A client ignores every state message (the log warns that a message cannot be read) | Server and client use a different codec (for example a custom `OIDDANetworkCodec.Current` set on one side only: install the same codec on both sides, and raise the Protocol Version in the Network Settings when the codec changes), or the client is not connected. |
+| Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics` or is in `ServerOnlyMetrics`, it has `RequireVerification` and no validator verified it, the variable is not a number, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
 | The server stopped, but a client still reads its last state | The client has not noticed yet: in a test on one PC it stayed `Connected` for about 30 seconds after `NetworkManager.Stop` on the host. If that matters, tell the clients with a message of your own before you stop the server. |
 | A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
 
@@ -423,7 +442,7 @@ exact. Without HasExperience the frustration and the gap are written as 0.
 is not known. At most 255 resources; a name longer than 255 bytes is left out.
 
 A message is rejected as a whole (nothing of it is applied, and the last state and sequence number stay as they were) if its header flags,
-length, flags, state byte or player count are wrong, if a resource name is empty, repeated or not valid text, if HasExperience is off while the frustration or the gap is not 0, or if its
+length, flags, state byte or player count are wrong, if a resource name is empty, repeated or not valid text, if a player or a group is there twice, if it is longer than the longest message there can be (207858 bytes), if HasExperience is off while the frustration or the gap is not 0, or if its
 sequence number is not newer than the last applied; non-finite numbers become 0 and values are clamped to their legitimate range.
 
 ## Verification

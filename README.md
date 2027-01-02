@@ -79,7 +79,7 @@ ORS.Instance.DisconnectORSAgent(ORSType.ReceiverSender);
 # Multiplayer
 OIDDA supports multiplayer games with a **per-player** difficulty and an optional **group Director** that paces the whole session. It works for local multiplayer with no networking, and for networked games through the optional `OIDDANetwork` module (server-authoritative, with reconnection). The ORS stays the only API on the server, the host and the clients.
 
-See [Docs/Multiplayer.md](Docs/Multiplayer.md) for the guide.
+See [Docs/Multiplayer.md](Docs/Multiplayer.md) for the guide, and [Docs/NetworkSecurity.md](Docs/NetworkSecurity.md) before you make a competitive game with it: who the players are, what clients may report and see, and what is up to the game.
 
 ## Scenes
 Each level has one `OIDDAManager`, with the variables and the config of its scene.
