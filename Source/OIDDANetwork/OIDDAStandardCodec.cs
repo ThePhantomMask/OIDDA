@@ -12,7 +12,8 @@ namespace OIDDA.Network;
 /// values scaled to the range each one can have, and each snapshot also carries the frustration and the challenge gap of the
 /// Player Experience Model, and the risks that a resource runs out (see <c>OIDDAConfig.UseForecast</c>).
 /// Client and server must use the same codec.
-/// Decoding checks everything, so a malformed message is rejected instead of corrupting the client's state.
+/// Decoding checks everything, so a malformed message is rejected instead of corrupting the client's state. It allocates nothing that the length of the message
+/// does not pay for, and a message longer than <see cref="MaxMessageBytes"/> is not looked at.
 /// Every message is written straight into one array of exactly the right size.
 /// </summary>
 public sealed class OIDDAStandardCodec : IOIDDANetworkCodec
@@ -36,6 +37,9 @@ public sealed class OIDDAStandardCodec : IOIDDANetworkCodec
     const int SnapshotBytes = 1 + 5 * 2 + 1 + 2 + 2 + 2;
     const int PlayerBytes = 4 + 4 + SnapshotBytes;
     const int GroupBytes = 4 + SnapshotBytes;
+
+    /// <summary> The longest message there can be: every player, group and resource, with the longest names. </summary>
+    public const int MaxMessageBytes = HeaderBytes + MaxRisksPerMessage * (1 + MaxNameBytes) + MaxPlayersPerMessage * (PlayerBytes + MaxRisksPerMessage) + MaxGroupsPerMessage * (GroupBytes + MaxRisksPerMessage);
 
     // Snapshot flags: should spawn encounter, flow state, HasExperience.
     const byte SpawnFlag = 1, FlowFlag = 2, ExperienceFlag = 4;
@@ -102,11 +106,20 @@ public sealed class OIDDAStandardCodec : IOIDDANetworkCodec
     }
 
     /// <summary>
-    /// Decodes a message into <paramref name="frame"/>, which arrives empty. False on null or short data, wrong length, flags, state byte or resource names.
+    /// Decodes a message into <paramref name="frame"/>, which arrives empty. False on null, short or too long data, wrong length, flags, state byte or resource names, and
+    /// on a player or a group that is there twice. The frame is then left empty.
     /// </summary>
     public bool TryDecode(byte[] data, OIDDAStateFrame frame)
     {
-        if (data == null || data.Length < HeaderBytes || data[0] != 0) return false;
+        if (TryFill(data, frame)) return true;
+
+        frame.Clear();
+        return false;
+    }
+
+    static bool TryFill(byte[] data, OIDDAStateFrame frame)
+    {
+        if (data == null || data.Length < HeaderBytes || data.Length > MaxMessageBytes || data[0] != 0) return false;
 
         int playerCount = data[1] | (data[2] << 8);
         if (playerCount > MaxPlayersPerMessage) return false;
@@ -123,7 +136,7 @@ public sealed class OIDDAStandardCodec : IOIDDANetworkCodec
             offset += 8;
 
             if (!TryReadSnapshot(data, names, ref offset, out var snapshot)) return false;
-            frame.Players[id] = snapshot;
+            if (!frame.Players.TryAdd(id, snapshot)) return false;
             frame.PlayerGroups[id] = groupId;
         }
 
@@ -133,7 +146,7 @@ public sealed class OIDDAStandardCodec : IOIDDANetworkCodec
             offset += 4;
 
             if (!TryReadSnapshot(data, names, ref offset, out var snapshot)) return false;
-            frame.Groups[id] = snapshot;
+            if (!frame.Groups.TryAdd(id, snapshot)) return false;
         }
 
         frame.Sequence = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(3));

@@ -35,9 +35,13 @@ static partial class PemTests
 
         public void Connect(params uint[] clients) => NetworkManager.Clients = clients.Select(id => new NetworkClient { ClientId = id }).ToArray();
 
-        public void LoadManager(int maxPlayers = 8)
+        public void LoadManager(int maxPlayers = 8, bool groups = false)
         {
-            Manager = new World(3, 0f, 0f).Start(60f, m => m.MaxPlayers = maxPlayers).Manager;
+            Manager = new World(3, 0f, 0f).Start(60f, m =>
+            {
+                m.MaxPlayers = maxPlayers; m.MaxGroups = 16;
+                if (groups) m.GroupConfig = new JsonAssetReference<OIDDAGroupConfig> { Instance = new OIDDAGroupConfig { JoinWarmupSeconds = 0f } };
+            }).Manager;
             OIDDAPlugin.Instance.Settings.EnableNetwork = true;
         }
 
@@ -59,6 +63,8 @@ static partial class PemTests
         public void Dispose()
         {
             Sync.OnDisable(); _plugin.Deinitialize(); OIDDANetworkSync.ForgetActive(); OIDDAProfileStore.ResetForTests(); Connect();
+            OIDDAPlayerAuth.Authenticator = null; OIDDAClientMetrics.Validator = null; OIDDAGroupAccess.Authorizer = null; OIDDAPlayerCredential.Provider = null; OIDDAPlayerKey.Provider = null;
+            OIDDANetworkCodec.Current = null; OIDDAProviderGuard.Clock = OIDDAProviderGuard.DefaultClock;
             NetworkManager.Set(NetworkManagerMode.Offline, NetworkConnectionState.Offline);
             if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
         }

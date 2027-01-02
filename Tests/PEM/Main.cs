@@ -111,11 +111,14 @@ static partial class Program
             return 0;
         }
 #if PEM
-        // No arguments: every test, with the two traces of master 92849e1 copied next to the program.
-        if (args.Length == 0)
-            args = new[] { "--compare", Path.Combine(AppContext.BaseDirectory, "golden-master-92849e1.txt"),
-                           Path.Combine(AppContext.BaseDirectory, "golden-master-92849e1-null.txt") };
-        return PemTests.Run(args);
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        // The two traces of master 92849e1, copied next to the program.
+        var traces = new[] { "--compare", Path.Combine(AppContext.BaseDirectory, "golden-master-92849e1.txt"),
+                             Path.Combine(AppContext.BaseDirectory, "golden-master-92849e1-null.txt") };
+        if (args.Length > 0 && args[0] == "--parallel") return PemTests.RunParallel(args.Length > 1 ? int.Parse(args[1]) : 4);
+        if (args.Length > 1 && args[0] == "--only") return PemTests.RunOnly(args[1], traces);
+        // No arguments: every test.
+        return PemTests.Run(args.Length == 0 ? traces : args);
 #else
         Console.WriteLine("Built without PEM: use --golden / --golden-null to write the traces of this source tree.");
         return 0;

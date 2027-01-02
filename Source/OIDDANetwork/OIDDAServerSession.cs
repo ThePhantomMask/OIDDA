@@ -32,6 +32,20 @@ public interface IOIDDAPlayerHost
 
     bool WriteMetric(uint playerId, string name, float value);
 
+    /// <summary> The number a variable of a player has now. False if the host cannot tell. </summary>
+    bool TryReadMetric(uint playerId, string name, out float value)
+    {
+        value = 0f;
+        return false;
+    }
+
+    /// <summary> Gives a player its starting state again, in the group it is in. False if it could not be put back in play. </summary>
+    bool ResetPlayer(uint playerId)
+    {
+        UnregisterPlayer(playerId);
+        return RegisterPlayer(playerId);
+    }
+
     /// <summary> The profile of a player (see <c>OIDDAProfile</c>) to keep between sessions, or null if there is none. </summary>
     byte[] CaptureProfile(uint playerId) => null;
 
@@ -58,28 +72,6 @@ public readonly struct OutgoingState
     }
 }
 
-/// <summary> What happened to a player key a client sent. </summary>
-public enum IdentifyResult
-{
-    /// <summary> Ignored: invalid, duplicate, unknown sender, or reconnection is off. </summary>
-    Rejected,
-
-    /// <summary> The key now belongs to this player; nothing was waiting for it. </summary>
-    Identified,
-
-    /// <summary> A returning player: their previous state was restored. </summary>
-    Resumed,
-
-    /// <summary> A player seen in an earlier session: their saved profile was loaded. </summary>
-    Restored,
-
-    /// <summary>
-    /// The key arrived before the sender got a player (the server registers new clients on its next state update): it is kept and
-    /// applied as soon as the player exists, as long as the client stays connected.
-    /// </summary>
-    Pending
-}
-
 /// <summary> Counters of the reconnection logic, for debugging and tests. </summary>
 public struct OIDDASessionStats
 {
@@ -96,6 +88,18 @@ public struct OIDDASessionStats
 
     /// <summary> Clients removed for repeated invalid metric reports. </summary>
     public int Kicked;
+
+    /// <summary> Clients recognised by the authenticator. </summary>
+    public int Authenticated;
+
+    /// <summary> Credentials refused. </summary>
+    public int Refused;
+
+    /// <summary> Identities that ended because the credential expired. </summary>
+    public int Lapsed;
+
+    /// <summary> Identities that were withdrawn while in use. </summary>
+    public int Revoked;
 }
 
 /// <summary>
@@ -103,7 +107,7 @@ public struct OIDDASessionStats
 /// handles metric reports and recognises returning players. The player id is the client id: the host's own player is 0
 /// (the default player), remote clients start from 1, as the engine assigns them.
 /// </summary>
-public sealed class OIDDAServerSession
+public sealed partial class OIDDAServerSession
 {
     /// <summary>
     /// Biggest message (in bytes) sent on an unreliable channel. A bigger one is split into parts by the engine and losing any part
@@ -115,6 +119,7 @@ public sealed class OIDDAServerSession
     {
         public object Token;
         public float ExpiresAt;
+        public bool Unloaded;
     }
 
     readonly IOIDDAPlayerHost _host;
@@ -149,7 +154,15 @@ public sealed class OIDDAServerSession
     readonly Dictionary<string, uint> _playerByKey = new();
     readonly Dictionary<string, Parked> _parked = new();
 
-    // Keys sent by clients that had no player yet, applied once they have one.
+    // Players whose saved profile could not be looked for. They play on, but are not saved: it would replace the profile that may be there.
+    const float LoadRetrySeconds = 5f;
+    readonly HashSet<uint> _unloaded = new();
+    float _nextLoadRetry = -1f;
+
+    readonly OIDDAProviderGuard _codecGuard = new("The network codec, writing a message,", "the message is not sent");
+    bool _warnedTooMany;
+
+    // Keys (or credentials) sent by clients that had no player yet, applied once they have one.
     readonly Dictionary<uint, string> _pendingKeys = new();
     readonly List<uint> _pendingScratch = new();
 
@@ -241,8 +254,10 @@ public sealed class OIDDAServerSession
     /// </summary>
     public void Reconcile(List<uint> connectedRemoteIds, bool defaultPlayerIsReal, float now = 0f)
     {
+        _now = now;
         _host.SetDefaultPlayerIsReal(defaultPlayerIsReal);
         PurgeExpired(now);
+        RetryLoads(now);
         Autosave(now);
 
         _connected.Clear();
@@ -291,7 +306,9 @@ public sealed class OIDDAServerSession
             if (freedSlot) _rejected.Clear();
         }
 
+        ApplyExpectedIdentities(now);
         ApplyPendingKeys(now);
+        UpdateIdentities(now);
     }
 
     /// <summary>
@@ -308,13 +325,23 @@ public sealed class OIDDAServerSession
         _rejected.Clear();
         _kicked.Clear();
         _pendingKeys.Clear();
+        _expectedIdentities.Clear();
         _connected.Clear();
     }
 
     void RemovePlayer(uint id, float now)
     {
         Leave(id, now);
+        Forget(id);
+    }
+
+    void Forget(uint id)
+    {
         _players.Remove(id);
+        _identities.Remove(id);
+        _unloaded.Remove(id);
+        _reports.Remove(id);
+        _authorizerRetryAt.Remove(id);
         _needReliable.Remove(id);
         _targetCache.Remove(id);
         _gate?.Forget(id);
@@ -342,9 +369,10 @@ public sealed class OIDDAServerSession
     /// <summary> Keys waiting for their sender to get a player (for tests). </summary>
     internal int PendingKeyCount => _pendingKeys.Count;
 
-    // A player who identified themselves can come back: keep their state aside. Anyone else is simply removed.
     void SaveProfile(uint id, string key)
     {
+        if (_unloaded.Contains(id)) return;
+
         var profile = _host.CaptureProfile(id);
         if (profile != null && OIDDAProfileStore.Save(key, profile)) _stats.Saved++;
     }
@@ -382,13 +410,25 @@ public sealed class OIDDAServerSession
     {
         if (!_saveProfiles) return;
 
-        foreach (var pair in _keyByPlayer) SaveProfile(pair.Key, pair.Value);
+        foreach (var pair in CopyOf(_keyByPlayer)) SaveProfile(pair.Key, pair.Value);
     }
 
-    /// <summary> Adds the key of every client that sent one, by client id: for the session that takes the place of this one. </summary>
+    // For the calls to the code of the game (a provider), which may call this session.
+    static KeyValuePair<uint, string>[] CopyOf(Dictionary<uint, string> keys)
+    {
+        var copy = new KeyValuePair<uint, string>[keys.Count];
+        ((ICollection<KeyValuePair<uint, string>>)keys).CopyTo(copy, 0);
+        return copy;
+    }
+
+    /// <summary>
+    /// Adds the key of every client that sent one, by client id: for the session that takes the place of this one. With an <see cref="Authenticator"/> only the
+    /// credentials that have not been looked at yet.
+    /// </summary>
     public void CopyKeys(Dictionary<uint, string> into)
     {
         foreach (var pair in _pendingKeys) into[pair.Key] = pair.Value;
+        if (Authenticator != null) return; // those are profile ids, not what the clients sent
         foreach (var pair in _keyByPlayer) into[pair.Key] = pair.Value;
     }
 
@@ -409,26 +449,68 @@ public sealed class OIDDAServerSession
     {
         if (!_saveProfiles) return;
 
-        foreach (var pair in _keyByPlayer) TryRestoreProfile(pair.Key, pair.Value);
+        foreach (var pair in CopyOf(_keyByPlayer)) TryRestoreProfile(pair.Key, pair.Value);
     }
 
     bool TryRestoreProfile(uint id, string key)
     {
-        if (!OIDDAProfileStore.TryLoad(key, out var profile) || !_host.RestoreProfile(id, profile)) return false;
+        _unloaded.Remove(id);
+        switch (OIDDAProfileStore.Load(key, out var profile))
+        {
+            case ProfileLoad.Failed:
+                _unloaded.Add(id);
+                return false;
+            case ProfileLoad.NotFound:
+                return false;
+        }
+
+        if (!_host.RestoreProfile(id, profile))
+        {
+            // The profile is good (the store has checked it), so what failed is putting it into the player: it must not be lost for that.
+            Debug.LogWarning($"[OIDDA Network] The saved profile of client {id} could not be applied: it is tried again, and nothing is saved over it meanwhile.");
+            _unloaded.Add(id);
+            return false;
+        }
 
         _stats.Restored++;
         _needReliable.Add(id);
         return true;
     }
 
+    // The profiles that could not be looked for when their players arrived.
+    void RetryLoads(float now)
+    {
+        if (_unloaded.Count == 0)
+        {
+            _nextLoadRetry = -1f;
+            return;
+        }
+
+        if (_nextLoadRetry >= 0f && now < _nextLoadRetry) return;
+
+        bool first = _nextLoadRetry < 0f;
+        _nextLoadRetry = now + LoadRetrySeconds;
+        if (first) return;
+
+        foreach (var pair in CopyOf(_keyByPlayer))
+            if (_unloaded.Contains(pair.Key)) TryRestoreProfile(pair.Key, pair.Value);
+    }
+
+    void Unbind(uint id)
+    {
+        if (_keyByPlayer.Remove(id, out var key)) _playerByKey.Remove(key);
+        _unloaded.Remove(id);
+    }
+
+    // A player who identified themselves can come back: keep their state aside. Anyone else is simply removed.
     void Leave(uint id, float now)
     {
         if (_keyByPlayer.TryGetValue(id, out var key))
         {
-            _keyByPlayer.Remove(id);
-            _playerByKey.Remove(key);
-
             if (_saveProfiles) SaveProfile(id, key);
+
+            bool unloaded = _unloaded.Contains(id);
+            Unbind(id);
 
             if (_graceSeconds > 0f && _maxParked > 0)
             {
@@ -436,7 +518,7 @@ public sealed class OIDDAServerSession
                 if (token != null)
                 {
                     EvictOldestIfFull();
-                    _parked[key] = new Parked { Token = token, ExpiresAt = now + _graceSeconds };
+                    _parked[key] = new Parked { Token = token, ExpiresAt = now + _graceSeconds, Unloaded = unloaded };
                     _stats.Parked++;
                     return;
                 }
@@ -484,10 +566,16 @@ public sealed class OIDDAServerSession
     /// The sender id comes from the network layer. One key per connection, and a key already used by a connected player is refused.
     /// A key from a client that has no player yet is kept (<see cref="IdentifyResult.Pending"/>) and applied by the next
     /// <see cref="Reconcile(List{uint}, bool, float)"/> that registers it; it is dropped if the client leaves first.
+    /// With an <see cref="Authenticator"/> the client sends a credential instead, and the authenticator says which player it is.
     /// </summary>
     public IdentifyResult HandleIdentify(uint senderId, string key, float now)
     {
-        if ((_graceSeconds <= 0f && !_saveProfiles) || !OIDDAPlayerKey.IsValid(key)) return IdentifyResult.Rejected;
+        if (Authenticator != null)
+        {
+            if (!OIDDAPlayerCredential.IsValid(key)) return IdentifyResult.Rejected;
+        }
+        else if ((_graceSeconds <= 0f && !_saveProfiles) || !OIDDAPlayerKey.IsValid(key)) return IdentifyResult.Rejected;
+
         if (senderId == OIDDANetworkIds.Server || _kicked.Contains(senderId)) return IdentifyResult.Rejected;
 
         if (!_players.Contains(senderId))
@@ -497,7 +585,18 @@ public sealed class OIDDAServerSession
             return IdentifyResult.Pending;
         }
 
+        if (Authenticator != null) return HandleCredential(senderId, key, now);
         if (_keyByPlayer.ContainsKey(senderId) || _playerByKey.ContainsKey(key)) return IdentifyResult.Rejected;
+
+        return Bind(senderId, key, now, false);
+    }
+
+    // The client is the player of this key (or profile id), which nobody is using: it gets back its state. goesOn: it has it already.
+    IdentifyResult Bind(uint senderId, string key, float now, bool goesOn)
+    {
+        _keyByPlayer[senderId] = key;
+        _playerByKey[key] = senderId;
+        if (goesOn) return IdentifyResult.Identified;
 
         var result = IdentifyResult.Identified;
 
@@ -510,14 +609,12 @@ public sealed class OIDDAServerSession
                 _stats.Resumed++;
                 result = IdentifyResult.Resumed;
                 _needReliable.Add(senderId); // their state jumped back: make sure they get it
+                if (parked.Unloaded) _unloaded.Add(senderId);
             }
         }
 
         // Nobody was waiting in memory: maybe the player was here in an earlier session.
         if (result == IdentifyResult.Identified && _saveProfiles && TryRestoreProfile(senderId, key)) result = IdentifyResult.Restored;
-
-        _keyByPlayer[senderId] = key;
-        _playerByKey[key] = senderId;
         return result;
     }
 
@@ -531,6 +628,7 @@ public sealed class OIDDAServerSession
     /// those are marked reliable.
     /// With <paramref name="replicateToAll"/> and <paramref name="onlyOwnGroup"/> each client receives only the players of its own group:
     /// one message per group that has clients, instead of one for everybody.
+    /// <see cref="GroupVisibility"/> comes before all of this: a client is never sent the state of a group it may not see, nor that of its players, only its own.
     /// </summary>
     public List<OutgoingState> BuildMessages(bool replicateToAll, bool includeHostPlayer, bool allowUnreliable = false, bool onlyOwnGroup = false)
     {
@@ -539,6 +637,7 @@ public sealed class OIDDAServerSession
 
         unchecked { _sequence++; }
 
+        if (GroupVisibility != OIDDAGroupVisibility.AllGroups) return BuildMessagesPerView(replicateToAll, includeHostPlayer, allowUnreliable, onlyOwnGroup);
         if (replicateToAll && onlyOwnGroup) return BuildMessagesPerGroup(includeHostPlayer, allowUnreliable);
 
         _groupStates.Clear();
@@ -553,7 +652,7 @@ public sealed class OIDDAServerSession
             if (includeHostPlayer && _host.TryGetPlayerState(OIDDANetworkIds.Server, out var hostState))
                 _entries.Add((OIDDANetworkIds.Server, _host.GetPlayerGroup(OIDDANetworkIds.Server), hostState));
 
-            AddMessage(AllTargets(), OIDDANetworkCodec.Encode(_entries, _groupStates, _sequence), allowUnreliable);
+            AddMessage(AllTargets(), _entries, _groupStates, allowUnreliable);
             return _messages;
         }
 
@@ -563,30 +662,38 @@ public sealed class OIDDAServerSession
             if (_host.TryGetPlayerState(id, out var own)) _entries.Add((id, _host.GetPlayerGroup(id), own));
             else if (_groupStates.Count == 0) continue;
 
-            AddMessage(TargetOf(id), OIDDANetworkCodec.Encode(_entries, _groupStates, _sequence), allowUnreliable);
+            AddMessage(TargetOf(id), _entries, _groupStates, allowUnreliable);
         }
         return _messages;
     }
 
-    // Everyone's state, but each client only gets the players of its own group (and every group's state).
-    List<OutgoingState> BuildMessagesPerGroup(bool includeHostPlayer, bool allowUnreliable)
+    // The groups, the players and who is in which group.
+    void CollectEntries(bool includeHostPlayer)
     {
         _groupStates.Clear();
         _host.GetGroupStates(_groupStates);
 
         _entries.Clear();
         _memberships.Clear();
-        _distinctGroups.Clear();
         foreach (var id in _players)
         {
             uint groupId = _host.GetPlayerGroup(id);
             _memberships.Add((id, groupId));
-            if (!_distinctGroups.Contains(groupId)) _distinctGroups.Add(groupId);
             if (_host.TryGetPlayerState(id, out var snapshot)) _entries.Add((id, groupId, snapshot));
         }
 
         if (includeHostPlayer && _host.TryGetPlayerState(OIDDANetworkIds.Server, out var hostState))
             _entries.Add((OIDDANetworkIds.Server, _host.GetPlayerGroup(OIDDANetworkIds.Server), hostState));
+    }
+
+    // Everyone's state, but each client only gets the players of its own group (and every group's state).
+    List<OutgoingState> BuildMessagesPerGroup(bool includeHostPlayer, bool allowUnreliable)
+    {
+        CollectEntries(includeHostPlayer);
+
+        _distinctGroups.Clear();
+        for (int i = 0; i < _memberships.Count; i++)
+            if (!_distinctGroups.Contains(_memberships[i].GroupId)) _distinctGroups.Add(_memberships[i].GroupId);
 
         for (int g = 0; g < _distinctGroups.Count; g++)
         {
@@ -600,7 +707,7 @@ public sealed class OIDDAServerSession
             for (int i = 0; i < _entries.Count; i++)
                 if (_entries[i].GroupId == groupId) _groupEntries.Add(_entries[i]);
 
-            AddMessage(TargetsOfGroup(groupId), OIDDANetworkCodec.Encode(_groupEntries, _groupStates, _sequence), allowUnreliable);
+            AddMessage(TargetsOfGroup(groupId), _groupEntries, _groupStates, allowUnreliable);
         }
 
         ForgetEmptyGroupTargets();
@@ -610,12 +717,7 @@ public sealed class OIDDAServerSession
     // The clients of a group (in _members), as an array that is reused while the group's clients stay the same.
     uint[] TargetsOfGroup(uint groupId)
     {
-        if (_groupTargets.TryGetValue(groupId, out var cached) && cached.Length == _members.Count)
-        {
-            bool same = true;
-            for (int i = 0; same && i < cached.Length; i++) same = cached[i] == _members[i];
-            if (same) return cached;
-        }
+        if (_groupTargets.TryGetValue(groupId, out var cached) && SameIds(cached, _members)) return cached;
 
         var targets = _members.ToArray();
         _groupTargets[groupId] = targets;
@@ -657,8 +759,56 @@ public sealed class OIDDAServerSession
         return target;
     }
 
-    void AddMessage(uint[] targets, byte[] payload, bool allowUnreliable)
+    void AddMessage(uint[] targets, List<(uint Id, uint GroupId, OIDDAStateSnapshot State)> players, List<KeyValuePair<uint, OIDDAStateSnapshot>> groups, bool allowUnreliable)
     {
+        if (players.Count > OIDDAStandardCodec.MaxPlayersPerMessage && OIDDANetworkCodec.Current == OIDDAStandardCodec.Instance)
+        {
+            targets = SendLeftOut(targets, players, groups, allowUnreliable);
+            if (targets.Length == 0) return;
+        }
+        Encode(targets, players, groups, allowUnreliable);
+    }
+
+    // More players than a message has room for: the clients whose own state would be among those left out get a message of their own, where it comes first.
+    // Returns the other clients.
+    uint[] SendLeftOut(uint[] targets, List<(uint Id, uint GroupId, OIDDAStateSnapshot State)> players, List<KeyValuePair<uint, OIDDAStateSnapshot>> groups, bool allowUnreliable)
+    {
+        if (!_warnedTooMany)
+        {
+            _warnedTooMany = true;
+            Debug.LogWarning($"[OIDDA Network] {players.Count} players do not fit in one message ({OIDDAStandardCodec.MaxPlayersPerMessage} at most): each client gets its own state and only a part of the others. Use Only Own Group, or turn Replicate State To All off.");
+        }
+
+        List<uint> rest = null;
+        for (int i = OIDDAStandardCodec.MaxPlayersPerMessage; i < players.Count; i++)
+        {
+            uint id = players[i].Id;
+            if (System.Array.IndexOf(targets, id) < 0) continue;
+
+            (players[0], players[i]) = (players[i], players[0]);
+            Encode(TargetOf(id), players, groups, allowUnreliable);
+            (players[0], players[i]) = (players[i], players[0]);
+            (rest ??= new List<uint>(targets)).Remove(id);
+        }
+        return rest?.ToArray() ?? targets;
+    }
+
+    void Encode(uint[] targets, List<(uint Id, uint GroupId, OIDDAStateSnapshot State)> players, List<KeyValuePair<uint, OIDDAStateSnapshot>> groups, bool allowUnreliable)
+    {
+        if (!_codecGuard.CanCall) return;
+
+        byte[] payload;
+        try
+        {
+            payload = OIDDANetworkCodec.Encode(players, groups, _sequence);
+            _codecGuard.Succeeded();
+        }
+        catch (System.Exception e)
+        {
+            _codecGuard.Failed(e);
+            return;
+        }
+
         bool reliable = !allowUnreliable || payload.Length > MaxUnreliableBytes || AnyNeedsReliable(targets);
         if (reliable && _needReliable.Count > 0)
             for (int i = 0; i < targets.Length; i++) _needReliable.Remove(targets[i]);
@@ -675,35 +825,12 @@ public sealed class OIDDAServerSession
         return false;
     }
 
-    /// <summary>
-    /// Handles a metric a client reported. The sender id comes from the network layer, never from the message, so a client
-    /// can only report for itself. Invalid reports (not a metric the client may report, or not a finite number) are counted and
-    /// past the limit the client is removed (see <see cref="Kicked"/>); reports over the rate limit are only dropped.
-    /// </summary>
-    public bool HandleReport(uint senderId, string name, float value, float now)
-    {
-        // A client that was removed is not in _players, so its reports end here.
-        if (_gate == null || !_players.Contains(senderId)) return false;
-
-        switch (_gate.Check(senderId, name, value, now, out var clamped))
-        {
-            case OIDDAMetricVerdict.Accepted:
-                return _host.WriteMetric(senderId, name, clamped);
-            case OIDDAMetricVerdict.Invalid:
-                NoteInvalidReport(senderId, name, now);
-                return false;
-            default:
-                // Too many reports: the gate already dropped it, and a client that is merely too fast is not punished.
-                return false;
-        }
-    }
-
     // An invalid report: warn once per client, and count it. Past the limit within the window the client is removed.
     void NoteInvalidReport(uint senderId, string name, float now)
     {
         if (_warnedInvalid.Add(senderId))
         {
-            Debug.LogWarning($"OIDDA: client {senderId} sent a metric report that was rejected ('{ShortName(name)}'): the name must be on the allowed list and the value a finite number." +
+            Debug.LogWarning($"OIDDA: client {senderId} sent a metric report that was rejected ('{ShortName(name)}'): the name must be on the allowed list and the value a finite number that the game can believe." +
                              (_maxViolations > 0 ? " Repeated invalid reports remove the client from OIDDA." : ""));
         }
 
@@ -729,22 +856,11 @@ public sealed class OIDDAServerSession
     {
         _host.UnregisterPlayer(id);
 
-        _players.Remove(id);
-        _needReliable.Remove(id);
-        _targetCache.Remove(id);
-        _gate?.Forget(id);
-        _violations.Remove(id);
-        _warnedInvalid.Remove(id);
+        Unbind(id);
+        Forget(id);
         _pendingKeys.Remove(id);
 
-        if (_keyByPlayer.TryGetValue(id, out var key))
-        {
-            _keyByPlayer.Remove(id);
-            _playerByKey.Remove(key);
-        }
-
         _kicked.Add(id);
-        _allTargetsDirty = true;
         _stats.Kicked++;
 
         // A place was freed: clients that were refused for lack of room may try again.
@@ -753,7 +869,7 @@ public sealed class OIDDAServerSession
         Debug.LogWarning($"OIDDA: client {id} was removed for repeated invalid metric reports. It stays connected to the network, but OIDDA ignores it from now on.");
     }
 
-    // A metric name as it may be shown in the log: cut to the longest allowed name, without control characters.
+    // A metric name as it may be shown in the log: cut to the longest allowed name, and only plain characters (others could pass for the end of the line).
     static string ShortName(string name)
     {
         if (string.IsNullOrEmpty(name)) return "";
@@ -761,7 +877,7 @@ public sealed class OIDDAServerSession
         var cut = name.Length > OIDDAMetricGate.MaxNameLength ? name.Substring(0, OIDDAMetricGate.MaxNameLength) + "..." : name;
         var chars = cut.ToCharArray();
         for (int n = 0; n < chars.Length; n++)
-            if (chars[n] < ' ') chars[n] = '?';
+            if (chars[n] < ' ' || chars[n] > '~') chars[n] = '?';
         return new string(chars);
     }
 }

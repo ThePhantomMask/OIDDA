@@ -1,4 +1,5 @@
-﻿using OIDDA.Data;
+﻿using FlaxEngine;
+using OIDDA.Data;
 using System;
 
 namespace OIDDA.Network;
@@ -14,7 +15,16 @@ public sealed class OIDDAStateCache : IOIDDAStateProvider
     OIDDAStateFrame _current = new();
     OIDDAStateFrame _incoming = new();
     ushort _lastSequence;
-    bool _hasSequence;
+    bool _hasSequence, _warnedUnreadable;
+
+    /// <summary> Messages taken since the game started. </summary>
+    public int AppliedMessages { get; private set; }
+
+    /// <summary> Messages that could not be read (a fault, or a server with another codec). </summary>
+    public int UnreadableMessages { get; private set; }
+
+    /// <summary> Messages that arrived late or twice. Normal on an unreliable channel. </summary>
+    public int LateMessages { get; private set; }
 
     public OIDDAStateCache(INetworkEnvironment env) => _env = env;
 
@@ -82,13 +92,28 @@ public sealed class OIDDAStateCache : IOIDDAStateProvider
     public bool Apply(byte[] payload, uint senderId)
     {
         if (IsAuthority || senderId != OIDDANetworkIds.Server) return false;
-        if (!OIDDANetworkCodec.TryDecode(payload, _incoming)) return false;
-        if (_hasSequence && !OIDDANetworkCodec.IsNewer(_incoming.Sequence, _lastSequence)) return false;
+        if (!OIDDANetworkCodec.TryDecode(payload, _incoming))
+        {
+            UnreadableMessages++;
+            if (!_warnedUnreadable)
+            {
+                _warnedUnreadable = true;
+                Debug.LogWarning($"[OIDDA Network] A state message of the server cannot be read ({payload?.Length ?? 0} bytes) and is ignored. If it goes on, server and client do not use the same codec or version.");
+            }
+            return false;
+        }
+
+        if (_hasSequence && !OIDDANetworkCodec.IsNewer(_incoming.Sequence, _lastSequence))
+        {
+            LateMessages++;
+            return false;
+        }
 
         // Every message is the complete picture of what this client may see, so it replaces the previous one.
         (_current, _incoming) = (_incoming, _current);
         _lastSequence = _current.Sequence;
         _hasSequence = true;
+        AppliedMessages++;
         return true;
     }
 
@@ -96,7 +121,7 @@ public sealed class OIDDAStateCache : IOIDDAStateProvider
     public void Clear()
     {
         _current.Clear();
-        _hasSequence = false;
+        _hasSequence = _warnedUnreadable = false;
     }
 
     // Same conversion as the server uses to score a metric (see OIDDAValue); a double is also accepted here.

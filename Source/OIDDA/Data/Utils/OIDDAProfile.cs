@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 
 namespace OIDDA.Data;
 
@@ -14,6 +15,8 @@ namespace OIDDA.Data;
 /// Numbers are stored as 32-bit floats, so a position keeps float precision even with large worlds. A texture is stored as its
 /// asset id and loaded again when the profile is restored; a texture that was created at run time (virtual) or is missing is left out.
 /// On restore a value is applied only if the player already has a value of the same type under that name, or none at all.
+/// A value that makes no sense is neither saved nor accepted: a number that is not finite, a sphere with a negative radius, a box whose minimum is above its
+/// maximum, a rotation that is almost zero. A rotation that is not normalized is normalized; one that is all zeros (never set) becomes no rotation.
 /// </remarks>
 public static class OIDDAProfile
 {
@@ -27,6 +30,9 @@ public static class OIDDAProfile
     /// <summary> Biggest profile, in bytes: a bigger one is not written and is not read. </summary>
     public const int MaxBytes = 64 * 1024;
 
+    // Throws on bytes that are not text, instead of replacing them.
+    static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
     // Written to disk: never renumber.
     enum Tag : byte
     {
@@ -36,7 +42,8 @@ public static class OIDDAProfile
 
     /// <summary>
     /// The profile of a player, or null if it cannot be made (no store, or bigger than <see cref="MaxBytes"/>). Values of a type
-    /// that cannot be saved, with an empty or too long name, or beyond <see cref="MaxValues"/>, are left out.
+    /// that cannot be saved, that make no sense (see the remarks of <see cref="OIDDAProfile"/>), with a name that is empty, too long or not valid text, or beyond
+    /// <see cref="MaxValues"/>, are left out.
     /// </summary>
     public static byte[] Capture(OIDDAContext context)
     {
@@ -48,13 +55,13 @@ public static class OIDDAProfile
 
         w.Write(Version);
         w.Write(DateTime.UtcNow.Ticks);
-        w.Write(context.Age);
+        w.Write(FiniteOr0(context.Age));
         w.Write((byte)director.CurrentState);
-        w.Write(director.CurrentIntensity);
-        w.Write(director.StressLevel);
-        w.Write(director.FatigueLevel);
-        w.Write(director.EngagementLevel);
-        w.Write(director.StateTimer);
+        w.Write(FiniteOr0(director.CurrentIntensity));
+        w.Write(FiniteOr0(director.StressLevel));
+        w.Write(FiniteOr0(director.FatigueLevel));
+        w.Write(FiniteOr0(director.EngagementLevel));
+        w.Write(FiniteOr0(director.StateTimer));
 
         w.Flush();
         long countAt = stream.Position;
@@ -64,7 +71,7 @@ public static class OIDDAProfile
         foreach (var pair in context.Store.Values)
         {
             if (count >= MaxValues) break;
-            if (string.IsNullOrEmpty(pair.Key) || pair.Key.Length > MaxNameLength) continue;
+            if (string.IsNullOrEmpty(pair.Key) || pair.Key.Length > MaxNameLength || !IsText(pair.Key)) continue;
 
             w.Flush();
             long start = stream.Position;
@@ -88,59 +95,143 @@ public static class OIDDAProfile
     }
 
     /// <summary>
-    /// Puts a profile back into a player: the Director state, the age and the values. Nothing is applied unless the whole block is
-    /// valid (version, sizes, finite numbers, known types).
+    /// Puts a profile back into a player: the Director state, the age and the values. The block is first read and checked as a whole (version, sizes, names,
+    /// types, and that every number makes sense): if anything in it is wrong false is returned and the player is left as it was.
     /// </summary>
     public static bool TryRestore(OIDDAContext context, byte[] data)
     {
-        if (context == null || context.Store == null || context.Director == null || data == null || data.Length < 2 || data.Length > MaxBytes) return false;
+        if (context == null || context.Store == null || context.Director == null) return false;
+        if (!TryDecode(data, out var profile)) return false;
+
+        var store = context.Store;
+        var undo = new List<(string Name, bool Existed, object Value)>();
+        try
+        {
+            // What can be applied is decided, and the textures loaded, before anything is written.
+            var current = store.Values;
+            var writes = new List<(string Name, object Value)>(profile.Values.Count);
+            foreach (var (name, value) in profile.Values)
+            {
+                bool exists = current.TryGetValue(name, out var existing);
+                if (TryFit(value, existing, out var fitted)) writes.Add((name, fitted));
+                if (fitted != null) undo.Add((name, exists, existing));
+            }
+
+            foreach (var (name, value) in writes) store.SetValue(name, value);
+        }
+        catch (Exception e)
+        {
+            Undo(store, undo);
+            Debug.LogError($"[OIDDA] A profile could not be applied to player {context.PlayerId} ({e.GetType().Name}): the player keeps its values.");
+            return false;
+        }
+
+        context.Director.RestoreState(profile.State, Mathf.Clamp(profile.Intensity, 0f, 100f), Mathf.Clamp(profile.Stress, 0f, 100f),
+            Mathf.Clamp(profile.Fatigue, 0f, 100f), Mathf.Clamp(profile.Engagement, 0f, 100f), Mathf.Clamp(profile.StateTimer, 0f, 1000000f));
+        context.RestoreAge(Mathf.Clamp(profile.Age, 0f, 1000000000f));
+        context.RestartForecasts();
+        return true;
+    }
+
+    /// <summary> True if <see cref="TryRestore"/> would accept the block. Nothing is applied. </summary>
+    public static bool IsValid(byte[] data) => TryDecode(data, out _);
+
+    sealed class Decoded
+    {
+        public DirectorState State;
+        public float Age, Intensity, Stress, Fatigue, Engagement, StateTimer;
+        public readonly List<(string Name, object Value)> Values = new();
+    }
+
+    // A texture that has not been loaded yet: nothing is loaded for a block that turns out to be wrong.
+    readonly struct AssetId
+    {
+        public readonly Guid Id;
+        public readonly bool IsCube;
+
+        public AssetId(Guid id, bool isCube)
+        {
+            Id = id;
+            IsCube = isCube;
+        }
+
+        public object Load() => IsCube ? Content.LoadAsync<CubeTexture>(Id) : Content.LoadAsync<Texture>(Id);
+    }
+
+    static bool TryDecode(byte[] data, out Decoded profile)
+    {
+        profile = null;
+        if (data == null || data.Length < 2 || data.Length > MaxBytes) return false;
 
         try
         {
-            using var r = new BinaryReader(new MemoryStream(data, false));
+            using var r = new BinaryReader(new MemoryStream(data, false), StrictUtf8);
             if (r.ReadByte() != Version) return false;
+            if (!IsDate(r.ReadInt64())) return false;
 
-            r.ReadInt64(); // when it was saved
-            float age = r.ReadSingle();
+            var p = new Decoded { Age = r.ReadSingle() };
             byte state = r.ReadByte();
-            float intensity = r.ReadSingle(), stress = r.ReadSingle(), fatigue = r.ReadSingle(), engagement = r.ReadSingle(), timer = r.ReadSingle();
+            p.Intensity = r.ReadSingle();
+            p.Stress = r.ReadSingle();
+            p.Fatigue = r.ReadSingle();
+            p.Engagement = r.ReadSingle();
+            p.StateTimer = r.ReadSingle();
 
-            if (!float.IsFinite(age) || !float.IsFinite(intensity) || !float.IsFinite(stress) || !float.IsFinite(fatigue) || !float.IsFinite(engagement) || !float.IsFinite(timer)) return false;
+            if (!AreFinite(p.Age, p.Intensity, p.Stress, p.Fatigue, p.Engagement, p.StateTimer)) return false;
             if (!Enum.IsDefined(typeof(DirectorState), (int)state)) return false;
+            p.State = (DirectorState)state;
 
             int count = r.ReadUInt16();
             if (count > MaxValues) return false;
 
-            var entries = new List<KeyValuePair<string, object>>(count);
+            var names = new HashSet<string>();
             for (int i = 0; i < count; i++)
             {
                 var name = r.ReadString();
-                if (name.Length == 0 || name.Length > MaxNameLength) return false;
+                if (name.Length == 0 || name.Length > MaxNameLength || !names.Add(name)) return false;
                 if (!TryRead(r, out var value)) return false;
-                entries.Add(new KeyValuePair<string, object>(name, value));
+                p.Values.Add((name, value));
             }
 
             if (r.BaseStream.Position != r.BaseStream.Length) return false;
 
-            context.Director.RestoreState((DirectorState)state, Mathf.Clamp(intensity, 0f, 100f), Mathf.Clamp(stress, 0f, 100f),
-                Mathf.Clamp(fatigue, 0f, 100f), Mathf.Clamp(engagement, 0f, 100f), Mathf.Clamp(timer, 0f, 1000000f));
-            context.RestoreAge(Mathf.Clamp(age, 0f, 1000000000f));
-
-            var store = context.Store;
-            var current = store.Values;
-            foreach (var entry in entries)
-            {
-                if (entry.Value == null) continue; // a texture that could not be loaded
-                if (current.TryGetValue(entry.Key, out var existing) && existing != null && !SameKind(existing, entry.Value)) continue;
-                store.SetValue(entry.Key, entry.Value);
-            }
-            context.RestartForecasts();
-
+            profile = p;
             return true;
         }
-        catch (Exception)
+        catch (Exception e) when (e is IOException or DecoderFallbackException or ArgumentException or FormatException)
         {
-            return false;
+            return false; // cut short, or not text where text should be
+        }
+    }
+
+    // The value to write in place of the existing one. False if the variable now has another type, or the texture is gone: then it is skipped.
+    static bool TryFit(object value, object existing, out object fitted)
+    {
+        fitted = null;
+        if (value is AssetId asset)
+        {
+            if (existing != null && !(asset.IsCube ? existing is CubeTexture : existing is Texture)) return false;
+            fitted = asset.Load();
+        }
+        else if (existing == null || existing.GetType() == value.GetType()) fitted = value;
+        else fitted = OIDDAValue.VectorAs(value, existing.GetType()); // Vector3, Float3 and Double3 are the same to the game
+
+        return fitted != null;
+    }
+
+    static void Undo(IValueStore store, List<(string Name, bool Existed, object Value)> undo)
+    {
+        foreach (var (name, existed, value) in undo)
+        {
+            try
+            {
+                if (!existed && store is DictionaryValueStore own) own.Remove(name);
+                else store.SetValue(name, value);
+            }
+            catch (Exception)
+            {
+                // The store fails: the caller says so in the log. The other values are still put back.
+            }
         }
     }
 
@@ -151,13 +242,49 @@ public static class OIDDAProfile
         if (data == null || data.Length < 9 || data[0] != Version) return false;
 
         utcTicks = BitConverter.ToInt64(data, 1);
-        return utcTicks > 0;
+        return IsDate(utcTicks);
     }
 
-    static bool SameKind(object existing, object restored)
-        => existing.GetType() == restored.GetType()
-           || (existing is Texture && restored is Texture)
-           || (existing is CubeTexture && restored is CubeTexture);
+    static bool IsDate(long utcTicks) => utcTicks > 0 && utcTicks <= DateTime.MaxValue.Ticks;
+
+    static float FiniteOr0(float value) => float.IsFinite(value) ? value : 0f;
+
+    static bool AreFinite(params float[] values)
+    {
+        foreach (var v in values)
+            if (!float.IsFinite(v)) return false;
+        return true;
+    }
+
+    // False for half of a surrogate pair: it cannot be written as UTF-8, and two such names would become the same one.
+    static bool IsText(string s)
+    {
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (!char.IsSurrogate(s[i])) continue;
+            if (i + 1 >= s.Length || !char.IsSurrogatePair(s[i], s[i + 1])) return false;
+            i++;
+        }
+        return true;
+    }
+
+    // Makes a rotation usable. False if it has no direction. One that is already normalized keeps its exact numbers.
+    static bool TryNormalize(ref Quaternion q)
+    {
+        if (!AreFinite(q.X, q.Y, q.Z, q.W)) return false;
+        if (q.X == 0f && q.Y == 0f && q.Z == 0f && q.W == 0f)
+        {
+            q = Quaternion.Identity;
+            return true;
+        }
+
+        double length = Math.Sqrt((double)q.X * q.X + (double)q.Y * q.Y + (double)q.Z * q.Z + (double)q.W * q.W);
+        if (length < 1e-6) return false;
+        if (Math.Abs(length - 1.0) > 1e-4) q = new Quaternion((float)(q.X / length), (float)(q.Y / length), (float)(q.Z / length), (float)(q.W / length));
+        return true;
+    }
+
+    static bool IsBox(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) => minX <= maxX && minY <= maxY && minZ <= maxZ;
 
     static void Head(BinaryWriter w, string name, Tag tag)
     {
@@ -165,43 +292,51 @@ public static class OIDDAProfile
         w.Write((byte)tag);
     }
 
-    static void Floats(BinaryWriter w, params float[] values)
+    // False if a number is not finite: the caller then takes back what was written.
+    static bool Floats(BinaryWriter w, params float[] values)
     {
         foreach (var v in values) w.Write(v);
+        return AreFinite(values);
     }
 
     static bool TryWrite(BinaryWriter w, string name, object value)
     {
+        // The engine gives its vector variables back as Float or Double ones: they are all saved the same way.
+        value = OIDDAValue.VectorAs(value, typeof(Vector2)) ?? OIDDAValue.VectorAs(value, typeof(Vector3)) ?? OIDDAValue.VectorAs(value, typeof(Vector4)) ?? value;
+
         switch (value)
         {
-            case float f: Head(w, name, Tag.Float); w.Write(f); return true;
+            case float f: Head(w, name, Tag.Float); return Floats(w, f);
             case int i: Head(w, name, Tag.Int); w.Write(i); return true;
             case bool b: Head(w, name, Tag.Bool); w.Write(b); return true;
             case string s:
                 if (s.Length > MaxStringLength) return false;
                 Head(w, name, Tag.String); w.Write(s); return true;
-            case Vector2 v2: Head(w, name, Tag.Vector2); Floats(w, (float)v2.X, (float)v2.Y); return true;
-            case Vector3 v3: Head(w, name, Tag.Vector3); Floats(w, (float)v3.X, (float)v3.Y, (float)v3.Z); return true;
-            case Vector4 v4: Head(w, name, Tag.Vector4); Floats(w, (float)v4.X, (float)v4.Y, (float)v4.Z, (float)v4.W); return true;
-            case Color c: Head(w, name, Tag.Color); Floats(w, c.R, c.G, c.B, c.A); return true;
-            case Quaternion q: Head(w, name, Tag.Quaternion); Floats(w, q.X, q.Y, q.Z, q.W); return true;
+            case Vector2 v2: Head(w, name, Tag.Vector2); return Floats(w, (float)v2.X, (float)v2.Y);
+            case Vector3 v3: Head(w, name, Tag.Vector3); return Floats(w, (float)v3.X, (float)v3.Y, (float)v3.Z);
+            case Vector4 v4: Head(w, name, Tag.Vector4); return Floats(w, (float)v4.X, (float)v4.Y, (float)v4.Z, (float)v4.W);
+            case Color c: Head(w, name, Tag.Color); return Floats(w, c.R, c.G, c.B, c.A);
+            case Quaternion q:
+                if (!TryNormalize(ref q)) return false;
+                Head(w, name, Tag.Quaternion); return Floats(w, q.X, q.Y, q.Z, q.W);
             case Transform t:
+                var o = t.Orientation;
+                if (!TryNormalize(ref o)) return false;
                 Head(w, name, Tag.Transform);
-                Floats(w, (float)t.Translation.X, (float)t.Translation.Y, (float)t.Translation.Z, t.Orientation.X, t.Orientation.Y, t.Orientation.Z, t.Orientation.W, t.Scale.X, t.Scale.Y, t.Scale.Z);
-                return true;
+                return Floats(w, (float)t.Translation.X, (float)t.Translation.Y, (float)t.Translation.Z, o.X, o.Y, o.Z, o.W, (float)t.Scale.X, (float)t.Scale.Y, (float)t.Scale.Z);
             case BoundingBox bb:
+                float minX = (float)bb.Minimum.X, minY = (float)bb.Minimum.Y, minZ = (float)bb.Minimum.Z, maxX = (float)bb.Maximum.X, maxY = (float)bb.Maximum.Y, maxZ = (float)bb.Maximum.Z;
+                if (!IsBox(minX, minY, minZ, maxX, maxY, maxZ)) return false;
                 Head(w, name, Tag.BoundingBox);
-                Floats(w, (float)bb.Minimum.X, (float)bb.Minimum.Y, (float)bb.Minimum.Z, (float)bb.Maximum.X, (float)bb.Maximum.Y, (float)bb.Maximum.Z);
-                return true;
+                return Floats(w, minX, minY, minZ, maxX, maxY, maxZ);
             case BoundingSphere bs:
+                if (!((float)bs.Radius >= 0f)) return false;
                 Head(w, name, Tag.BoundingSphere);
-                Floats(w, (float)bs.Center.X, (float)bs.Center.Y, (float)bs.Center.Z, (float)bs.Radius);
-                return true;
-            case Rectangle rc: Head(w, name, Tag.Rectangle); Floats(w, rc.X, rc.Y, rc.Width, rc.Height); return true;
+                return Floats(w, (float)bs.Center.X, (float)bs.Center.Y, (float)bs.Center.Z, (float)bs.Radius);
+            case Rectangle rc: Head(w, name, Tag.Rectangle); return Floats(w, rc.X, rc.Y, rc.Width, rc.Height);
             case Matrix m:
                 Head(w, name, Tag.Matrix);
-                Floats(w, m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44);
-                return true;
+                return Floats(w, m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44);
             case Texture tex:
                 if (!tex || tex.IsVirtual) return false;
                 Head(w, name, Tag.Texture); w.Write(tex.ID.ToByteArray()); return true;
@@ -213,49 +348,81 @@ public static class OIDDAProfile
         }
     }
 
-    static float F(BinaryReader r) => r.ReadSingle();
+    static float[] ReadFloats(BinaryReader r, int count)
+    {
+        var values = new float[count];
+        for (int i = 0; i < count; i++) values[i] = r.ReadSingle();
+        return values;
+    }
 
-    // False when the block is not valid. A texture that cannot be loaded gives true and a null value (it is skipped).
+    // False when the value is not valid. A texture is only named here (AssetId): it is loaded when the whole block has been read.
     static bool TryRead(BinaryReader r, out object value)
     {
         value = null;
         var tag = (Tag)r.ReadByte();
         switch (tag)
         {
-            case Tag.Float: value = r.ReadSingle(); break;
-            case Tag.Int: value = r.ReadInt32(); break;
-            case Tag.Bool: value = r.ReadBoolean(); break;
+            case Tag.Int:
+                value = r.ReadInt32();
+                return true;
+            case Tag.Bool:
+                byte b = r.ReadByte();
+                value = b == 1;
+                return b <= 1;
             case Tag.String:
                 var s = r.ReadString();
-                if (s.Length > MaxStringLength) return false;
-                value = s; break;
-            case Tag.Vector2: value = new Vector2(F(r), F(r)); break;
-            case Tag.Vector3: value = new Vector3(F(r), F(r), F(r)); break;
-            case Tag.Vector4: value = new Vector4(F(r), F(r), F(r), F(r)); break;
-            case Tag.Color: value = new Color(F(r), F(r), F(r), F(r)); break;
-            case Tag.Quaternion: value = new Quaternion(F(r), F(r), F(r), F(r)); break;
-            case Tag.Transform:
-                var position = new Vector3(F(r), F(r), F(r));
-                var rotation = new Quaternion(F(r), F(r), F(r), F(r));
-                value = new Transform(position, rotation, new Float3(F(r), F(r), F(r)));
-                break;
-            case Tag.BoundingBox:
-                var min = new Vector3(F(r), F(r), F(r));
-                value = new BoundingBox(min, new Vector3(F(r), F(r), F(r)));
-                break;
-            case Tag.BoundingSphere:
-                var center = new Vector3(F(r), F(r), F(r));
-                value = new BoundingSphere(center, F(r));
-                break;
-            case Tag.Rectangle: value = new Rectangle(F(r), F(r), F(r), F(r)); break;
-            case Tag.Matrix:
-                value = new Matrix(F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r), F(r));
-                break;
-            case Tag.Texture: value = Content.LoadAsync<Texture>(new Guid(r.ReadBytes(16))); break;
-            case Tag.CubeTexture: value = Content.LoadAsync<CubeTexture>(new Guid(r.ReadBytes(16))); break;
-            default: return false;
+                value = s;
+                return s.Length <= MaxStringLength;
+            case Tag.Texture:
+            case Tag.CubeTexture:
+                value = new AssetId(new Guid(r.ReadBytes(16)), tag == Tag.CubeTexture);
+                return true;
         }
 
-        return true;
+        // The others are only made of numbers.
+        int count = tag switch
+        {
+            Tag.Float => 1,
+            Tag.Vector2 => 2,
+            Tag.Vector3 => 3,
+            Tag.Vector4 or Tag.Color or Tag.Quaternion or Tag.BoundingSphere or Tag.Rectangle => 4,
+            Tag.BoundingBox => 6,
+            Tag.Transform => 10,
+            Tag.Matrix => 16,
+            _ => 0
+        };
+        if (count == 0) return false;
+
+        var v = ReadFloats(r, count);
+        if (!AreFinite(v)) return false;
+
+        switch (tag)
+        {
+            case Tag.Float: value = v[0]; return true;
+            case Tag.Vector2: value = new Vector2(v[0], v[1]); return true;
+            case Tag.Vector3: value = new Vector3(v[0], v[1], v[2]); return true;
+            case Tag.Vector4: value = new Vector4(v[0], v[1], v[2], v[3]); return true;
+            case Tag.Color: value = new Color(v[0], v[1], v[2], v[3]); return true;
+            case Tag.Rectangle: value = new Rectangle(v[0], v[1], v[2], v[3]); return true;
+            case Tag.Quaternion:
+                var q = new Quaternion(v[0], v[1], v[2], v[3]);
+                if (!TryNormalize(ref q)) return false;
+                value = q;
+                return true;
+            case Tag.Transform:
+                var rotation = new Quaternion(v[3], v[4], v[5], v[6]);
+                if (!TryNormalize(ref rotation)) return false;
+                value = new Transform(new Vector3(v[0], v[1], v[2]), rotation, new Float3(v[7], v[8], v[9]));
+                return true;
+            case Tag.BoundingBox:
+                value = new BoundingBox(new Vector3(v[0], v[1], v[2]), new Vector3(v[3], v[4], v[5]));
+                return IsBox(v[0], v[1], v[2], v[3], v[4], v[5]);
+            case Tag.BoundingSphere:
+                value = new BoundingSphere(new Vector3(v[0], v[1], v[2]), v[3]);
+                return v[3] >= 0f;
+            default:
+                value = new Matrix(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+                return true;
+        }
     }
 }

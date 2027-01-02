@@ -443,7 +443,7 @@ public class OIDDAManager : Script
         if (playerId == DefaultPlayerId || !_players.TryGetValue(playerId, out var context)) return null;
 
         _players.Remove(playerId);
-        _extraContexts.Remove(context);
+        RemoveExtra(context);
         OnLeftGroup(context.GroupId);
         return context;
     }
@@ -460,7 +460,7 @@ public class OIDDAManager : Script
         if (_players.TryGetValue(playerId, out var fresh))
         {
             _players.Remove(playerId);
-            _extraContexts.Remove(fresh);
+            RemoveExtra(fresh);
             OnLeftGroup(fresh.GroupId);
         }
         else if (CountedPlayers >= MaxPlayers)
@@ -485,9 +485,22 @@ public class OIDDAManager : Script
         if (playerId == DefaultPlayerId || !_players.TryGetValue(playerId, out var context)) return false;
 
         _players.Remove(playerId);
-        _extraContexts.Remove(context);
+        RemoveExtra(context);
         OnLeftGroup(context.GroupId);
         return true;
+    }
+
+    // The player being updated, as an index in _extraContexts. -1 outside of the update.
+    private int _updating = -1;
+
+    // A callback can remove players while they are being updated: the ones after it move back by one place, and none of them must miss its turn.
+    private void RemoveExtra(OIDDAContext context)
+    {
+        int index = _extraContexts.IndexOf(context);
+        if (index < 0) return;
+
+        _extraContexts.RemoveAt(index);
+        if (index <= _updating) _updating--;
     }
 
     #endregion
@@ -569,7 +582,7 @@ public class OIDDAManager : Script
 
         // Players registered before this point get the variables and configuration that were not available yet.
         var sharedConfig = context.Director.currentConfig;
-        foreach (var player in _extraContexts)
+        foreach (var player in _extraContexts.ToArray())
         {
             (player.Store as DictionaryValueStore)?.SeedMissing(_initialValues);
             if (sharedConfig != null) player.ApplyConfig(sharedConfig);
@@ -583,9 +596,10 @@ public class OIDDAManager : Script
         DefaultContext.Reset();
         if (_orsAgentDB.Count != 0) _orsAgentDB.Clear();
         if (_staticORSDB.Count != 0) _staticORSDB.Clear();
-        foreach (var player in _extraContexts) player.Reset();
+        // Copies: a reset closes the decisions still open, and a callback of the game can then remove a player.
+        foreach (var player in _extraContexts.ToArray()) player.Reset();
         _group?.Reset();
-        foreach (var group in _extraGroups) group.Reset();
+        foreach (var group in _extraGroups.ToArray()) group.Reset();
     }
 
     void OIDDAUpdate()
@@ -609,10 +623,17 @@ public class OIDDAManager : Script
         context.Update(deltaTime);
 
         // Index loop: a context can be registered or removed from a callback while the others update.
-        for (int i = 0; i < _extraContexts.Count; i++)
+        try
         {
-            var player = _extraContexts[i];
-            if (player.HasStore) player.Update(deltaTime);
+            for (_updating = 0; _updating < _extraContexts.Count; _updating++)
+            {
+                var player = _extraContexts[_updating];
+                if (player.HasStore) player.Update(deltaTime);
+            }
+        }
+        finally
+        {
+            _updating = -1;
         }
 
         _group?.Update(deltaTime, context, _extraContexts);

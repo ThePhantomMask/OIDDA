@@ -37,7 +37,7 @@ static partial class PemTests
         return m.Current;
     }
 
-    public static int Run(string[] args)
+    static void TraceTests(string[] args)
     {
         // ---- Legacy: same game as master before the patch (UseExperienceModel off, every metric Overall).
         if (args.Length > 1 && args[0] == "--compare")
@@ -70,6 +70,10 @@ static partial class PemTests
             Check("PEM L6 DebugInfo unchanged with the model off", !dbgOff.Contains("Frustration"), dbgOff);
         }
 
+    }
+
+    static void ModelTests()
+    {
         // ---- Overall score and metric tagging.
         {
             var ms = M(("a", ExperienceDimension.Overall, 1, 0, 10, false), ("p", ExperienceDimension.Performance, 1, 0, 10, false));
@@ -225,32 +229,6 @@ static partial class PemTests
                   s.FrustrationRecoveryRate == 1.5f && s.FrustrationPerFailure == 8 && s.FrustrationPerSuccess == 5 && !new OIDDAConfig().UseExperienceModel &&
                   new Metrics().Dimension == ExperienceDimension.Overall && !new Metrics().CountInOverallScore);
         }
-
-        DirectorTests();
-        ReviewTests();
-        SafetyLockTests();
-        Pem3Tests();
-        SkillTests();
-        HoldoutTests();
-        StateTests();
-        FlowLevelTests();
-        SceneTests();
-        ValueTests();
-        RuleTests();
-        MultiplayerTests();
-        ServerTests();
-        CustomDirectorTests();
-        CustomDirectorMultiplayerTests();
-        ForecastTests();
-        ForecastMultiplayerTests();
-        SegmentMultiplayerTests();
-        CodecTests();
-        FuzzyDegreeTests();
-        FuzzyRuleTests();
-        FuzzyMultiplayerTests();
-
-        Console.WriteLine($"\n{_pass} passed, {_fail} failed");
-        return _fail == 0 ? 0 : 1;
     }
 
     // ---------------- PEM-2: the Director reads the model ----------------

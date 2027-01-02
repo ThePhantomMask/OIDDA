@@ -10,6 +10,11 @@ Requirements: .NET 10 SDK.
     cd Tests/PEM
     dotnet build
     dotnet bin/Debug/net10.0/OIDDA.PemTests.dll        # every test; exit code 0 when all pass
+    dotnet bin/Debug/net10.0/OIDDA.PemTests.dll --parallel 4          # the same, each group in its own process, 4 at a time
+    dotnet bin/Debug/net10.0/OIDDA.PemTests.dll --only Auth,Profile   # some groups; a wrong name prints the list
+
+The groups are in `Runner.cs`. With `--parallel` the group Stress runs last and alone, because it measures times. The tests with random damage use a fixed seed, so a failure can be repeated;
+set `OIDDA_FUZZ_SEED` to another number to try other cases.
 
 Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier kits).
 
@@ -63,7 +68,31 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   the rules of one player that never touch the values of another, and a manager with no variables yet.
 - Network messages (`CodecTests.cs`): the Standard format there and back, its size, messages that are cut or damaged, names and risks out of range, and the risk of a forecast from the server to the ORS of a client.
 - The server (`ServerTests.cs`): what each client is sent, reconnection, metrics of the clients, and the clients of a server that changes level, stops, or turns its manager off.
-  `FlaxNetworkStub.cs` stands in for the networking of the engine: nothing is sent, so the RPCs and a real connection are not tested.
+  `FlaxNetworkStub.cs` stands in for the networking of the engine: nothing is sent, so the RPCs and a real connection are not tested. This goes for all the groups below.
+- Profiles as untrusted data (`ProfileTests.cs`, group Profile): every type there and back, every kind of wrong value, blocks that are cut or damaged at random, and the player left exactly as it was when a profile is refused or a write fails.
+- Who a client is (`AuthTests.cs`, group Auth): impersonation, the same credential twice, expired, withdrawn and renewed credentials, tickets for one use, a service that is slow, down or throws, levels, the client side, and no secrets in the log.
+- Client metrics (`MetricTests.cs`, group Metric): what a client may report, its limits, the validator, and the origin of a value.
+- Group visibility (`VisibilityTests.cs`, group Visibility): what each client is sent in every mode, also after a change of group.
+- Providers that fail (`ProviderTests.cs`, group Provider): what is used instead, the pauses, the log, and no good profile lost.
+- Damaged messages (`FuzzTests.cs`, group Fuzz): the codec and the cache of a client with malformed, damaged and out of order messages.
+- Threads (`ThreadTests.cs`, group Thread): calls from other threads, and players removed while they are updated.
+- Many players (`StressTests.cs`, group Stress): a simulated server with many clients, groups, disconnections, lost and late messages. The clients are simulated in the same process and nothing crosses a network, so the times are those of OIDDA
+  alone, with the stand-in of the engine.
+
+Measured on 2 January 2027, three runs, .NET 10.0.16, Release, 12 processors, seed 20270102, **with the stand-in of the engine, not Flax**. 60 simulated seconds, 10 state updates a second, each client sees its own group,
+10% of the unreliable messages lost. The lowest and the highest of the three runs, in milliseconds:
+
+| Players | Session update, mean | Session update, longest | Allocated per update | Message, mean / longest | Reconnections | Everybody leaves at once: profiles in memory | ... in encrypted files |
+|---|---|---|---|---|---|---|---|
+| 16 | 0.05 - 0.07 | 1.0 - 1.8 | 12 KB | 79 / 445 B | 37 | 0.6 - 1.1 | 14 - 18 |
+| 32 | 0.11 - 0.14 | 2.5 - 4.7 | 25 KB | 121 / 861 B | 76 | 1.2 - 1.8 | 31 - 37 |
+| 64 | 0.22 - 0.30 | 7.4 - 9.8 | 50 KB | 206 / 1693 B | 160 | 2.4 - 4.5 | 59 - 77 |
+| 128 | 0.25 - 0.38 | 11 - 22 | 98 KB | 379 / 3357 B | 310 | 5.1 - 7.6 | 109 - 134 |
+| 256 | 0.38 - 0.41 | 32 - 39 | 204 KB | 725 / 6685 B | 661 | 10 - 15 | 196 - 239 |
+
+The group prints these numbers again, with more of them, in the lines `STRESS`. No check depends on a time.
+
+
 - Combat hold and forecast (`ForecastTests.cs`): the decay with and without reports, with long intervals, the states during a fight; the forecast against what happens with random losses, gaps in the values,
   settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint. The play segments: what is kept and for how long, the start from the history, a player who changes, attempts cancelled,
   left without a start or one inside another, no allocations, the option off, and a simulation without the history, with it and with the adaptive one (the lines `SIM`, two random seeds), also where they make the
@@ -85,6 +114,6 @@ The traces were written from master 92849e1 with this program built without PEM:
 
 ## Not covered (needs Flax)
 
-Compiling with the real engine, the new fields in the editor (Experience group of the config, Dimension and
+A real connection: the RPCs, the thread they are called on, delays, two machines. Compiling with the real engine, the new fields in the editor (Experience group of the config, Dimension and
 CountInOverallScore on metrics, `UseFuzzyLogic` in the DDA group, `FuzzyMargin` on the clauses, shown for a variable only when its value is a Float or an Int) and their saving, loading older configs, and a real game session.
 The stub repeats the steps of the engine for matrices and rotations: how a partial change of a `Matrix`, a `Quaternion` or a `Transform` looks has to be checked there too.

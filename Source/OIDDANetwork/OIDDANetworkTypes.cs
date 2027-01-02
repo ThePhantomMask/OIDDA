@@ -10,17 +10,6 @@ public static class OIDDANetworkIds
 }
 
 /// <summary>
-/// Mirror of the engine's network manager modes, so the logic can be tested without the engine.
-/// </summary>
-public enum OIDDANetworkMode
-{
-    Offline,
-    Server,
-    Client,
-    Host
-}
-
-/// <summary>
 /// What the network logic needs to know about the network manager.
 /// </summary>
 public interface INetworkEnvironment
@@ -35,21 +24,6 @@ public interface INetworkEnvironment
 }
 
 /// <summary>
-/// Channel the periodic state messages travel on.
-/// </summary>
-public enum OIDDAStateChannel
-{
-    /// <summary> Every message arrives, in order. </summary>
-    Reliable,
-
-    /// <summary>
-    /// Messages may be lost. Each one is a complete picture, so a lost one is replaced by the next. The first message to a client
-    /// and any message too big for one packet still go on the reliable channel.
-    /// </summary>
-    Unreliable
-}
-
-/// <summary>
 /// A metric a client is allowed to report, with the range its values are clamped to.
 /// </summary>
 public class AllowedClientMetric
@@ -59,4 +33,10 @@ public class AllowedClientMetric
     public float Min = 0f;
 
     public float Max = 1f;
+
+    /// <summary> Most reports per second of this metric from each client, besides the limit on all of them. 0: no limit of its own. </summary>
+    public float MaxPerSecond = 0f;
+
+    /// <summary> Use a report only if the <see cref="IOIDDAMetricValidator"/> of the server verified it. Without a validator the metric is then never taken from a client. </summary>
+    public bool RequireVerification = false;
 }

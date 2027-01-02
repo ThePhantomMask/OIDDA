@@ -78,6 +78,13 @@ public sealed class DictionaryValueStore : IValueStore
         _changed = true;
     }
 
+    /// <summary> Takes back a variable that should not have been added. </summary>
+    internal void Remove(string name)
+    {
+        _values.Remove(name);
+        _changed = true;
+    }
+
     public void ResetValues()
     {
         _changed = true;

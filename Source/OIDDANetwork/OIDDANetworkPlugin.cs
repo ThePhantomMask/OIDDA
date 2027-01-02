@@ -66,11 +66,21 @@ public class OIDDANetworkPlugin : GamePlugin
     // What was received belongs to one connection: drop it when the connection ends or the mode changes.
     private void OnNetworkStateChanged()
     {
+        // As they are now: the next change may come before the update.
         var mode = NetworkManager.Mode;
-        if (mode != _lastMode || NetworkManager.State != NetworkConnectionState.Connected) Cache?.Clear();
+        bool connected = NetworkManager.State == NetworkConnectionState.Connected;
+
+        // The cache and the keys belong to the game thread.
+        if (Platform.IsInMainThread) OnNetworkStateChanged(mode, connected);
+        else Scripting.InvokeOnUpdate(() => OnNetworkStateChanged(mode, connected));
+    }
+
+    private void OnNetworkStateChanged(NetworkManagerMode mode, bool connected)
+    {
+        if (mode != _lastMode || !connected) Cache?.Clear();
 
         // Also when no OIDDANetworkSync is there to see it, between two levels.
-        if (NetworkManager.State != NetworkConnectionState.Connected) OIDDANetworkSync.ForgetKeys();
+        if (!connected) OIDDANetworkSync.ForgetKeys();
         _lastMode = mode;
     }
 }

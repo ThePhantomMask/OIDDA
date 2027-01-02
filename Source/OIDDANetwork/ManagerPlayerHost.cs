@@ -53,9 +53,36 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
     public bool WriteMetric(uint playerId, string name, float value)
     {
         var context = Manager.GetContext(playerId);
-        if (context == null) return false;
+        if (context == null || !context.HasStore) return false;
 
-        context.QuickSender(name, value);
+        // The variable keeps its type: a rule that works on an int does not work on a float. What is not a number cannot be reported.
+        object converted;
+        switch (context.Store.GetValue<object>(name))
+        {
+            case null or float: converted = value; break;
+            case int: converted = (int)System.Math.Clamp(System.Math.Round((double)value), int.MinValue, int.MaxValue); break;
+            case bool: converted = value >= 0.5f; break;
+            default: return false;
+        }
+
+        context.QuickSender(name, converted);
+        return true;
+    }
+
+    public bool TryReadMetric(uint playerId, string name, out float value)
+    {
+        value = 0f;
+        var context = Manager.GetContext(playerId);
+        return context != null && context.HasStore && OIDDAValue.TryToFloat(context.Store.GetValue<object>(name), out value);
+    }
+
+    public bool ResetPlayer(uint playerId)
+    {
+        uint group = GetPlayerGroup(playerId);
+        Manager.UnregisterPlayer(playerId);
+        if (Manager.RegisterPlayer(playerId) == null) return false;
+
+        if (group != OIDDAManager.DefaultGroupId) Manager.SetPlayerGroup(playerId, group);
         return true;
     }
 }

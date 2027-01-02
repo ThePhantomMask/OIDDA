@@ -55,7 +55,8 @@ namespace FlaxEngine
 
     public class Object { public static implicit operator bool(Object o) => o is not null; }
     public class Asset : Object { public Guid ID; public bool IsVirtual; }
-    public static class Content { public static T LoadAsync<T>(Guid id) where T : Asset => null; }
+    // A test decides which assets there are, and sees which ones are asked for.
+    public static class Content { public static Func<Guid, Type, Asset> Loader; public static T LoadAsync<T>(Guid id) where T : Asset => Loader?.Invoke(id, typeof(T)) as T; }
     public class Texture : Asset { }
     public class CubeTexture : Asset { }
     public class JsonAsset : Asset { public T CreateInstance<T>() where T : new() => new T(); }
@@ -72,6 +73,18 @@ namespace FlaxEngine
         public T GetValue<T>(string n) => Values.TryGetValue(n, out var v) && v is T t ? t : default;
         // The engine has no Vector type of its own: what goes in as a Vector3 comes out as a Float3 (Variant.h, MUtils.cpp).
         public void SetValue(string n, object v) => Values[n] = v switch { Vector2 a => (Float2)a, Vector3 b => (Float3)b, Vector4 c => (Float4)c, _ => v };
+    }
+    // The main thread is the one that loads the program (its id is not always 1). Scripting.Update is called by a test, where the engine would do it at each update.
+    public static class Platform
+    {
+        static int _main; [System.Runtime.CompilerServices.ModuleInitializer] internal static void Remember() => _main = Environment.CurrentManagedThreadId;
+        public static bool IsInMainThread => Environment.CurrentManagedThreadId == _main;
+    }
+    public static class Scripting
+    {
+        static readonly List<Action> Waiting = new();
+        public static void InvokeOnUpdate(Action action) { lock (Waiting) Waiting.Add(action); }
+        public static void Update() { Action[] now; lock (Waiting) { now = Waiting.ToArray(); Waiting.Clear(); } foreach (var a in now) a(); }
     }
     public class SettingsBase { }
     public class Actor : Object { public string Name = "A"; }
