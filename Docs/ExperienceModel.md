@@ -249,6 +249,7 @@ to `Clauses` and `StyleClauses`, combined by the same `RequireAll` (AND / OR).
 | `Mode` | AtLeast | `AtLeast` / `AtMost`: compare the dimension with `Value`. |
 | `Value` | 50 | 0-100. |
 | `MinConfidence` | 0.5 | The clause is false while the confidence of the dimension is under this. An estimate is worth at most 0.5. |
+| `FuzzyMargin` | 0 | Only with [`UseFuzzyLogic`](FuzzyLogic.md), and only for the DDA: points on each side of `Value` over which the clause goes from not met to met. `MinConfidence` stays a sharp limit. |
 
 What is not known never matches: a clause is false while the model is off or has no snapshot yet, for `Overall`, while
 the dimension has no data (confidence 0) and while its confidence is under `MinConfidence`. A condition with no clauses

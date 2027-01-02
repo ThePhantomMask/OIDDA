@@ -95,6 +95,10 @@ Each level has one `OIDDAManager`, with the variables and the config of its scen
 * `Divide`, `Toggle` and `Append` act only with `IgnoreScoreFilter` on, or in the values of an exception: otherwise OIDDA says so in the log.
 * A metric, a condition or a rule value with no name is left out, with a warning.
 
+# Fuzzy logic
+Optional, off by default (`UseFuzzyLogic` in the OIDDA config, group DDA). Near its threshold a condition is met in part, over the `FuzzyMargin` of its clauses, and the DDA rule acts in proportion instead of all at once.
+The Director and the exceptions of the rules keep sharp thresholds. See [Docs/FuzzyLogic.md](Docs/FuzzyLogic.md).
+
 # Custom Director
 The Director is built on `DDEE` (Dynamic Director Emotion Engine), where each of its functions (stress, fatigue, engagement, pacing cycle, encounters...) can be replaced alone.
 A Director can also leave out the emotions (`UseEmotions`) or the play styles of the Player Profiler (`UsePlayerProfile`).

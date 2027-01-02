@@ -38,7 +38,26 @@ internal static class ConfigFingerprint
             Add(b, s.GapWeight, s.FrustrationWeight, s.StressWeight, s.BoredomWeight, s.MeasuredWeight, s.UseSkillEstimate, s.FlowLevelWeight);
             if (s.FlowLevelWeight > 0f) Add(b, s.FlowLevelReference);
         }
+        if (config.UseFuzzyLogic) AddFuzzyMargins(b, rule.Condition);
         return Hash(b);
+    }
+
+    // Only when a margin has an effect, so that without fuzzy logic, or with sharp thresholds, the saves made before still match. The exceptions do not use theirs.
+    static void AddFuzzyMargins(StringBuilder b, ConditionBase c)
+    {
+        static float InUse(float margin) => margin > 0f && float.IsFinite(margin) ? margin : 0f;
+        static float Of(ConditionClause x) => x.CompareValue.Type is ValueType.Float or ValueType.Int ? InUse(x.FuzzyMargin) : 0f;
+
+        if (!(c?.Clauses?.Exists(x => x != null && Of(x) > 0f) ?? false) && !(c?.ExperienceClauses?.Exists(x => x != null && InUse(x.FuzzyMargin) > 0f) ?? false)) return;
+
+        // One for each clause, in their order: the same margin in another clause is another condition.
+        Add(b, "fuzzy margins");
+        if (c.Clauses != null)
+            foreach (var x in c.Clauses)
+                if (x != null) Add(b, Of(x));
+        if (c.ExperienceClauses != null)
+            foreach (var x in c.ExperienceClauses)
+                if (x != null) Add(b, InUse(x.FuzzyMargin));
     }
 
     // When and how the Director applies the rule. What is left out, and why, is in Docs/SavedLearning.md: keep the two in step.

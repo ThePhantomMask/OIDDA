@@ -106,6 +106,8 @@ and the Director state. A rule can work in one situation and not in another.
   past the value the rule computes. Over 1 this works for float, int, vectors and color; for the other types the rule acts as written.
   Under 1 it works for every type, except bool and string, which cannot be blended and take the rule's value. `Min`/`Max` limits
   of the rule still apply to the result.
+- **Strength is not the degree** of the [fuzzy logic](FuzzyLogic.md#learning-and-holdouts). With `UseFuzzyLogic` on, a rule whose condition is met in part moves by strength x degree, but the decisions, the verdicts and the holdouts
+  know the strength only. A rule that often acts at a low degree can look `Ineffective`.
 - **Low trust** means the rule keeps failing: it fires less often (its cooldown is longer, up to `MaxCooldownFactor` times the normal one)
   so it is only tried now and then, and one effective verdict brings it back. After failing at the maximum it is tried at its normal strength;
   after being harmful at the minimum it is tried at the minimum.
@@ -441,7 +443,7 @@ Off by default (`UseHoldouts`). It needs `UseAdaptiveLearning`; it does not need
 
 ### How it works
 
-- **When.** A DDA rule has its conditions met and its cooldowns over. OIDDA checks that it would fire, without changing any value, and draws.
+- **When.** A DDA rule has its conditions met (also in part, with [fuzzy logic](FuzzyLogic.md)) and its cooldowns over. OIDDA checks that it would fire, without changing any value, and draws.
 - **One draw for each window of each rule.** *Applied*: the rule acts as usual, and may fire again in the window with no new draw. *Held out*: the rule is blocked for the whole
   window (`OutcomeWindowSeconds`), whatever its conditions and direction. So the effect measured is that of **leaving the rule free for one window against switching it off for one window**,
   not that of a single firing.

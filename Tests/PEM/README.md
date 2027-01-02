@@ -61,6 +61,9 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint. The play segments: what is kept and for how long, the start from the history, a player who changes, attempts cancelled,
   left without a start or one inside another, no allocations, the option off, and a simulation without the history, with it and with the adaptive one (the lines `SIM`, two random seeds), also where they make the
   forecast worse. The adaptive history: seconds without losses, a single blow, a lucky start, the calm after the fight, past losses all equal.
+- Fuzzy logic, the degree of a condition (`FuzzyDegreeTests.cs`): off by default, the ramps of the clauses, AND and OR, what stays sharp.
+- Fuzzy logic in the rules (`FuzzyRuleTests.cs`): how far each type of value moves, whole numbers, limits, what does not count as a firing, the learned strength kept apart from the degree, holdouts, exceptions, the Director part of a
+  rule of both systems, the fingerprint of the saved holdouts, and the game identical with the option off or with every margin at 0.
 
 ## Traces of master
 
@@ -73,4 +76,5 @@ The traces were written from master 92849e1 with this program built without PEM:
 ## Not covered (needs Flax)
 
 Compiling with the real engine, the new fields in the editor (Experience group of the config, Dimension and
-CountInOverallScore on metrics) and their saving, loading older configs, and a real game session.
+CountInOverallScore on metrics, `UseFuzzyLogic` in the DDA group, `FuzzyMargin` on the clauses, shown for a variable only when its value is a Float or an Int) and their saving, loading older configs, and a real game session.
+The stub does not blend matrices: how a partial change of a `Matrix`, a `Quaternion` or a `Transform` looks has to be checked there too.

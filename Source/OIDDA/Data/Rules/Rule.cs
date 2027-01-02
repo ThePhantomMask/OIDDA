@@ -72,6 +72,27 @@ public class Rule
         return IsContextSatisfied(ctx) ? this : null;
     }
 
+    /// <summary>
+    /// As <see cref="GetActiveRule(Dictionary{string, object}, in DifficultyContext)"/>, for the DDA. With fuzzy logic this rule counts also where its condition is met
+    /// only in part. The exceptions stay sharp: an active one replaces the rule, and acts in full.
+    /// </summary>
+    /// <param name="degree">How much the values of the rule count, over 0 and up to 1. Always 1 without fuzzy logic and for an exception; 0 when none of them acts.</param>
+    internal Rule GetActiveRule(Dictionary<string, object> metrics, in DifficultyContext ctx, bool useFuzzyLogic, out float degree)
+    {
+        degree = 1f;
+        Rule active;
+        if (!useFuzzyLogic) active = GetActiveRule(metrics, ctx);
+        else if (TryGetActiveException(metrics, ctx, out var exception)) active = exception;
+        else
+        {
+            if (Condition != null) degree = Condition.Degree(metrics, ctx);
+            active = degree > 0f && IsContextSatisfied(ctx) ? this : null;
+        }
+
+        if (active == null) degree = 0f;
+        return active;
+    }
+
     /// <summary> True when this value of the rule passes the score filter (or the rule has none). </summary>
     internal bool Applies(RuleValue value, in DifficultyContext ctx) =>
         value != null && (!FilterValuesByScore || IgnoreScoreFilter || value.MatchesScore(ctx));
