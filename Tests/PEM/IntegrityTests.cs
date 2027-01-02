@@ -66,21 +66,23 @@ static partial class PemTests
 
         // ---- A client that lies inside the range. What the whole game is like after it: the rules, the Director and the experience of its player, and the group.
         {
-            static (string Player, string Other, string Group, float Rule, float Score, OIDDASessionStats Stats) Game(bool onlyVerified, float? lie, IOIDDAMetricValidator validator = null)
+            static (string Player, string Other, string Group, float Rule, float Score, OIDDASessionStats Stats, string Values, OIDDAProfileOrigin Origin) Game(bool onlyVerified, float? lie, IOIDDAMetricValidator validator = null)
             {
                 var w = new World(3, 0f, 0f, 0f); w.Config.UseDirector = true; w.Config.Metrics.Add(new Metrics { MetricName = "f", Weight = 1, ThresholdMin = 0, ThresholdMax = 100, Dimension = ExperienceDimension.Frustration }); w.Globals.Values["f"] = 0f;
                 w.Config.UseForecast = true; w.Globals.Values["health"] = 100f; w.Config.Forecasts.Add(new ResourceForecast { VariableName = "health" }); w.Config.Rules[0].Condition = new RuleCondition { Clauses = new() { new ConditionClause { MetricName = "f", Operator = ComparisonOperator.Greater, CompareValue = new GameplayValue(50f) } } };
                 var m = w.Start(1f, x => { x.MaxPlayers = 8; x.GroupConfig = new JsonAssetReference<OIDDAGroupConfig> { Instance = new OIDDAGroupConfig { JoinWarmupSeconds = 0f, UseGroupFrustration = true } }; }).Manager;
                 var se = new OIDDAServerSession(new ManagerPlayerHost(m), new OIDDAMetricGate(new[] { Allow("s", 1f), Allow("f"), Allow("health") }, 1000) { RequireVerification = onlyVerified }) { MetricValidator = validator }; se.Reconcile(new List<uint> { 1, 2 }, true, 0f); float t = 0f;
                 w.Run(60f, () => { t += 0.25f; if (lie == null) return; se.HandleReport(1, "s", lie.Value, t); se.HandleReport(1, "f", lie.Value * 100f, t); se.HandleReport(1, "health", 100f - lie.Value * (t % 50f), t); });
+                // Without where the values come from.
+                static string Values(OIDDAContext c) => string.Join(" ", c.Store.Values.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value:R}")) + FormattableString.Invariant($" {c.Director.CurrentState} {c.Director.CurrentIntensity:R} {c.Director.StressLevel:R} {c.Director.FatigueLevel:R} {c.Director.EngagementLevel:R} {c.Director.StateTimer:R} {c.Age:R}");
                 // The first bytes of a profile are the version and the date.
                 string Of(uint id) => Convert.ToHexString(OIDDAProfile.Capture(m.GetContext(id)).AsSpan(9)); m.TryGetGroupState(out var g);
-                return (Of(1), Of(2), $"{g.State} {g.Score} {g.Intensity} {g.Stress} {g.Fatigue} {g.Frustration}", m.GetContext(1).Store.GetValue<float>("v0"), g.Score, se.Stats);
+                return (Of(1), Of(2), $"{g.State} {g.Score} {g.Intensity} {g.Stress} {g.Fatigue} {g.Frustration}", m.GetContext(1).Store.GetValue<float>("v0"), g.Score, se.Stats, Values(m.GetContext(1)), se.GetProfileOrigin(1));
             }
             var honest = Game(false, null); var lied = Game(false, 1f); var closed = Game(true, 1f); var unverified = Game(true, 1f, Says(OIDDAMetricCheck.Unverified)); var verified = Game(true, 1f, Says(OIDDAMetricCheck.Verified));
             Check("INTEGRITY B1 (by default a client that lies moves its own rules and the difficulty of its whole group)", lied.Player != honest.Player && lied.Group != honest.Group && lied.Rule != honest.Rule && lied.Score > honest.Score && lied.Other == honest.Other, $"{honest.Group} | {lied.Group} | {honest.Rule} {lied.Rule}");
             Check("INTEGRITY B2 only verified metrics: after a minute of lies the game is the one of a client that never reported, to the last bit", closed.Player == honest.Player && closed.Other == honest.Other && closed.Group == honest.Group && closed.Stats.ReportsUnverified == 720, $"{honest.Group} | {closed.Group} {closed.Stats.ReportsUnverified}");
-            Check("INTEGRITY B3 ... also when the validator cannot tell", unverified.Player == honest.Player && unverified.Group == honest.Group); Check("INTEGRITY B4 ... and what it verified is used like before", verified.Player == lied.Player && verified.Group == lied.Group);
+            Check("INTEGRITY B3 ... also when the validator cannot tell", unverified.Player == honest.Player && unverified.Group == honest.Group); Check("INTEGRITY B4 ... and what it verified is used like before", verified.Values == lied.Values && verified.Group == lied.Group && verified.Values != honest.Values); Check("INTEGRITY B7 ... and the profile tells the two apart", verified.Origin == OIDDAProfileOrigin.Clean && closed.Origin == OIDDAProfileOrigin.Clean && lied.Origin == OIDDAProfileOrigin.Unverified && verified.Player != lied.Player, $"{verified.Origin} {lied.Origin}");
             bool threw = Game(true, 1f, new FakeValidator { Check = _ => throw new InvalidOperationException() }).Player == honest.Player; Check("INTEGRITY B5 ... a validator that fails opens nothing", threw);
         }
         {

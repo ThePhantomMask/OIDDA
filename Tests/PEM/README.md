@@ -77,6 +77,8 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - Logins (`LoginTests.cs`, group Login): tickets used again from another connection, level or run, credentials replaced or withdrawn, guessing by connecting again and again, and a transport that is not protected.
 - The protected driver (`TlsTests.cs`, group Tls): real TLS over real sockets of this PC, with a program in the middle that looks for the ticket and changes the bytes; another certificate, an expired one, no TLS at all, messages that are too long or cut, floods, clients that are slow or silent, start and stop.
   The certificates are made at each run. The calls of the engine come from the stand-in: for the engine itself see [`Tests/Flax`](../Flax/README.md).
+- Protection that cannot be forgotten (`CompetitiveTests.cs`, group Competitive): the drivers refused and accepted, the start of the game, a driver changed later, and what `Competitive` turns on by itself. That the editor refuses to build is tried in [`Tests/Flax`](../Flax/README.md).
+- Where the values of a profile come from (`OriginTests.cs`, group Origin): marked values there and back, profiles of version 1, the three choices of `UnverifiedProfiles`, and a metric taken off the list.
 - Limits (`GateTests.cs`, group Gate): every setting of a client metric that makes no sense, extreme numbers, a clock that goes back, and the limits under load.
 - Client metrics (`MetricTests.cs`, group Metric): what a client may report, its limits, the validator, and the origin of a value.
 - Who decides a value (`TrustTests.cs`, group Trust): variables that a rule changes, the four origins, and what is a proof.
@@ -134,6 +136,31 @@ The group prints these numbers again, with more of them, in the lines `STRESS`. 
 - Fuzzy logic in the rules (`FuzzyRuleTests.cs`): how far each type of value moves, whole numbers, limits, what does not count as a firing, the learned strength kept apart from the degree, holdouts, exceptions, the Director part of a
   rule of both systems, the fingerprint of the saved holdouts, and the game identical with the option off or with every margin at 0.
   In multiplayer: the degree, the log and the holdouts of each player, a player parked and resumed, saves with other margins, the rules of a group, which stay sharp, and a margin on a variable of the group.
+
+## Two computers
+
+The same program can play the server, a client, or the bad line between them, with the real protected driver (`NetTool.cs`). Nothing of Flax is needed, and the computers need no .NET if it is published like this (or taken from the artifact `two-computers-win-x64` of the workflow `tests`):
+
+    dotnet publish Tests/PEM -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o two-computers
+
+On the server, with TCP port 7777 open in its firewall (and sent on by its router, if the client is in another network):
+
+    OIDDA.PemTests.exe --net-server 7777 --seconds 600
+
+It writes the fingerprint of the certificate it has just made. On the client, with that fingerprint:
+
+    OIDDA.PemTests.exe --net-client <address of the server> 7777 <fingerprint> --seconds 300 --reconnect-every 30 --cuts 2
+
+`--cuts 2` tells the client that the line will be cut, at least twice: pull the cable, or turn off the Wi-Fi, for 5 seconds and then for 40. Each side writes `PASS` or `FAIL` for each check, and ends with the exit code 0 if all passed.
+To make a line worse without a bad network, put the relay in the middle, on either computer: it delays, stalls and cuts, and looks for the ticket in what goes through.
+
+    OIDDA.PemTests.exe --net-relay 7778 <address of the server> 7777 --delay 60 --stall 20:4 --cut 40,70
+
+[`Tests/Net/two_networks.sh`](../Net/two_networks.sh) does all this on one Linux computer (as root), with a server and a client in two networks, a router with NAT between them, 40 ms of delay, 2% of the packets lost, and a line that is dead for 4 and for 40 seconds.
+
+## What runs by itself
+
+`.github/workflows/tests.yml` runs at each push: the whole suite on Windows and on Linux, the two networks on Linux, and the client and the server through the relay on Windows. `.github/workflows/flax.yml` cooks the game of `Tests/Flax` and plays it on Windows and on Linux.
 
 ## Traces of master
 

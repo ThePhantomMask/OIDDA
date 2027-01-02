@@ -54,6 +54,9 @@ public sealed class OIDDAContext
 
     internal void RestoreAge(float age) => Age = age;
 
+    /// <summary> Which values of this player a client only said. Kept when the player is parked and resumed, and saved with its profile. </summary>
+    public OIDDAStateOrigin Origin { get; } = new();
+
     /// <summary> Weight of this player when the group uses <see cref="GroupAggregation.Weighted"/>. </summary>
     public float GroupWeight { get; set; } = 1f;
 

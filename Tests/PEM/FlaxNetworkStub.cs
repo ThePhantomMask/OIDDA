@@ -36,6 +36,14 @@ namespace FlaxEngine.Networking
         void SendMessage(NetworkChannelType channelType, NetworkMessage message); void SendMessage(NetworkChannelType channelType, NetworkMessage message, NetworkConnection target); void SendMessage(NetworkChannelType channelType, NetworkMessage message, NetworkConnection[] targets);
         NetworkDriverStats GetStats(); NetworkDriverStats GetStats(NetworkConnection target);
     }
+    // Only its type: nothing in the tests uses it.
+    public class ENetDriver : Object, INetworkDriver
+    {
+        static Exception No => new NotSupportedException();
+        public string DriverName() => "ENet"; public bool Initialize(NetworkPeer host, NetworkConfig config) => throw No; public void Dispose() { } public bool Listen() => throw No; public bool Connect() => throw No; public void Disconnect() { } public void Disconnect(NetworkConnection connection) { }
+        public bool PopEvent(out NetworkEvent eventPtr) => throw No; public void SendMessage(NetworkChannelType channelType, NetworkMessage message) => throw No; public void SendMessage(NetworkChannelType channelType, NetworkMessage message, NetworkConnection target) => throw No;
+        public void SendMessage(NetworkChannelType channelType, NetworkMessage message, NetworkConnection[] targets) => throw No; public NetworkDriverStats GetStats() => default; public NetworkDriverStats GetStats(NetworkConnection target) => default;
+    }
     public static class NetworkManager
     {
         public static NetworkPeer Peer;
@@ -49,6 +57,7 @@ namespace FlaxEngine.Networking
         public static bool IsOffline => State is NetworkConnectionState.Offline or NetworkConnectionState.Disconnected;
         public static event Action<NetworkClient> ClientConnected, ClientDisconnected;
         public static event Action StateChanged;
+        public static void Stop() => Set(Mode, NetworkConnectionState.Offline);
         public static void Set(NetworkManagerMode mode, NetworkConnectionState state) { Mode = mode; State = state; StateChanged?.Invoke(); }
     }
 }

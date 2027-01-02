@@ -1,4 +1,6 @@
 ﻿using FlaxEngine;
+using OIDDA.Data;
+using System;
 using System.Collections.Generic;
 
 namespace OIDDA.Network;
@@ -32,6 +34,15 @@ public interface IOIDDAPlayerHost
 
     bool WriteMetric(uint playerId, string name, float value);
 
+    /// <summary> Same, and tells whether the value was verified, for a host that keeps where the values come from. </summary>
+    bool WriteMetric(uint playerId, string name, float value, bool verified) => WriteMetric(playerId, name, value);
+
+    /// <summary> True if the last report of this variable was not verified, also when it came back with a saved profile. </summary>
+    bool IsUnverified(uint playerId, string name) => false;
+
+    /// <summary> What is known about where the state of a player comes from. </summary>
+    OIDDAProfileOrigin GetProfileOrigin(uint playerId) => OIDDAProfileOrigin.Unknown;
+
     /// <summary> The number a variable of a player has now. False if the host cannot tell. </summary>
     bool TryReadMetric(uint playerId, string name, out float value)
     {
@@ -54,6 +65,12 @@ public interface IOIDDAPlayerHost
 
     /// <summary> Puts a saved profile into a player. False if the profile is not valid or the player is unknown. </summary>
     bool RestoreProfile(uint playerId, byte[] profile) => false;
+
+    /// <summary>
+    /// Puts into a player only what can be trusted of a saved profile that has, or may have, values nobody verified. <paramref name="reportable"/> tells which variables a client may have said: it is used for a
+    /// profile that does not say it. By default false: a host that cannot do it does not use the profile.
+    /// </summary>
+    bool RestoreCleaned(uint playerId, byte[] profile, Func<string, bool> reportable) => false;
 }
 
 /// <summary>
@@ -88,6 +105,9 @@ public struct OIDDASessionStats
 
     /// <summary> Profiles loaded for returning players. </summary>
     public int Restored;
+
+    /// <summary> Profiles that had, or may have had, values nobody verified: restored without them, or not used at all. </summary>
+    public int Cleaned, StartedOver;
 
     /// <summary> Clients removed for repeated invalid metric reports. </summary>
     public int Kicked;
@@ -494,6 +514,28 @@ public sealed partial class OIDDAServerSession
         foreach (var pair in CopyOf(_keyByPlayer)) TryRestoreProfile(pair.Key, pair.Value);
     }
 
+    /// <summary> What to do with a saved profile that has, or may have, values nobody verified. By default it is used as it is. </summary>
+    public OIDDAUnverifiedProfiles UnverifiedProfiles { get; init; } = OIDDAUnverifiedProfiles.Keep;
+
+    /// <summary> The variables that clients may report, or could: for the profiles that do not say what came from a client. Null: those that the gate allows. </summary>
+    public IReadOnlyCollection<string> ReportableMetrics { get; init; }
+
+    bool IsReportable(string name)
+    {
+        if (ReportableMetrics == null) return _gate?.IsAllowed(name) == true;
+
+        foreach (var other in ReportableMetrics)
+            if (other == name) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// What is known about where the state of a client comes from: whether values that it said, and nobody verified, have been used, now or before its profile was saved.
+    /// <see cref="OIDDAProfileOrigin.Unknown"/> also for a client that has no player.
+    /// </summary>
+    public OIDDAProfileOrigin GetProfileOrigin(uint clientId) =>
+        clientId == OIDDANetworkIds.Server || _players.Contains(clientId) ? _host.GetProfileOrigin(clientId) : OIDDAProfileOrigin.Unknown;
+
     bool TryRestoreProfile(uint id, string key)
     {
         _unloaded.Remove(id);
@@ -506,8 +548,16 @@ public sealed partial class OIDDAServerSession
                 return false;
         }
 
+        bool clean = UnverifiedProfiles != OIDDAUnverifiedProfiles.Keep && OIDDAProfile.TryReadOrigin(profile, out var origin) && origin is OIDDAProfileOrigin.Unverified or OIDDAProfileOrigin.Unknown;
+        if (clean && UnverifiedProfiles == OIDDAUnverifiedProfiles.StartOver)
+        {
+            if (_stats.StartedOver++ == 0)
+                Debug.LogWarning("[OIDDA Network] A saved profile has, or may have, values that a client said and nobody verified: it is not used, and its player starts over (Unverified Profiles). Said once.");
+            return false;
+        }
+
         _reports.Remove(id); // as above: nobody verified what is in a profile
-        if (!_host.RestoreProfile(id, profile))
+        if (!(clean ? _host.RestoreCleaned(id, profile, IsReportable) : _host.RestoreProfile(id, profile)))
         {
             // The profile is good (the store has checked it), so what failed is putting it into the player: it must not be lost for that.
             Debug.LogWarning($"[OIDDA Network] The saved profile of client {id} could not be applied: it is tried again, and nothing is saved over it meanwhile.");
@@ -516,6 +566,8 @@ public sealed partial class OIDDAServerSession
         }
 
         _stats.Restored++;
+        if (clean && _stats.Cleaned++ == 0)
+            Debug.LogWarning("[OIDDA Network] A saved profile has, or may have, values that a client said and nobody verified: its player gets it without them, and without what OIDDA computed from them (Unverified Profiles). Said once.");
         _needReliable.Add(id);
         return true;
     }

@@ -61,6 +61,9 @@ public class OIDDANetworkSync : Script
     [EditorDisplay("Client metrics"), Tooltip("On: a metric of a client is used only if the game's OIDDAClientMetrics.Validator verified it, as if every metric of the list had Require Verification. Then no score, rule, Director or group ever works on what a client only says. Without a validator no report is used. Turn it on in a competitive game. Off by default. Read when the script starts.")]
     public bool OnlyVerifiedMetrics = false;
 
+    [EditorDisplay("Client metrics"), Tooltip("With Only Verified Metrics: what to do with a saved profile that has, or may have, values that a client said and nobody verified (saved while it was off, or by an older OIDDA). Clean: the player keeps what only the server writes, and the rest starts over. Start Over: the profile is not used, and the next save replaces it. Keep: it is used as it is (never in a competitive game). Read when a level starts.")]
+    public OIDDAUnverifiedProfiles UnverifiedProfiles = OIDDAUnverifiedProfiles.Clean;
+
     // Test seams: where state and reports go when they are not sent through the network.
     internal Action<byte[], uint[], bool> StateSender; // payload, targets, reliable
     internal Func<string, float, bool> ReportSender;
@@ -162,7 +165,7 @@ public class OIDDANetworkSync : Script
 
         NetworkReplicator.AddObject(this);
 
-        _gate = AllowClientMetrics ? new OIDDAMetricGate(AllowedClientMetrics, MaxReportsPerSecond, ServerOnlyMetrics) { RequireVerification = OnlyVerifiedMetrics } : null;
+        _gate = AllowClientMetrics ? new OIDDAMetricGate(AllowedClientMetrics, MaxReportsPerSecond, ServerOnlyMetrics) { RequireVerification = VerifiedOnly } : null;
 
         NetworkManager.ClientConnected += OnClientConnected;
         NetworkManager.ClientDisconnected += OnClientDisconnected;
@@ -315,6 +318,26 @@ public class OIDDANetworkSync : Script
         return _session != null && _session.TryGetTrustedMetric(clientId, name, out value);
     }
 
+    /// <summary>
+    /// Server side: whether values that this client said, and nobody verified, have ever been used for its state, also before its profile was saved (see <see cref="OIDDAServerSession.GetProfileOrigin"/>).
+    /// </summary>
+    public OIDDAProfileOrigin GetProfileOrigin(uint clientId) => _session?.GetProfileOrigin(clientId) ?? OIDDAProfileOrigin.Unknown;
+
+    // In a competitive game it counts as on, and no profile is kept as it is.
+    private bool VerifiedOnly => OnlyVerifiedMetrics || OIDDACompetitive.IsOn;
+
+    private OIDDAUnverifiedProfiles ProfilePolicy =>
+        !VerifiedOnly ? OIDDAUnverifiedProfiles.Keep : OIDDACompetitive.IsOn && UnverifiedProfiles != OIDDAUnverifiedProfiles.StartOver ? OIDDAUnverifiedProfiles.Clean : UnverifiedProfiles;
+
+    private List<string> ReportableNames()
+    {
+        var names = new List<string>();
+        if (AllowedClientMetrics != null)
+            foreach (var metric in AllowedClientMetrics)
+                if (!string.IsNullOrEmpty(metric?.Name)) names.Add(metric.Name);
+        return names;
+    }
+
     private bool IsGameThread => _gameThread == 0 || Environment.CurrentManagedThreadId == _gameThread;
 
     private void OnNetworkStateChanged()
@@ -393,7 +416,9 @@ public class OIDDANetworkSync : Script
                 Authenticator = OIDDAPlayerAuth.Authenticator,
                 Logins = OIDDAPlayerAuth.Shared,
                 ClientConduct = _conduct,
-                MetricValidator = OIDDAClientMetrics.Validator
+                MetricValidator = OIDDAClientMetrics.Validator,
+                UnverifiedProfiles = ProfilePolicy,
+                ReportableMetrics = ReportableNames() // also with the reports off now: they may have been on when a profile was saved
             };
             WarnAboutSettings(manager);
             _session.ExpectKeys(_keptKeys);
@@ -502,9 +527,9 @@ public class OIDDANetworkSync : Script
         if (!manager.DebugMode) return;
 
         var stats = _session.Stats;
-        if (stats.Parked != _lastStats.Parked || stats.Resumed != _lastStats.Resumed || stats.Expired != _lastStats.Expired || stats.Evicted != _lastStats.Evicted || stats.Saved != _lastStats.Saved || stats.Restored != _lastStats.Restored || stats.Kicked != _lastStats.Kicked || stats.Authenticated != _lastStats.Authenticated || stats.Refused != _lastStats.Refused || stats.Lapsed != _lastStats.Lapsed || stats.Revoked != _lastStats.Revoked || stats.Replayed != _lastStats.Replayed || stats.ReportsInvalid != _lastStats.ReportsInvalid || stats.ReportsUnverified != _lastStats.ReportsUnverified || stats.ReportsServerOwned != _lastStats.ReportsServerOwned)
+        if (stats.Parked != _lastStats.Parked || stats.Resumed != _lastStats.Resumed || stats.Expired != _lastStats.Expired || stats.Evicted != _lastStats.Evicted || stats.Saved != _lastStats.Saved || stats.Restored != _lastStats.Restored || stats.StartedOver != _lastStats.StartedOver || stats.Kicked != _lastStats.Kicked || stats.Authenticated != _lastStats.Authenticated || stats.Refused != _lastStats.Refused || stats.Lapsed != _lastStats.Lapsed || stats.Revoked != _lastStats.Revoked || stats.Replayed != _lastStats.Replayed || stats.ReportsInvalid != _lastStats.ReportsInvalid || stats.ReportsUnverified != _lastStats.ReportsUnverified || stats.ReportsServerOwned != _lastStats.ReportsServerOwned)
         {
-            Debug.Log($"[OIDDA Network] Reconnection: kept={_session.ParkedCount}, parked={stats.Parked}, resumed={stats.Resumed}, expired={stats.Expired}, evicted={stats.Evicted}; profiles: saved={stats.Saved}, restored={stats.Restored}; kicked={stats.Kicked}; identities: recognised={stats.Authenticated}, refused={stats.Refused} (used again={stats.Replayed}), expired={stats.Lapsed}, withdrawn={stats.Revoked}; refused reports: invalid={stats.ReportsInvalid}, too many={stats.ReportsLimited}, not verified={stats.ReportsUnverified}, server only={stats.ReportsServerOwned}");
+            Debug.Log($"[OIDDA Network] Reconnection: kept={_session.ParkedCount}, parked={stats.Parked}, resumed={stats.Resumed}, expired={stats.Expired}, evicted={stats.Evicted}; profiles: saved={stats.Saved}, restored={stats.Restored} (cleaned={stats.Cleaned}), started over={stats.StartedOver}; kicked={stats.Kicked}; identities: recognised={stats.Authenticated}, refused={stats.Refused} (used again={stats.Replayed}), expired={stats.Lapsed}, withdrawn={stats.Revoked}; refused reports: invalid={stats.ReportsInvalid}, too many={stats.ReportsLimited}, not verified={stats.ReportsUnverified}, server only={stats.ReportsServerOwned}");
             _lastStats = stats;
         }
     }

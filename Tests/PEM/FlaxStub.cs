@@ -2,7 +2,11 @@
 using System;
 using System.Collections.Generic;
 
-namespace FlaxEditor.Content.Settings { public class GameSettings { public string CompanyName = "C", ProductName = "P"; public static GameSettings Load() => new(); } }
+namespace FlaxEditor.Content.Settings
+{
+    public class GameSettings { public string CompanyName = "C", ProductName = "P"; public static GameSettings Load() => new(); public static T Load<T>() where T : class => typeof(T) == typeof(NetworkSettings) ? NetworkSettings.Current as T : null; }
+    public class NetworkSettings { public static NetworkSettings Current; public string NetworkDriver; }
+}
 
 namespace FlaxEngine.Json
 {
@@ -102,7 +106,7 @@ namespace FlaxEngine
         public static event Action<Scene, Guid> SceneLoaded, SceneUnloaded;
         public static T[] GetScripts<T>(Actor a) where T : Script => Array.Empty<T>();
     }
-    public static class Engine { public static bool IsPlayMode = true; public static JsonAsset GetCustomSettings(string k) => null; }
+    public static class Engine { public static bool IsPlayMode = true, IsEditor; public static int? Exit; public static void RequestExit(int exitCode = 0) => Exit = exitCode; public static JsonAsset GetCustomSettings(string k) => null; }
     public class PluginDescription { public string Name, Category, Author, RepositoryUrl, Description; public Version Version; public bool IsAlpha, IsBeta; }
     public class Plugin : Object { protected PluginDescription _description; public virtual void Initialize() { } public virtual void Deinitialize() { } }
     public class GamePlugin : Plugin { }

@@ -325,7 +325,30 @@ The log helps to find a list that is too open, when a level starts:
 
 The warnings look at the rules and the Performance metrics of the config of the players. Having none does not prove that a list is safe: a metric of another dimension also counts in the analysis.
 
-**Profiles.** A profile does not say where its values came from. One saved while unverified reports were accepted can hold them, and they are restored and read by the rules also after `OnlyVerifiedMetrics` is turned on. Turn it on before the first profile is saved, or delete the old ones.
+### Profiles saved before
+
+A profile saved while unverified reports were accepted can hold them. From the format version 2 a profile says so: each value a client reported, and nobody verified, is marked, and so is the profile. `OIDDANetworkSync.UnverifiedProfiles` decides what to do with one of these when it comes back. It is used only with `OnlyVerifiedMetrics` or `Competitive` on:
+
+| `UnverifiedProfiles` | What the player gets |
+|---|---|
+| `Clean` (default) | The profile without what an unverified report can have touched: the marked values, the variables that a rule or a forecast writes, and the Director. These start from the beginning; the rest comes back. |
+| `StartOver` | Nothing of it: the player starts from scratch. |
+| `Keep` | Everything, as before. With `Competitive` on it counts as `Clean`. |
+
+`OIDDANetworkSync.GetProfileOrigin(clientId)` tells the game what the player is playing with:
+
+| Origin | Meaning |
+|---|---|
+| `Clean` | No unverified report ever reached it. |
+| `Cleaned` | It had some, and they were left out. |
+| `Unverified` | It holds them. |
+| `Unknown` | It was saved in the format version 1, which does not say. Nobody can tell afterwards, so it is treated as unverified, and every metric that a client may report is left out too. |
+
+What this does **not** do:
+
+* A number that the code of your game computed from an unverified report, and wrote in a variable of its own, looks like any other: OIDDA sees who wrote it, not what it was computed from. If your game does this, use `StartOver`.
+* For a profile of version 1 OIDDA goes by the list of **today**: a metric that was taken off the list before the update is not recognised. Here too, `StartOver` is the sure way.
+* The first save writes the profile in the version 2. An older server does not read it, does not change it, and lets the player start from scratch without saving: update all the servers that share the profiles together.
 
 ### Where a value comes from
 
@@ -340,7 +363,7 @@ The warnings look at the rules and the Performance metrics of the config of the 
 
 For a ranking, a reward or the skill of a player, use `TryGetTrustedMetric(clientId, name, out value)`: it gives the number only if it is `ServerAuthoritative` or `Verified`.
 
-The origin says **who writes the variable, not what the value was computed from**: a variable that a rule changes is `ServerAuthoritative` also when that rule looked at a `ClientReported` metric. It also goes by the list of today: a metric taken off the list is `ServerAuthoritative`, even if a profile brought back a value that a client had reported.
+The origin says **who writes the variable, not what the value was computed from**: a variable that a rule changes is `ServerAuthoritative` also when that rule looked at a `ClientReported` metric. A value that a client had reported stays `ClientReported` when it comes back with a profile, also after the metric was taken off the list.
 
 `GetMetricOrigin` and `TryGetTrustedMetric` are for the code of the game. The analysis does not look at the origin: to keep unverified values out of it, use [`OnlyVerifiedMetrics`](#only-verified-metrics).
 
@@ -478,7 +501,7 @@ Known limits:
   second, and the messages it sent meanwhile were lost too. OIDDA sends a key or a credential only once, so a client that talks a lot can lose its own: keep the messages of your game well under the limit even when the server is late, and call `ResendCredential()` again if the login does not go through.
 * `SaveProfiles` with the encrypted files writes on the game thread (see [The encrypted file](#the-encrypted-file)).
 * The metrics a client may report feed the analysis also when nobody verified them, unless `OnlyVerifiedMetrics` is on.
-* A profile does not remember which of its values came from a client (see [Only verified metrics](#only-verified-metrics)).
+* A profile of the format version 1 does not say which of its values came from a client (see [Profiles saved before](#profiles-saved-before)).
 * The Standard codec checks the length of a message before it reads the lists in it, so the memory it takes follows the size of what arrived, not the numbers written in it. It refuses a message that is cut or has bytes left over, the same player or group twice, a name that is not valid UTF-8, and a number
   that is not finite, and a message it refuses changes nothing. A codec of your own has to do the same: of what it reads OIDDA checks only the size of the message and the numbers.
 
@@ -507,6 +530,19 @@ Then nothing goes on in clear:
 
 It is **off by default**, because the default driver could never pass: with that driver and this setting nobody can play. With an authenticator and a transport that is not protected the log warns once.
 `OIDDATransport` asks the connection itself, not a setting: for the driver of OIDDA the answer is what the TLS stream of that client says at that moment. If nobody can answer, or the answer is an exception, it is no.
+
+**The setting `Competitive`** (OIDDA settings, **Network Config**, off by default) makes this an obligation that the code of the game cannot forget or turn off. With it on:
+
+| When | With the default driver, or with no driver in the Network Settings |
+|---|---|
+| The game is cooked | It is not: the error "The game is not built", and no files. The editor ends with the exit code 0, as for any build that fails, so a build server must look for the game or for the error. |
+| A built game starts | It writes the error "The game ends here" and closes before the network can start. The exit code is 0 (Flax 1.13 does not pass on the one it is given): a program that looks after the server must read the log, or see that it closed. |
+| Play mode of the editor | An error, and the network is stopped as soon as it starts. |
+| The code changes the driver later | The driver is looked at again each time the network starts, and the network is stopped. |
+
+It also counts as `RequireProtected` and `OnlyVerifiedMetrics`, which cannot be turned off, and no profile with unverified values is used as it is ([Profiles saved before](#profiles-saved-before)). It does not need `EnableNetwork`.
+A driver of your own passes only with your `OIDDATransport.Security`, and for ENet that answer is not listened to: a tunnel that encrypts ENet from outside cannot be used with `Competitive`. OIDDA takes the word of your `Security` for your driver; it cannot check it.
+It protects from a **mistake**, not from whoever changes the files of the game: a modified client can take it out of its own copy. The server is the one that refuses it.
 
 **Without a protected transport:** tickets for one use, that live a few seconds to a minute, asked over HTTPS from the service just before connecting, and bound by the service to this server. Never send a password or a token that lasts.
 
@@ -611,9 +647,10 @@ you do it, call `RevokeProfile` too; the player then needs a new ticket. That is
 
 | Setting | Value | Why |
 |---|---|---|
+| **`Competitive`** (OIDDA settings) | **On, in the project of the server and of the client** | The game cannot be built, started or played over the network with the default driver, and the settings below marked with * cannot be forgotten. |
 | Server | Dedicated | The host of a listen server is a player. |
 | `OIDDAPlayerAuth.Authenticator` | Set | The player key is not authentication. |
-| The transport | `OIDDATlsDriver`, or another that encrypts with `OIDDATransport.Security`; `RequireProtected` on, **on both sides** | The default driver sends everything in clear. |
+| The transport | `OIDDATlsDriver`, or another that encrypts with `OIDDATransport.Security`; `RequireProtected`* on, **on both sides** | The default driver sends everything in clear. |
 | `OIDDATls.ServerCertificate` | From a file only the server can read | Whoever has the key can pretend to be the server. |
 | `OIDDATls.ServerName` or `ServerFingerprints` (client) | Set | This is how the client knows that the server is the real one. |
 | The credential | A ticket good for one use (`AcceptOnce`), or a token of a few minutes | On the default driver it can be copied. |
@@ -624,7 +661,8 @@ you do it, call `RevokeProfile` too; the player then needs a new ticket. That is
 | `ReplicateStateToAll` | Off, or with `OnlyOwnGroup` on | No client needs the state of its opponents. |
 | `AllowClientMetrics` | Off if you can | A client can make up what it reports. |
 | `ServerOnlyMetrics` | Everything that decides the game | It wins over a mistake in the allowed list. |
-| `OnlyVerifiedMetrics` | On, if `AllowClientMetrics` is on | **Mandatory for a competitive game**, with a validator: otherwise what a client says moves its difficulty and that of its group. |
+| `OnlyVerifiedMetrics`* | On, if `AllowClientMetrics` is on | **Mandatory for a competitive game**, with a validator: otherwise what a client says moves its difficulty and that of its group. |
+| `UnverifiedProfiles`* | `Clean`, or `StartOver` if your game computes its own variables from what clients report | What an old profile brings back. |
 | `MaxMetricViolations` | 10 or less, never 0 | 0 never removes anyone. |
 | `OIDDAProfileStore.EncryptionKey` | Your own, from a setting of the server | The default one is kept next to the files. |
 | `OIDDAProfileStore.Provider` | Your database, throwing when it does not answer | So a fault never costs a player its profile. |
@@ -646,7 +684,7 @@ OIDDATransport.RequireProtected = true;
 OIDDAPlayerCredential.Provider = () => session.Ticket;
 ```
 
-The settings of `OIDDANetworkSync` are in the scene: `GroupVisibility`, `AllowClientMetrics`, `AllowedClientMetrics`, `ServerOnlyMetrics`, `OnlyVerifiedMetrics`, `SaveProfiles`.
+The settings of `OIDDANetworkSync` are in the scene: `GroupVisibility`, `AllowClientMetrics`, `AllowedClientMetrics`, `ServerOnlyMetrics`, `OnlyVerifiedMetrics`, `UnverifiedProfiles`, `SaveProfiles`.
 
 ### What the game must do
 
@@ -662,7 +700,7 @@ The **service** that gives out the tickets has duties that OIDDA cannot take ove
 
 ### Putting a server on line
 
-1. Choose the driver in the Network Settings and cook the game for the server and the clients with the same settings.
+1. Choose the driver in the Network Settings, turn on `Competitive`, and cook the game for the server and the clients with the same settings.
 2. Make the certificate, put the PFX on the server with the permission to read it only for the account of the server, and its password in the settings of the server.
 3. Put the name or the fingerprint in the client, and a second fingerprint for the next certificate.
 4. Open the TCP port in the firewall, and nothing else.
@@ -675,13 +713,14 @@ The **service** that gives out the tickets has duties that OIDDA cannot take ove
 - [ ] The server is dedicated, and its computer and settings are out of the players' reach.
 - [ ] `OIDDAPlayerAuth.Authenticator` is set, answers `Pending` without waiting, and answers `Unavailable` (not `Rejected`) when the service is down.
 - [ ] The tickets are for one use, live less than a minute, are marked as used by the service, and are asked over HTTPS.
+- [ ] `Competitive` is on, in the server **and** in the client, and a build with the default driver was tried and refused.
 - [ ] The transport is encrypted and `RequireProtected` is on, in the server **and** in the client; a client with another certificate or another driver was tried, and did not get in; or the risk of [The transport](#the-transport) has been accepted in writing.
 - [ ] The key of the certificate is not in the game nor in its repository, and somebody knows the day it ends.
 - [ ] `AddressOf` (not needed with `OIDDATlsDriver`, unless there is a proxy) and `AccountOf` are set, or the service limits the logins by address and account.
 - [ ] `ClientConnecting` refuses other builds; `MaxClients` and the limits of messages in the Network Settings fit the game.
 - [ ] `GroupVisibility` is not `AllGroups`, and the message of one client, decoded, has nothing of the other teams.
 - [ ] No metric that decides the game is in `AllowedClientMetrics`; the others have a real range and a real `MaxPerSecond`; rewards and rankings use `TryGetTrustedMetric`.
-- [ ] `AllowClientMetrics` is off; or `OnlyVerifiedMetrics` is on, `OIDDAClientMetrics.Validator` is set and answers `Verified` only after comparing with what the server knows, and no profile is older than that.
+- [ ] `AllowClientMetrics` is off; or `OnlyVerifiedMetrics` is on, `OIDDAClientMetrics.Validator` is set and answers `Verified` only after comparing with what the server knows; and `UnverifiedProfiles` was chosen knowing [what it does not do](#profiles-saved-before).
 - [ ] `EncryptionKey` is your own and has a copy in a safe place; `OIDDAProfileStore.Provider` throws when it cannot tell, and does not wait on the game thread.
 - [ ] The log of a start of the server has no error and no warning of `[OIDDA Network]` that you cannot explain, and someone reads the errors afterwards.
 - [ ] `DebugMode` is off.
@@ -689,7 +728,7 @@ The **service** that gives out the tickets has duties that OIDDA cannot take ove
 
 ## What changed
 
-With nothing new configured a game works as before: same RPCs, same message format, same profile format (version 1), same defaults. These behaviours are different:
+With nothing new configured a game works as before: same RPCs, same message format, same defaults. The profiles are saved in a new format (version 2), and those of version 1 are read. These behaviours are different:
 
 | Before | Now |
 |---|---|
@@ -717,4 +756,7 @@ With nothing new configured a game works as before: same RPCs, same message form
 | A message with the same player or group twice was accepted by the Standard codec. | It is rejected. |
 | An exception of `OIDDAPlayerKey.Provider`, or of the codec while writing, reached the game loop. | It is logged, and the fallback is used. |
 | At most 64 disconnected players were kept. | As many as `MaxPlayers`, never fewer than 64. |
-| Code that implements `IOIDDAPlayerHost` | Goes on working: the new members (`TryReadMetric`, `ResetPlayer`) have a default. |
+| A profile did not say where its values came from. | The format version 2 does. **An older server does not read it**: update all the servers that share the profiles together. |
+| With `OnlyVerifiedMetrics` on, an old profile brought back what clients had said. | It comes back without that (`UnverifiedProfiles`, `Clean`): the Director and what rules and forecasts write start from the beginning, for **every** profile of version 1. |
+| A metric taken off the list was `ServerAuthoritative`, with the value of the client still in it. | It stays `ClientReported`. |
+| Code that implements `IOIDDAPlayerHost` | Goes on working: the new members (`TryReadMetric`, `ResetPlayer`, `WriteMetric` with `verified`, `IsUnverified`, `GetProfileOrigin`, `RestoreCleaned`) have a default. |

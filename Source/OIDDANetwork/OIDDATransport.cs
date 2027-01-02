@@ -22,6 +22,7 @@ public interface IOIDDATransportSecurity
 public static class OIDDATransport
 {
     static IOIDDATransportSecurity _security;
+    static bool _requireProtected;
     static OIDDAProviderGuard _guard = NewGuard();
     static double _nextLog = double.NegativeInfinity;
 
@@ -40,9 +41,16 @@ public static class OIDDATransport
 
     /// <summary>
     /// On: a client does not send its key or credential, and the server does not accept one, on a connection that <see cref="Security"/> does not say is protected. Set it on both sides.
-    /// The server also refuses the connection itself. Off by default, because with the default driver nobody could play.
+    /// The server also refuses the connection itself. Off by default, because with the default driver nobody could play. Always on, whatever it is set to, with <see cref="OIDDASettings.Competitive"/>.
     /// </summary>
-    public static bool RequireProtected { get; set; }
+    public static bool RequireProtected
+    {
+        get => _requireProtected || OIDDACompetitive.IsOn;
+        set => _requireProtected = value;
+    }
+
+    /// <summary> The game itself says which connections are protected. </summary>
+    internal static bool HasOwnSecurity => _security != null;
 
     static OIDDAProviderGuard NewGuard() => new("OIDDATransport.Security", "the connection counts as not protected");
 

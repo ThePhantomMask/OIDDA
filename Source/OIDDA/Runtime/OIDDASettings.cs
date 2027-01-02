@@ -66,6 +66,19 @@ public class OIDDASettings : SettingsBase
     /// </summary>
     [EditorOrder(4), EditorDisplay("Network Config"), Tooltip("Turns on the OIDDANetwork module (state replication, reconnection, client metrics). Off: the module does nothing and the game behaves as in single player. Changing it needs a restart of the game (or of play mode).")]
     public bool EnableNetwork = false;
+    /// <summary>
+    /// For a game where players compete: it cannot be built, started or played over the network with the default driver of the engine, which sends everything in clear, and what a client only says is never used.
+    /// </summary>
+    [EditorOrder(5), EditorDisplay("Network Config"), Tooltip("For a game where players compete. The game cannot be built, started or played over the network with the default driver of the engine (ENet), which sends everything in clear: choose OIDDA.Network.OIDDATlsDriver in the Network Settings. OIDDATransport.RequireProtected and Only Verified Metrics count as on, and cannot be turned off.")]
+    public bool Competitive = false;
+
+    /// <summary> Why a game with these settings may not be built or started with this <c>Network Driver</c> (see the Network Settings of the engine). Null if it may. </summary>
+    public string ProblemWithDriver(string networkDriver)
+    {
+        // With no name the engine takes ENet.
+        if (!Competitive || (!string.IsNullOrWhiteSpace(networkDriver) && networkDriver.Trim() != "FlaxEngine.Networking.ENetDriver")) return null;
+        return "Competitive is on in the OIDDA settings, and the Network Driver of the Network Settings is the default one of the engine (ENet), which sends everything in clear. Choose OIDDA.Network.OIDDATlsDriver";
+    }
 }
 
 

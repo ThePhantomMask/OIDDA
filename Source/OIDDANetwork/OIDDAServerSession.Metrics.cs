@@ -95,7 +95,7 @@ public sealed partial class OIDDAServerSession
         }
 
         if (!_reports.TryGetValue(senderId, out known)) _reports[senderId] = known = new Dictionary<string, AcceptedReport>();
-        if (!_host.WriteMetric(senderId, name, clamped)) return false;
+        if (!_host.WriteMetric(senderId, name, clamped, verified)) return false;
 
         origin = verified ? OIDDAMetricOrigin.Verified : OIDDAMetricOrigin.ClientReported;
         // The write runs the rules, and with them code of the game: if it took the client out, or its profile away, what the variable has now is not this report.
@@ -111,14 +111,16 @@ public sealed partial class OIDDAServerSession
     /// </summary>
     /// <remarks>
     /// It says who writes the variable, not what the value was computed from: a variable that a rule changes is <see cref="OIDDAMetricOrigin.ServerAuthoritative"/> also when the rule looked at a metric
-    /// that a client reported (see <see cref="OIDDANetworkSync.OnlyVerifiedMetrics"/>). It goes by the list of today: a value that a client reported when the metric was still allowed, and that came back with a saved profile, cannot be told apart.
+    /// that a client reported (see <see cref="OIDDANetworkSync.OnlyVerifiedMetrics"/>, and <see cref="GetProfileOrigin"/> for the state as a whole). A value that a client reported when the metric was still allowed
+    /// stays <see cref="OIDDAMetricOrigin.ClientReported"/> when the metric is taken off the list, also in a saved profile. Only in a profile written before OIDDA kept this (<see cref="OIDDAProfileOrigin.Unknown"/>) it cannot be told apart.
     /// </remarks>
     public OIDDAMetricOrigin GetMetricOrigin(uint clientId, string name)
     {
         if (string.IsNullOrEmpty(name) || (clientId != OIDDANetworkIds.Server && !_players.Contains(clientId))) return OIDDAMetricOrigin.Untrusted;
 
         // Nobody reports for the player of the server.
-        if (clientId == OIDDANetworkIds.Server || _gate == null || !_gate.IsAllowed(name) || _host.IsServerOwned(clientId, name)) return OIDDAMetricOrigin.ServerAuthoritative;
+        if (clientId == OIDDANetworkIds.Server) return OIDDAMetricOrigin.ServerAuthoritative;
+        if (_gate == null || !_gate.IsAllowed(name) || _host.IsServerOwned(clientId, name)) return _host.IsUnverified(clientId, name) ? OIDDAMetricOrigin.ClientReported : OIDDAMetricOrigin.ServerAuthoritative;
         if (!_reports.TryGetValue(clientId, out var known) || !known.TryGetValue(name, out var report) || report.Origin != OIDDAMetricOrigin.Verified) return OIDDAMetricOrigin.ClientReported;
 
         bool changed = _host.TryReadMetric(clientId, name, out var current) && current != report.Written;

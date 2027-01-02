@@ -50,7 +50,24 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
         return context != null && OIDDAProfile.TryRestore(context, profile);
     }
 
-    public bool WriteMetric(uint playerId, string name, float value)
+    public bool RestoreCleaned(uint playerId, byte[] profile, System.Func<string, bool> reportable)
+    {
+        var context = Manager.GetContext(playerId);
+        if (context == null || !OIDDAProfile.TryReadOrigin(profile, out var origin)) return false;
+
+        // What OIDDA writes was computed from the rest, and it computes it again. The profile names what a client said, unless it is an old one.
+        bool unknown = origin == OIDDAProfileOrigin.Unknown;
+        return OIDDAProfile.TryRestoreCleaned(context, profile, name => IsServerOwned(playerId, name) || (unknown && reportable(name)), out _);
+    }
+
+    public bool IsUnverified(uint playerId, string name) => Manager.GetContext(playerId)?.Origin.IsUnverified(name) == true;
+
+    public OIDDAProfileOrigin GetProfileOrigin(uint playerId) => Manager.GetContext(playerId)?.Origin.Profile ?? OIDDAProfileOrigin.Unknown;
+
+    // Whoever does not say it has not verified it.
+    public bool WriteMetric(uint playerId, string name, float value) => WriteMetric(playerId, name, value, false);
+
+    public bool WriteMetric(uint playerId, string name, float value, bool verified)
     {
         var context = Manager.GetContext(playerId);
         if (context == null || !context.HasStore) return false;
@@ -65,6 +82,7 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
             default: return false;
         }
 
+        context.Origin.Note(name, verified);
         context.QuickSender(name, converted);
         return true;
     }

@@ -17,12 +17,13 @@ static partial class PemTests
     static byte[] Floats(params float[] v) => v.SelectMany(BitConverter.GetBytes).ToArray();
 
     /// <summary> A profile written by hand, so it can hold what Capture would never write. </summary>
-    static byte[] RawProfile(IEnumerable<(string Name, byte Tag, byte[] Data)> values, int? count = null, float age = 5f, byte state = 1, float stress = 30f, long? savedAt = null, byte version = 1)
+    static byte[] RawProfile(IEnumerable<(string Name, byte Tag, byte[] Data)> values, int? count = null, float age = 5f, byte state = 1, float stress = 30f, long? savedAt = null, byte version = 1, byte origin = 0)
     {
         var list = values.ToList();
         using var m = new MemoryStream(); using var w = new BinaryWriter(m);
         w.Write(version); w.Write(savedAt ?? DateTime.UtcNow.Ticks); w.Write(age); w.Write(state);
         foreach (var f in new[] { 20f, stress, 40f, 50f, 6f }) w.Write(f);
+        if (version >= 2) w.Write(origin);
         w.Write((ushort)(count ?? list.Count));
         foreach (var (name, tag, data) in list) { w.Write(name); w.Write(tag); w.Write(data); }
         w.Flush(); return m.ToArray();
@@ -109,7 +110,7 @@ static partial class PemTests
         Refused("more values than it says", RawProfile(new[] { ("v0", TFloat, Floats(1f)), ("v1", TFloat, Floats(1f)) }, count: 1));
         Refused("fewer values than it says", RawProfile(new[] { ("v0", TFloat, Floats(1f)) }, count: 2));
         Refused("too many values", RawProfile(Enumerable.Range(0, 257).Select(i => ($"n{i}", TFloat, Floats(1f)))));
-        Refused("another version", RawProfile(new[] { ("v0", TFloat, Floats(1f)) }, version: 2));
+        Refused("another version", RawProfile(new[] { ("v0", TFloat, Floats(1f)) }, version: OIDDAProfile.Version + 1));
         Refused("unknown Director state", RawProfile(new[] { ("v0", TFloat, Floats(1f)) }, state: 9));
         Refused("age that is not a number", RawProfile(new[] { ("v0", TFloat, Floats(1f)) }, age: nan));
         Refused("infinite stress", RawProfile(new[] { ("v0", TFloat, Floats(1f)) }, stress: inf));
@@ -182,7 +183,7 @@ static partial class PemTests
             Content.Loader = null; s.Run(8f); Check("PROFILE F2 ... and it is applied when it can be, then saved again", s.Get(1) == 42f && !ReferenceEquals(db.Data[Server.Key], good), $"{s.Get(1)}");
         }
         {
-            using var s = new Server(true, 1); var db = new MemoryProfiles(); OIDDAProfileStore.Provider = db; var newer = RawProfile(new[] { ("v0", TFloat, Floats(42f)) }, version: 2); db.Data[Server.Key] = newer;
+            using var s = new Server(true, 1); var db = new MemoryProfiles(); OIDDAProfileStore.Provider = db; var newer = RawProfile(new[] { ("v0", TFloat, Floats(42f)) }, version: OIDDAProfile.Version + 1); db.Data[Server.Key] = newer;
             s.Run(0.2f); s.Sync.HandleIdentify(1, Server.Key); s.Run(30f); s.Connect(); s.Run(0.3f);
             Check("PROFILE F3 a profile of a newer version is not replaced by an older server", ReferenceEquals(db.Data[Server.Key], newer));
         }

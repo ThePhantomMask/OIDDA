@@ -115,6 +115,7 @@ static partial class Program
         // The two traces of master 92849e1, copied next to the program.
         var traces = new[] { "--compare", Path.Combine(AppContext.BaseDirectory, "golden-master-92849e1.txt"),
                              Path.Combine(AppContext.BaseDirectory, "golden-master-92849e1-null.txt") };
+        if (args.Length > 0 && args[0].StartsWith("--net-")) return PemTests.NetTool(args);
         if (args.Length > 0 && args[0] == "--parallel") return PemTests.RunParallel(args.Length > 1 ? int.Parse(args[1]) : 4);
         if (args.Length > 1 && args[0] == "--only") return PemTests.RunOnly(args[1], traces);
         // No arguments: every test.

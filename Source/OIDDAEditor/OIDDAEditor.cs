@@ -50,11 +50,26 @@ public class OIDDAEditor : EditorPlugin
             });
         }
 
+        GameCooker.Event += OnBuildEvent;
         Editor.ContentDatabase.Rebuild(true);
+    }
+
+    // A competitive game with the default network driver is not built: it would end as soon as it starts.
+    void OnBuildEvent(GameCooker.EventType type)
+    {
+        if (type != GameCooker.EventType.BuildStarted) return;
+
+        var problem = Engine.GetCustomSettings(_settingName)?.GetInstance<OIDDASettings>()?.ProblemWithDriver(GameSettings.Load<NetworkSettings>()?.NetworkDriver);
+        if (problem == null) return;
+
+        Debug.LogError($"[OIDDA] The game is not built. {problem}.");
+        // The editor still ends with the exit code 0, as for any build that fails: a build server must look for the game, or for this error.
+        GameCooker.Cancel();
     }
 
     public override void DeinitializeEditor()
     {
+        GameCooker.Event -= OnBuildEvent;
         Editor.ContentDatabase.RemoveProxy(_settingsProxy);
         _openButton?.Dispose();
         _openButton = null;

@@ -43,6 +43,10 @@ public class OIDDANetworkPlugin : GamePlugin
     {
         base.Initialize();
 
+        OIDDACompetitive.Start();
+        // Also without the rest of OIDDA's network: whoever is not protected does not get in.
+        if (IsEnabled || OIDDACompetitive.IsOn) NetworkManager.ClientConnecting += OIDDATransport.OnClientConnecting;
+
         // Off: no provider, no events. The ORS keeps behaving as in single player.
         if (!IsEnabled) return;
 
@@ -50,7 +54,6 @@ public class OIDDANetworkPlugin : GamePlugin
         ORS.StateProvider = Cache;
         _lastMode = NetworkManager.Mode;
         NetworkManager.StateChanged += OnNetworkStateChanged;
-        NetworkManager.ClientConnecting += OIDDATransport.OnClientConnecting;
     }
 
     /// <inheritdoc />
@@ -58,6 +61,7 @@ public class OIDDANetworkPlugin : GamePlugin
     {
         NetworkManager.StateChanged -= OnNetworkStateChanged;
         NetworkManager.ClientConnecting -= OIDDATransport.OnClientConnecting;
+        OIDDACompetitive.Stop();
 
         if (ORS.StateProvider == Cache) ORS.StateProvider = null;
         Cache = null;

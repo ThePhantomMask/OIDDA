@@ -48,7 +48,10 @@ float intensity = ors.QuickReceiver<float>(2, "stamina");
 
 ### Turning the network on or off
 
-`Enable Network` (`OIDDASettings.EnableNetwork`) is the only switch. It is read once, when the game (or play mode) starts, so
+For a game where players compete there is also **Network Config > Competitive** (`OIDDASettings.Competitive`, off by default): the game cannot be built, started or played over the network with the default driver of the
+engine, which encrypts nothing (see [The transport](NetworkSecurity.md#the-transport)).
+
+`Enable Network` (`OIDDASettings.EnableNetwork`) is the only switch of the module. It is read once, when the game (or play mode) starts, so
 changing it needs a restart.
 
 | | Off (default) | On |
@@ -205,6 +208,7 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 | `AllowedClientMetrics` | empty | The only metrics a client may report. Each has a range (`Min`, `Max`), its own limit of reports per second (`MaxPerSecond`, 100) and `RequireVerification`, to use it only when the validator of the server agrees. One with a range or a limit that makes no sense is closed, with an error in the log. |
 | `ServerOnlyMetrics` | empty | Metrics no client may ever report, even if they are in the list above. |
 | `OnlyVerifiedMetrics` | off | On: a report is used only if `OIDDAClientMetrics.Validator` verified it, whatever the metric's own `RequireVerification` says. Turn it on in a competitive game (see [Only verified metrics](NetworkSecurity.md#only-verified-metrics)). |
+| `UnverifiedProfiles` | Clean | With `OnlyVerifiedMetrics`: what to do with a saved profile that has, or may have, values nobody verified (see [Profiles saved before](NetworkSecurity.md#profiles-saved-before)). |
 
 Only one `OIDDANetworkSync` may be active: a second one warns and does nothing.
 

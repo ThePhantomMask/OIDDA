@@ -125,6 +125,22 @@ internal enum ProfileLoad
 
 #region Client metrics
 
+/// <summary> With <see cref="OIDDANetworkSync.OnlyVerifiedMetrics"/>, what to do with a saved profile that has, or may have, values that a client said and nobody verified. </summary>
+public enum OIDDAUnverifiedProfiles
+{
+    /// <summary>
+    /// The player keeps the values that only the server writes. Those that a client said, those that the rules and the forecasts of OIDDA compute, and the Director start over. In a profile that does not say where its
+    /// values come from, all those of <see cref="OIDDANetworkSync.AllowedClientMetrics"/> count as said by the client.
+    /// </summary>
+    Clean,
+
+    /// <summary> The profile is not used: the player starts from scratch, and <b>the next save replaces the profile</b>. </summary>
+    StartOver,
+
+    /// <summary> The profile is used as it is. Not with <see cref="OIDDASettings.Competitive"/>, where it counts as <see cref="Clean"/>. </summary>
+    Keep
+}
+
 /// <summary>
 /// The outcome of checking a metric report.
 /// </summary>

@@ -16,7 +16,7 @@ The full guide is in [`Docs/Multiplayer.md`](../../Docs/Multiplayer.md). What is
 - **State format.** Written by a codec. The built-in one is the Standard format: each player's group, the state of every group, the frustration and challenge gap of the Player Experience Model, and the risks of the forecast. A game can implement `IOIDDANetworkCodec` and install it with `OIDDANetworkCodec.Current`. Client and server must use the same codec (see `Docs/Multiplayer.md`).
 - **State channel.** `OIDDANetworkSync.StateChannel` is `Reliable` by default. `Unreliable` sends the periodic state without resends: each message is a full picture with a sequence number, and a late one is dropped (see `Docs/Multiplayer.md`).
 - **Identity.** By default a client is recognised by a secret key: enough among friends, not authentication. With `OIDDAPlayerAuth.Authenticator` the service of the game says who each client is.
-- **The connection is not encrypted by default.** The driver of the engine sends everything in clear. `OIDDATlsDriver`, to choose in the Network Settings, carries it over TLS (see [The protected driver](../../Docs/NetworkSecurity.md#the-protected-driver)).
+- **The connection is not encrypted by default.** The driver of the engine sends everything in clear. `OIDDATlsDriver`, to choose in the Network Settings, carries it over TLS (see [The protected driver](../../Docs/NetworkSecurity.md#the-protected-driver)). With **Competitive** on in the OIDDA settings a game with the default driver is neither built nor started.
 - **Threads.** Everything runs on the game thread. What the network hands over on another one waits for the next update.
 - **Player id = client id.** The host plays as player 0; remote clients get the id the engine assigns them (1, 2, 3...).
 
@@ -49,6 +49,7 @@ The full guide is in [`Docs/Multiplayer.md`](../../Docs/Multiplayer.md). What is
 | `OIDDALoginLimits.cs` | How many logins are tried, and the credentials that are not good any more. |
 | `OIDDATokenBuckets.cs` | The limits per second or minute of the logins and of the metrics. |
 | `OIDDATransport.cs` | Whether the connection of a client is protected, and whether it must be. |
+| `OIDDACompetitive.cs` | What the setting `Competitive` does in a game that runs: no start and no network with a driver that does not protect. |
 | `OIDDATls.cs` | The settings of the protected driver: certificate, name or fingerprints of the server, limits. |
 | `OIDDATlsDriver.cs`, `OIDDATlsTransport.cs` | The network driver of the engine that encrypts, and the TLS connections behind it. |
 | `OIDDAPlayerKey.cs` | The secret key a client uses to be recognised when it reconnects, without an authenticator. |

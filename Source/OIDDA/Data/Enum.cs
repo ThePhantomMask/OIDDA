@@ -452,6 +452,22 @@ public enum DdaScoreSource
 
 #region Saved profile
 
+/// <summary> What is known about where the values of a player, or of a saved profile, come from. Written to disk: never renumber. The later one is the less known. </summary>
+public enum OIDDAProfileOrigin : byte
+{
+    /// <summary> No value that a client only said has ever been used. </summary>
+    Clean = 0,
+
+    /// <summary> There were some, or it was not known: what could be told apart was taken out. What the code of the game computed from them meanwhile cannot be seen. </summary>
+    Cleaned = 1,
+
+    /// <summary> Values that a client said, and nobody verified, have been used: by the rules and the Director too. </summary>
+    Unverified = 2,
+
+    /// <summary> The profile was written before OIDDA kept its origin. </summary>
+    Unknown = 3
+}
+
 /// <summary> What came of putting a saved profile back into a player. </summary>
 public enum ProfileRestoreResult
 {
