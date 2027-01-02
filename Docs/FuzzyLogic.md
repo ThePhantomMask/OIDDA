@@ -68,7 +68,7 @@ Without fuzzy logic the rule would do nothing: 12 rounds are more than 10.
 
 | Type | With a degree of `d` |
 | --- | --- |
-| Float, vectors, color, quaternion, transform, matrix | Moves by `d` times the change. |
+| Float, vectors, color, quaternion, transform, matrix | Moves by `d` times the change. The position, the rotation and the scale of a matrix move apart, so an object that turns keeps its size; a matrix that is not made of those three (a projection, a skew, a mirror) moves element by element. |
 | Int | Moves by `d` times the change, **rounded to the nearest** (halves away from zero). A change of 1 happens from 0.5 up. |
 | Bool, string, bounding box, bounding sphere, rectangle, textures | Cannot be done in part: all of the change from 0.5 up, nothing under it. |
 

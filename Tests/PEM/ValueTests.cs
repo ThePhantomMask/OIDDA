@@ -104,6 +104,39 @@ static partial class PemTests
             Check("VALUE C5 the Director uses its own speed only with the override, and none without its smoothing", atOnce < own && own < common && common < 100f, $"{atOnce} {own} {common}");
             Check("VALUE C6 the smoothing of the DDA does not change that of the Director", Directed(false, true, false, 0.9f) == common && Directed(false, false, false, 0.9f) == atOnce);
         }
-    }
+
+        // ---- Matrices: position, rotation and scale are blended apart, or an object that turns would shrink on the way.
+        {
+            static Quaternion Turn(float degrees, float x = 0f, float y = 0f, float z = 1f) { var (s, c) = MathF.SinCos(degrees * MathF.PI / 360f); return new(x * s, y * s, z * s, c); }
+            static Matrix Place(Float3 scale, Quaternion rotation, Float3 position) => Matrix.Transformation(scale, rotation, position);
+            static Matrix Blend(Matrix a, Matrix b, float t) => GameplayValueOperations.Lerp(new(a), new(b), t).MatrixValue;
+            static float[] Lengths(Matrix m) => new[] { new Float3(m.M11, m.M12, m.M13).Length, new Float3(m.M21, m.M22, m.M23).Length, new Float3(m.M31, m.M32, m.M33).Length };
+            static float Angle(Matrix m) => MathF.Atan2(m.M12, m.M11) * 180f / MathF.PI;
+            static bool Same(Matrix a, Matrix b, float tolerance) => GameplayValueOperations.IsNearTarget(new(a), new(b), tolerance);
+            var one = new Float3(1, 1, 1); var steps = new[] { 0.1f, 0.25f, 0.5f, 0.75f, 0.9f };
+
+            var turned = new[] { 30f, 90f, 150f, 180f }.SelectMany(d => steps.Select(t => Blend(Matrix.Identity, Place(one, Turn(d), new Float3(0, 200, 0)), t))).ToList();
+            Check("VALUE D1 a matrix that turns keeps its size, up to half a turn", turned.All(m => Lengths(m).All(l => MathF.Abs(l - 1f) < 1e-4f)), string.Join(" ", turned.Select(m => Lengths(m)[0].ToString("F2"))));
+            var quarter = Place(one, Turn(90f), new Float3(0, 200, 0));
+            var half = Blend(Matrix.Identity, quarter, 0.5f); var angles = steps.Select(t => MathF.Abs(Angle(Blend(Matrix.Identity, quarter, t)))).ToArray();
+            Check("VALUE D2 ... half way it has done half of the turn and of the way", MathF.Abs(MathF.Abs(Angle(half)) - 45f) < 0.01f && MathF.Abs(half.M42 - 100f) < 0.01f && angles.Zip(angles.Skip(1)).All(a => a.First < a.Second), string.Join(" ", angles));
+            var big = Blend(Place(new Float3(1, 2, 3), Turn(20f, 1f, 0f, 0f), new Float3(1, 2, 3)), Place(new Float3(3, 4, 7), Turn(80f, 0f, 1f, 0f), new Float3(5, 6, 7)), 0.5f);
+            Check("VALUE D3 ... and the scale goes from one to the other", Lengths(big).Zip(new[] { 2f, 3f, 5f }).All(l => MathF.Abs(l.First - l.Second) < 1e-3f) && MathF.Abs(big.M43 - 5f) < 1e-3f, string.Join(" ", Lengths(big)));
+            Check("VALUE D4 at 0 and at 1 it is exactly the start and the target", Blend(half, big, 0f) == half && Blend(half, big, 1f) == big && Blend(big, big, 0.3f) == big);
+
+            // No rotation, or not a position, a rotation and a scale: element by element, as before.
+            var flat = Place(new Float3(2, 2, 2), Quaternion.Identity, new Float3(4, 0, 0)); var mirror = Place(new Float3(-1, 1, 1), Turn(40f), default);
+            var skewed = quarter; skewed.M22 += 0.5f; var projection = quarter; projection.M34 = 1f; projection.M44 = 0f; var broken = quarter; broken.M22 = float.NaN;
+            Check("VALUE D5 no rotation, mirrored, skewed, projection, zero: element by element", new[] { flat, mirror, skewed, projection, Matrix.Zero }.All(m => Blend(Matrix.Identity, m, 0.25f) == Matrix.Lerp(Matrix.Identity, m, 0.25f) && Blend(m, quarter, 0.25f) == (m == flat ? Blend(flat, quarter, 0.25f) : Matrix.Lerp(m, quarter, 0.25f))));
+            Check("VALUE D6 NaN does not spread to the rest of the matrix", float.IsNaN(Blend(Matrix.Identity, broken, 0.5f).M22) && Blend(Matrix.Identity, broken, 0.5f).M42 == 100f);
+
+            // In the game: smoothing, and a partial degree repeated at each analysis. Both get there, and then stop.
+            var (x, g, c) = Game(Matrix.Identity, 5f, RuleOn("v", new GameplayValue(quarter), AdjustmentOperator.Set)); c.UseDDASmoothing = true; c.SmoothingSpeed = 0.5f;
+            x.Load(null); float smallest = 1f; for (int i = 0; i < 300; i++) { x.Run(0.1f); smallest = MathF.Min(smallest, Lengths((Matrix)g.Values["v"]).Min()); }
+            Check("VALUE D7 the smoothing of a matrix keeps its size all the way, and arrives", smallest > 0.999f && Same((Matrix)g.Values["v"], quarter, 2.5f), $"{smallest} {((Matrix)g.Values["v"]).M42}");
+            var now = new GameplayValue(Matrix.Identity); var to = new GameplayValue(quarter); int moves = 0;
+            for (int i = 0; i < 500; i++) { var next = StrengthScaler.ScaleByDegree(now, to, 0.25f); if (!Equals(next.Value, now.Value)) moves++; now = next; }
+            Check("VALUE D8 a partial degree gets to the target and then has nothing more to change", moves < 200 && Same(now.MatrixValue, quarter, 1e-3f), $"{moves} moves");
+        }    }
 }
 #endif
