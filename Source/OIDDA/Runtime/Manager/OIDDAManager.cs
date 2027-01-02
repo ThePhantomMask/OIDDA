@@ -53,7 +53,7 @@ public class OIDDAManager : Script
 
     private OIDDAPlugin _pluginInstance;
 
-    private bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseLearning, _isUseExperience;
+    private bool _isUseSmoothing, _isUseFuzzyLogic, _isUseDirector, _isUseProfiling, _isUseLearning, _isUseExperience;
     private readonly PlayerProfiler _profiler = new();
     private readonly PlayerExperienceModel _experience = new();
     private readonly DecisionLog _decisionLog = new();
@@ -140,6 +140,7 @@ public class OIDDAManager : Script
             {
                 Director.currentConfig = _pluginInstance.CurrentOIDDAConfig.Instance;
                 _isUseSmoothing = Director.currentConfig.UseDDASmoothing;
+                _isUseFuzzyLogic = Director.currentConfig.UseFuzzyLogic;
                 Director.ShareSmoothing(_smoothingManager);
                 _isUseDirector = Director.currentConfig.UseDirector;
                 _isUseProfiling = Director.currentConfig.UseProfiling;
@@ -353,7 +354,7 @@ public class OIDDAManager : Script
                 strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
             }
 
-            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, strength) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
+            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, strength, _isUseFuzzyLogic) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
             {
                 // For every cooldown a holdout is a firing: otherwise the other rules would act sooner after a skipped rule than after an applied one.
                 rulesApplied++;
@@ -361,8 +362,12 @@ public class OIDDAManager : Script
                 continue;
             }
 
+            // For the log alone, and before the rule changes what it was asked about. The holdouts and the learning know only the learned strength.
+            float degree = 1f;
+            if (_isUseFuzzyLogic && DebugMode) rule.GetActiveRule(currentValues, ctx, true, out degree);
+
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, _smoothingManager, config.SmoothingSpeed, DebugMode,
-                    _isUseLearning ? _appliedValues : null, strength))
+                    _isUseLearning ? _appliedValues : null, strength, useFuzzyLogic: _isUseFuzzyLogic))
             {
                 rulesApplied++;
                 if (_useHoldouts)
@@ -371,7 +376,7 @@ public class OIDDAManager : Script
                     _holdouts.NoteFired(i, now);
                 }
                 if (_applyLearning && !onlyPostponed) _learner.NoteFired(i, direction, _isUseDirector, state, now);
-                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, degree, hasModelScore, modelScore);
             }
         }
         if (_useHoldouts) _holdouts.EndCycle(_firedRules);
@@ -767,7 +772,7 @@ public class OIDDAManager : Script
     public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Time.GameTime);
 
     void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
-        DecisionDirection direction, float strength, bool hasModelScore, float modelScore)
+        DecisionDirection direction, float strength, float degree, bool hasModelScore, float modelScore)
     {
         var changes = new DecisionChange[_appliedValues.Count];
         for (int i = 0; i < changes.Length; i++)
@@ -792,6 +797,7 @@ public class OIDDAManager : Script
 
         if (DebugMode)
             Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}" +
+                      (_isUseFuzzyLogic ? $", degree {degree:F2}" : "") +
                       (hasModelScore ? $", adjustment need {modelScore:F2}" : ""));
     }
 

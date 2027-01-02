@@ -9,7 +9,31 @@ internal static class StrengthScaler
     /// Fuzzy logic: how far the rule goes from <paramref name="current"/> towards <paramref name="target"/> (what it would do with its condition fully met, learned
     /// strength included) when the condition is met with this <paramref name="degree"/> (0 to 1). 1 gives the target, 0 the current value.
     /// </summary>
-    public static GameplayValue ScaleByDegree(in GameplayValue current, in GameplayValue target, float degree) => Scale(current, target, degree);
+    /// <remarks>
+    /// An int moves by the nearest whole number, which can be 0: unlike in <see cref="Scale"/> there is no minimum of 1, or a degree of 0.01 would act like 1.
+    /// What cannot be blended (bool, string, boxes, spheres, rectangles, textures) takes the target from a degree of 0.5 up, and stays as it is under it.
+    /// </remarks>
+    public static GameplayValue ScaleByDegree(in GameplayValue current, in GameplayValue target, float degree)
+    {
+        // Written this way so that NaN changes nothing too.
+        if (!(degree > 0f)) return current;
+        if (degree >= 1f) return target;
+
+        switch (target.Type)
+        {
+            case ValueType.Float or ValueType.Vector2 or ValueType.Vector3 or ValueType.Vector4 or ValueType.Color or ValueType.Quaternion or ValueType.Matrix or ValueType.Transform
+                when current.Type == target.Type:
+                return GameplayValueOperations.Lerp(current, target, degree);
+            case ValueType.Int when current.Type == ValueType.Int:
+            {
+                // In long and double: the distance between two ints can be over the largest int, and a float does not hold them exactly.
+                var change = System.Math.Round(((long)target.IntValue - current.IntValue) * (double)degree, System.MidpointRounding.AwayFromZero);
+                return new GameplayValue((int)(current.IntValue + (long)change));
+            }
+            default:
+                return degree >= 0.5f ? target : current;
+        }
+    }
 
     /// <summary>
     /// Moves from <paramref name="current"/> towards <paramref name="target"/> (what the rule computed) by <paramref name="strength"/> times the

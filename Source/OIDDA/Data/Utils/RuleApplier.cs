@@ -15,13 +15,13 @@ internal static class RuleApplier
     /// Tells if <see cref="ApplyRule"/> would fire the rule now, with the same arguments. Changes nothing.
     /// </summary>
     public static bool WouldFire(Rule rule, Dictionary<string, object> currentValues, in DifficultyContext ctx,
-        bool useSmoothing = false, SmoothingManager smoothing = null, float strength = 1f)
+        bool useSmoothing = false, SmoothingManager smoothing = null, float strength = 1f, bool useFuzzyLogic = false)
     {
-        var source = rule.GetActiveRule(currentValues, ctx);
+        var source = rule.GetActiveRule(currentValues, ctx, useFuzzyLogic, out var degree);
         if (source?.Values == null) return false;
 
         foreach (var rv in source.Values)
-            if (source.Applies(rv, ctx) && TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out _, out _, out var changes) && changes) return true;
+            if (source.Applies(rv, ctx) && TryCompute(rv, currentValues, useSmoothing, smoothing, strength, degree, out _, out _, out var changes) && changes) return true;
         return false;
     }
 
@@ -32,6 +32,7 @@ internal static class RuleApplier
     /// <param name="strength">How far the rule moves each value, as a multiple of normal (1 = as the rule says).</param>
     /// <param name="hold">A value that changes nothing counts too, and keeps the variable where it is. For the Director, which asks again at every step:
     /// when the game moves a variable that is at its limit, it goes back at once. The DDA counts what fires and learns from it: there it must be off.</param>
+    /// <param name="useFuzzyLogic">For the DDA: a rule whose condition is met in part acts in proportion, on top of <paramref name="strength"/>.</param>
     /// <returns><see langword="true"/> if the rule changed at least one variable: one that has nothing to do has not fired.</returns>
     public static bool ApplyRule(
         Rule rule,
@@ -43,9 +44,10 @@ internal static class RuleApplier
         bool debug,
         List<RuleValue> applied = null,
         float strength = 1f,
-        bool hold = false)
+        bool hold = false,
+        bool useFuzzyLogic = false)
     {
-        var source = rule.GetActiveRule(currentValues, ctx);
+        var source = rule.GetActiveRule(currentValues, ctx, useFuzzyLogic, out var degree);
         if (source?.Values == null) return false;
 
         var anyApplied = false;
@@ -53,7 +55,7 @@ internal static class RuleApplier
         foreach (var rv in source.Values)
         {
             if (!source.Applies(rv, ctx)) continue;
-            if (!TryCompute(rv, currentValues, useSmoothing, smoothing, strength, out var from, out var to, out var changes) || !changes && !hold) continue;
+            if (!TryCompute(rv, currentValues, useSmoothing, smoothing, strength, degree, out var from, out var to, out var changes) || !changes && !hold) continue;
 
             anyApplied = true;
             applied?.Add(rv);
@@ -77,7 +79,7 @@ internal static class RuleApplier
     }
 
     // False when the value cannot be computed at all.
-    static bool TryCompute(RuleValue rv, Dictionary<string, object> currentValues, bool useSmoothing, SmoothingManager smoothing, float strength,
+    static bool TryCompute(RuleValue rv, Dictionary<string, object> currentValues, bool useSmoothing, SmoothingManager smoothing, float strength, float degree,
         out GameplayValue from, out GameplayValue to, out bool changes)
     {
         from = to = default;
@@ -94,7 +96,7 @@ internal static class RuleApplier
                 if (!rv.TryRead(raw, out from)) return false;
             }
 
-            changes = rv.TryChange(from, strength, out to) && !(useSmoothing && smoothing.IsSettled(rv.TargetGlobal, from, to));
+            changes = rv.TryChange(from, strength, out to, degree) && !(useSmoothing && smoothing.IsSettled(rv.TargetGlobal, from, to));
             return true;
         }
         catch (Exception e)

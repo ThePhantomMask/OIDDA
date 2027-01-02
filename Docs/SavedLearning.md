@@ -87,6 +87,9 @@ For a rule of `Type` = `All` the Director counts too: see [below](#rules-the-dir
 
 A rule that reads a [forecast](Forecast.md), in a condition or through a metric, also loses its cases when the settings of that forecast change, those of the play segments and of their adaptive history included while `UseSegmentHistory` is on.
 
+With [`UseFuzzyLogic`](FuzzyLogic.md) on, the `FuzzyMargin` of each clause in the condition of the rule counts too, and so does turning it on or off. Only the margins that have an effect: over 0, and on a number or a dimension of the
+experience model. Those of the exceptions are not used, so they do not count. With every margin at 0 the rule behaves the same with fuzzy logic on or off, and keeps its cases.
+
 ### Rules the Director runs too
 
 With the Director on, a rule of `Type` = `All` acts in both systems, and its cases measure both. Its old cases are also discarded when one of these changes. Rules of `Type` = `DDA` are not affected.
