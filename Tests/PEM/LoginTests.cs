@@ -146,6 +146,12 @@ static partial class PemTests
             string n = null, same = new string('a', 4000) + 1; bool second = g.TryBegin(ref n, ref same); same = new string('a', 4000) + 1; n = null; bool third = g.TryBegin(ref n, ref same); Check("LOGIN C15 an account name as long as a credential: it is not kept as it is, and it has its limit all the same", good == 50 && longest <= 64 && second && !third, $"{good} {longest} {second} {third}"); OIDDAProviderGuard.Clock = () => clock;
         }
 
+        // ---- The transport, when the client connects: the plugin is what joins the two.
+        {
+            var (s, _) = Start(null, 1); using (s) { var c = new NetworkClient { ClientId = 7 }; bool free = NetworkManager.Connecting(c) == 0; OIDDATransport.RequireProtected = true; Check("LOGIN D0 protection required: the engine is told to refuse a client that is not protected", free && NetworkManager.Connecting(c) != 0); }
+            bool gone = NetworkManager.Connecting(new NetworkClient { ClientId = 7 }) == 0; OIDDATransport.RequireProtected = false; Check("LOGIN D0b ... and nothing of it is left when the plugin is gone", gone);
+        }
+
         // ---- The transport.
         {
             var (s, a) = Start(null, 1, 2); using var _ = s; bool warned = Debug.Lines.Count(l => l.StartsWith("W ") && l.Contains("in clear")) == 1; Check("LOGIN D1 an authenticator, and nothing that says the connection is protected: the log warns, and it still works", warned && Send(s, 1, "token.ann.1") == IdentifyResult.Identified, string.Join("|", Debug.Lines));

@@ -50,12 +50,14 @@ public class OIDDANetworkPlugin : GamePlugin
         ORS.StateProvider = Cache;
         _lastMode = NetworkManager.Mode;
         NetworkManager.StateChanged += OnNetworkStateChanged;
+        NetworkManager.ClientConnecting += OIDDATransport.OnClientConnecting;
     }
 
     /// <inheritdoc />
     public override void Deinitialize()
     {
         NetworkManager.StateChanged -= OnNetworkStateChanged;
+        NetworkManager.ClientConnecting -= OIDDATransport.OnClientConnecting;
 
         if (ORS.StateProvider == Cache) ORS.StateProvider = null;
         Cache = null;
