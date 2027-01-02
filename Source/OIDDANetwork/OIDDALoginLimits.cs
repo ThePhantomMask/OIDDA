@@ -20,7 +20,7 @@ public sealed class OIDDALoginLimits
     public float ConnectionBurst { get; set; } = 5f;
     public float ConnectionPerMinute { get; set; } = 6f;
 
-    /// <summary> For all the connections of one address. Only with <see cref="OIDDAPlayerAuth.AddressOf"/>. </summary>
+    /// <summary> For all the connections of one address. Only when the address is known (see <see cref="OIDDAPlayerAuth.AddressOf"/>). </summary>
     public float AddressBurst { get; set; } = 20f;
     public float AddressPerMinute { get; set; } = 20f;
 
@@ -44,6 +44,9 @@ internal sealed class OIDDALoginGuard
 
     /// <summary> Most credentials remembered as good, and as spent. Beyond it the oldest is forgotten, and only the account service can refuse it. </summary>
     public const int MaxCredentials = 8192;
+
+    /// <summary> The longest address or account kept as it is. They can be what a client wrote: of a longer one only the hash is kept. </summary>
+    const int MaxKeyLength = 64;
 
     const string Others = "\0others";
 
@@ -114,8 +117,9 @@ internal sealed class OIDDALoginGuard
         if (account != null) _accounts.GiveBack(account, _limits.AccountBurst);
     }
 
-    static string Tracked(OIDDATokenBuckets<string> buckets, string key, double perSecond, double burst, double now)
+    string Tracked(OIDDATokenBuckets<string> buckets, string key, double perSecond, double burst, double now)
     {
+        if (key?.Length > MaxKeyLength) key = MarkOf(key);
         if (key == null || buckets.Contains(key) || buckets.Count < MaxTracked) return key;
 
         buckets.Purge(perSecond, burst, now);

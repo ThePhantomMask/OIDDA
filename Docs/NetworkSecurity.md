@@ -48,7 +48,7 @@ Four things are easily taken for one another, and only the first three are OIDDA
 | Profile id (persistent identity) | As long as the account | Which player it is. Given by the authenticator, never by the client. |
 | Client id (connection) | One connection. The engine gives a new one at each, and starts again when the server does | Which connection a message came from. Never a name: nothing is saved under it. |
 | Credential (temporary) | Until it is used, expires, is replaced or is withdrawn | That this connection may be that player. |
-| Authentication and encryption of the transport | | That nobody reads or changes the traffic. **OIDDA does not do it**, and a good credential does not replace it. |
+| Authentication and encryption of the transport | | That nobody reads or changes the traffic, and that the server is the real one. **Not with the default driver** (see [The transport](#the-transport)), and a good credential does not replace it. |
 
 OIDDA has no cryptography of its own for this: whether a credential is good is decided by the service of the game.
 
@@ -69,10 +69,12 @@ it is asked again, at the next state update. It can be asked about the same cred
 |---|---|
 | `Accept(profileId, validForSeconds)` | The client is that player: it gets back its kept state, or its saved profile. After `validForSeconds` the credential is checked again; without it, never. |
 | `AcceptOnce(profileId, validForSeconds)` | The same, for a **ticket good for one use**: no other connection can use it again, and the service is not asked about it twice. After `validForSeconds` (none by default) the identity ends, until the client sends a new ticket. |
-| `Pending` | Asks again at the next state update. |
+| `Pending` | Asks again at the next state update. After 30 seconds of it the service counts as one that does not answer (`Unavailable`). |
 | `Rejected` | The client is not recognised. |
 | `Expired`, `Revoked` | The same for a new client. For one already recognised see below. |
-| `Unavailable`, or an exception | Nobody is recognised on trust. It is asked again after 5 seconds, then 10, 20... up to every 60. |
+| `Unavailable`, or an exception | Nobody is recognised on trust. It is asked again after 5 seconds, then 10, 20... up to every 60. After 5 minutes without a yes or a no the credential of a new client is given up. |
+
+A credential that was given up is not kept and not asked about any more, its attempt stays spent, and the status stays `Unavailable`: call `ResendCredential()` on the client to try again. So a service that hangs costs neither requests nor memory without an end.
 
 An answer that was never filled in (`default`) is a refusal. An accepted profile id that is not valid is a fault of the game: it is logged once and counts as `Unavailable`.
 
@@ -119,7 +121,7 @@ These credentials are refused with the status `Replayed`, without asking the aut
 The log says it, at most once a minute, without the credential. An identity that ended only because **the service did not answer** does not spoil its credential.
 
 What is remembered is a keyed hash (HMAC-SHA256 of the .NET library, with a random key made at each start of the process), never the credential, for the last 8192. It lasts as long as the **process**: also through a change of
-level and a stop of the network, **not through a restart of the program, and not on another server**. So the service must mark a ticket as used too: OIDDA is the second line, not the first.
+level and a stop of the network, **not through a restart of the program, and not on another server**. So the service must mark a ticket as used too: OIDDA is the second line, not the first. We tried it: a ticket used on one server is good on a second one, and after a restart, if the service says so again; with a service that marks it, it is not.
 
 A credential accepted with `Accept` (a session token) may be used again on purpose, to reconnect. Whoever copies it can do the same until it is renewed, expires or is withdrawn.
 
@@ -130,21 +132,21 @@ Every new credential that a client sends costs an attempt, at four levels. A goo
 | `OIDDAPlayerAuth.Limits` | At once | Then per minute | Needs |
 |---|---|---|---|
 | `ConnectionBurst`, `ConnectionPerMinute` | 5 | 6 | |
-| `AddressBurst`, `AddressPerMinute` | 20 | 20 | `OIDDAPlayerAuth.AddressOf` |
+| `AddressBurst`, `AddressPerMinute` | 20 | 20 | `OIDDAPlayerAuth.AddressOf`, or [the protected driver](#the-protected-driver) |
 | `AccountBurst`, `AccountPerMinute` | 10 | 10 | `OIDDAPlayerAuth.AccountOf` |
 | `ServerBurst`, `ServerPerMinute` | 600 | 3000 | |
 
 Over the limit of its connection a credential is refused. Over the others it **waits** with the status `Throttled` and is tried again at each state update: a real player in the middle of an attack is late, not thrown out. Sending the same credential again costs nothing and asks nothing.
 
-**The client id is not enough against guessing**: whoever connects again has a new one. The engine does not give the address of a client to the game, so OIDDA cannot know it alone:
+**The client id is not enough against guessing**: whoever connects again has a new one. The default driver does not give the address of a client to the game, so with that one OIDDA cannot know it alone:
 
 ```csharp
 OIDDAPlayerAuth.AddressOf = clientId => myGame.AddressOf(clientId);          // from your transport, relay or matchmaking. null: not known
 OIDDAPlayerAuth.AccountOf = credential => MyTickets.ClaimedAccount(credential); // the account the credential *says* it is for. Never an identity: it only counts attempts
 ```
 
-Clients whose address is not known, or for which this throws, share one limit when `AddressOf` is set. Without the two, only the connection and the whole server are limited: then the limit by address and account must be in the service. A limit that
-is not a number above 0 is an error in the log, and its default is used, never "no limit". Addresses and accounts are never logged.
+Clients whose address is not known, or for which this throws, share one limit when `AddressOf` is set. Without the two, on the default driver, only the connection and the whole server are limited: then the limit by address and account must be in the service. A limit that
+is not a number above 0 is an error in the log, and its default is used, never "no limit". Addresses and accounts are never logged, and one longer than 64 characters is kept as a hash. OIDDA counts at most a fixed number of them: when an attack fills it, the new ones share one limit until there is room, so a real player may have to wait.
 
 The limits are read when a level starts, and like the spent credentials they live in the process.
 
@@ -434,9 +436,9 @@ Everything in OIDDA belongs to the **game thread**: players, groups, sessions, p
 
 These are up to the game:
 
-* **Encrypt the connection.** See [The transport](#the-transport).
+* **Encrypt the default driver.** With [another driver](#the-protected-driver) the connection is encrypted; choosing it, and its certificate, are up to the game.
 * **Refuse or drop a connection.** See below. A client removed for invalid reports stays connected to the network, and **if it connects again it starts clean**: to keep it out, remember its account and refuse it in the authenticator or when it connects.
-* **Know the address of a client**, or limit the connections. `MaxClients`, `MaxMessagesPerUpdate` and `MaxMessagesPerUpdatePerClient` of the Network Settings of the engine limit what reaches OIDDA; a flood of packets is for the firewall or the host.
+* **Know the address of a client**, or limit the connections, on the default driver. `MaxClients`, `MaxMessagesPerUpdate` and `MaxMessagesPerUpdatePerClient` of the Network Settings of the engine limit what reaches OIDDA; a flood of packets is for the firewall or the host.
 * **Remember used tickets after a restart**, or across servers: that is for the service that gives them out.
 * **Protect the server.** In a listen server the host is a player who can change everything: use a dedicated server for a competitive game.
 * **Detect a modified client.** It can read everything it is sent, and report anything within the range of an allowed metric.
@@ -459,21 +461,101 @@ Flax 1.13 has no setting for encryption. A modified or listening router, a share
 * **use a ticket first**, if it stops the original from arriving. A ticket for one use makes a copy worthless *after* the player has used it, not before;
 * **take over the connection** once the login is done, without any credential.
 
-OIDDA does not hide this and has no encryption of its own. What can be done:
-
-1. The network driver of the engine can be replaced (`NetworkDriver` in the Network Settings, a class that implements `INetworkDriver`): one over DTLS, QUIC, or the relay of a platform (Steam, Epic) that encrypts and authenticates. Or carry ENet through a tunnel.
-2. Tell OIDDA about it, and make it refuse anything else:
+There are two ways out: [the protected driver](#the-protected-driver) that comes with OIDDA, or [one of your own](#another-protected-transport) (the relay of a platform, DTLS, QUIC). In both, turn this on, on **both** sides and before the network starts:
 
 ```csharp
-// On both sides, before the network starts.
-OIDDATransport.Security = new MyTransportSecurity();    // IOIDDATransportSecurity.IsProtected(clientId): ask the driver. On a client, the id is that of the server (0)
 OIDDATransport.RequireProtected = true;
 ```
 
-With `RequireProtected` the client does not send its key or credential on a connection that is not protected (an error in the log), and the server refuses one that arrives on it (`NotProtected`). If `Security` is missing or throws, the answer is no.
-**This only asks and obeys: it does not protect anything by itself**, and it is worth what the answer of the game is worth. It is off by default, because the default driver could never pass. With an authenticator and no `Security` the log warns once.
+Then nothing goes on in clear:
+
+| Where | On a connection that is not protected |
+|---|---|
+| Client | It does not ask the game for the credential, and sends neither that nor the key (an error in the log). |
+| Server, when a client connects | It is refused, and never becomes a player (a warning, at most once a minute). |
+| Server, a client that was already in | Its credential is refused with the status `NotProtected`, and the authenticator is not asked. |
+
+It is **off by default**, because the default driver could never pass: with that driver and this setting nobody can play. With an authenticator and a transport that is not protected the log warns once.
+`OIDDATransport` asks the connection itself, not a setting: for the driver of OIDDA the answer is what the TLS stream of that client says at that moment. If nobody can answer, or the answer is an exception, it is no.
 
 **Without a protected transport:** tickets for one use, that live a few seconds to a minute, asked over HTTPS from the service just before connecting, and bound by the service to this server. Never send a password or a token that lasts.
+
+### The protected driver
+
+`OIDDATlsDriver` is a network driver for the engine that carries everything over **TLS 1.2 or 1.3**, with the `SslStream` of .NET: no cryptography of OIDDA, and no other library. The server proves who it is with a certificate; who the *player* is stays the business of the authenticator.
+
+1. **Choose it** in the Network Settings, for the server and the clients: `Network Driver` = `OIDDA.Network.OIDDATlsDriver`.
+2. **Make a certificate** for the server, and keep the key where only the server can read it: never in the files of the game, nor in the repository.
+3. **Set it up**, before the network starts:
+
+```csharp
+// Server. Use the file and the password of the settings of the server, not of the game.
+OIDDATls.ServerCertificate = X509CertificateLoader.LoadPkcs12FromFile(settings.CertificateFile, settings.CertificatePassword);
+OIDDATransport.RequireProtected = true;
+
+// Client, one of the two:
+OIDDATls.ServerName = "play.example.com";                 // a certificate signed by an authority the system knows, with this name in it
+OIDDATls.ServerFingerprints = new[] { "9F:86:D0:..." };   // or the SHA-256 of the certificate itself: for one that you signed yourself
+OIDDATransport.RequireProtected = true;
+```
+
+| `OIDDATls` | Side | |
+|---|---|---|
+| `ServerCertificate` | Server | With its private key. On Windows it has to come from a PFX or from the store of the system: the system does not serve with a key that exists only in memory. |
+| `ServerCertificateChain` | Server | The certificates between yours and the root, if there are any. |
+| `ListenAddress` | Server | The local address to listen on. `null`: all. |
+| `MaxConnectionsPerAddress` | Server | 16. The connections not yet protected count too. Players behind one router, **or one proxy**, count together. |
+| `ServerName` | Client | The name that must be in the certificate. `null`: the address of the Network Settings. |
+| `ServerFingerprints` | Client | In place of the name and the authority. The dates of the certificate count all the same. |
+
+To make one that you sign yourself, and to read its fingerprint:
+
+```
+openssl req -x509 -newkey rsa:3072 -sha256 -days 365 -nodes -keyout server.key -out server.crt -subj "/CN=play.example.com" -addext "subjectAltName=DNS:play.example.com"
+openssl pkcs12 -export -inkey server.key -in server.crt -out server.pfx
+openssl x509 -in server.crt -noout -fingerprint -sha256
+```
+
+**What is refused.** There is no setting to accept any certificate, and no way back to a clear connection. A server without a certificate, with one that has expired or has no key, or a client whose list of fingerprints is empty or has a mistake, **does not start**, and the log says why.
+A client that finds another certificate does not connect, and does not even ask the game for the credential.
+
+**A new certificate.** With fingerprints, give the clients the old and the new one *before* the change, and take the old one away after. The certificate is read when the network starts: to change it stop the network and start it again. It is not renewed by itself, and a server that runs past its date goes on with who is in, while nobody new gets in.
+If the key is stolen, whoever has it can pretend to be the server until the clients stop trusting that certificate. **OIDDA does not ask the authority whether a certificate was withdrawn** (.NET does not either, by default): change the fingerprint or the name, with an update of the game.
+
+**What is limited**, so that whoever can reach the port cannot use up the server:
+
+| What | Limit |
+|---|---|
+| Connections not yet protected | 64 at once, 10 seconds each |
+| Connections from one address (the /64 network, with IPv6) | `MaxConnectionsPerAddress` |
+| Protected connections | `MaxClients` of the Network Settings |
+| A protected connection that never says anything; one that goes silent | 30 seconds each. The driver sends a sign of life every 5 |
+| One message | `Message Size` of the Network Settings. A longer one ends the connection |
+| Messages of a client that wait to be read | 256, or 128 KB: then it is not read any more, and TCP makes it wait |
+| Messages of a client read in one turn | 60: the engine throws away what is over 64 |
+| What waits to be sent to a client | 128 KB, then what was sent on an unreliable channel is left out; 1 MB, then the connection ends |
+
+These are limits, not a defence against a flood: whoever has a few hundred addresses can take the 64 places again and again, and keep new players out. That is for a firewall, or for the host.
+
+**What it costs.** It is TCP. A packet that is lost holds back everything that comes after it, also on the unreliable channels, where the default driver goes on with newer data: with a bad line the movements of a fast game are less smooth. If that is too much
+for your game, use a transport over UDP that encrypts, and say so to OIDDA as below. The tunnel of a VPN (WireGuard) also protects ENet, but then OIDDA cannot know it alone.
+
+Some things are *different* from the default driver: a client sent away with `NetworkManager.Peer.Disconnect` leaves the server at once (see [Refusing a connection](#refusing-a-connection)), a process that is killed is noticed at once by the other side if its computer is still there, and the port is TCP, not UDP: open that one in the firewall.
+
+**The address of a client.** With this driver OIDDA knows where a client comes from, so the limit of the attempts for each address works without `OIDDAPlayerAuth.AddressOf`. Set that if the players arrive through a proxy or a relay: here they would all have its address.
+
+### Another protected transport
+
+Write or take a driver (`INetworkDriver`), or use the relay of a platform (Steam, Epic), and tell OIDDA how to ask it:
+
+```csharp
+OIDDATransport.Security = new MyTransportSecurity();    // IOIDDATransportSecurity.IsProtected(clientId). On a client, the id is that of the server (0)
+OIDDATransport.RequireProtected = true;
+```
+
+* Answer **from the connection** of that client: encrypted, protected from changes, and with the server proved to the client. Not from a setting, nor from what the client says.
+* The server asks already in `NetworkManager.ClientConnecting`, before the client is connected for the engine: by then the driver must know.
+* It is worth what the answer is worth: OIDDA cannot check it. `Security` comes before the driver of OIDDA, if both are there.
 
 ### Refusing a connection
 
@@ -488,8 +570,11 @@ NetworkManager.ClientConnecting += (ref NetworkClientConnectionData data) =>
 ```
 
 The answer is needed at once, so check there only what the server can check alone (the build, a list of tickets the matchmaking sent beforehand). Tried in the engine: the client that is refused goes offline and never becomes a player.
+With the default driver the engine keeps an entry for each one it refused in `NetworkManager.Clients`, with the state `Disconnected`, until the network stops (three refusals, three entries, in our test). So count the clients by their `State`, and keep who tries without an end away with a firewall.
 
-**Sending away a client that is already in** has no clean way in Flax 1.13. `NetworkManager.Peer.Disconnect(client.Connection)` cuts it off, and the client knows at once, but the server keeps it in `NetworkManager.Clients`, as connected, until the network stops: its place stays taken, and its profile in use. If
+What a client puts in `PayloadData` leaves **before** OIDDA can look at the connection. On the default driver it is in clear, also with `RequireProtected`: put a ticket there only with a protected driver.
+
+**Sending away a client that is already in** has no clean way in Flax 1.13 with the default driver (with [that of OIDDA](#the-protected-driver) the line below is enough: the server forgets the client too, and its place and its profile are free). `NetworkManager.Peer.Disconnect(client.Connection)` cuts it off, and the client knows at once, but the server keeps it in `NetworkManager.Clients`, as connected, until the network stops: its place stays taken, and its profile in use. If
 you do it, call `RevokeProfile` too; the player then needs a new ticket. That is why OIDDA does not do it when it removes a client.
 
 ## Recommended configuration for a competitive game
@@ -498,10 +583,12 @@ you do it, call `RevokeProfile` too; the player then needs a new ticket. That is
 |---|---|---|
 | Server | Dedicated | The host of a listen server is a player. |
 | `OIDDAPlayerAuth.Authenticator` | Set | The player key is not authentication. |
-| The transport | Encrypted, with `OIDDATransport.Security` and `RequireProtected` on | The default driver sends everything in clear. |
+| The transport | `OIDDATlsDriver`, or another that encrypts with `OIDDATransport.Security`; `RequireProtected` on, **on both sides** | The default driver sends everything in clear. |
+| `OIDDATls.ServerCertificate` | From a file only the server can read | Whoever has the key can pretend to be the server. |
+| `OIDDATls.ServerName` or `ServerFingerprints` (client) | Set | This is how the client knows that the server is the real one. |
 | The credential | A ticket good for one use (`AcceptOnce`), or a token of a few minutes | On the default driver it can be copied. |
 | `validForSeconds` | About 30 with a token; none with a ticket for one use | How soon a withdrawn token is noticed. For a ticket use `RevokeProfile`. |
-| `OIDDAPlayerAuth.AddressOf`, `AccountOf` | Set, if the game can know them | Otherwise guessing is limited only for each connection and for the whole server. |
+| `OIDDAPlayerAuth.AddressOf`, `AccountOf` | Set, if the game can know them (`AddressOf` is not needed with `OIDDATlsDriver` and no proxy) | Otherwise guessing is limited only for each connection and for the whole server. |
 | `MaxPerSecond` of each metric | What the game really sends, a little more | The default, 100, is only a ceiling. |
 | `GroupVisibility` | `OwnGroup`, or `AuthorizedGroups` with spectators | The default shows the state of the other teams. |
 | `ReplicateStateToAll` | Off, or with `OnlyOwnGroup` on | No client needs the state of its opponents. |
@@ -516,12 +603,16 @@ you do it, call `RevokeProfile` too; the player then needs a new ticket. That is
 
 ```csharp
 // Server, at start-up, before the network starts.
+OIDDATls.ServerCertificate = X509CertificateLoader.LoadPkcs12FromFile(settings.CertificateFile, settings.CertificatePassword);
+OIDDATransport.RequireProtected = true;
 OIDDAPlayerAuth.Authenticator = new MyAccounts(settings.AuthUrl);
 OIDDAClientMetrics.Validator = new MyValidator();
 OIDDAProfileStore.Provider = new MyProfiles(settings.Database);
 OIDDAProfileStore.EncryptionKey = settings.ProfileKey;       // 32 bytes, not in the files of the game
 
 // Client, at start-up.
+OIDDATls.ServerFingerprints = MyGame.ServerFingerprints;     // or ServerName
+OIDDATransport.RequireProtected = true;
 OIDDAPlayerCredential.Provider = () => session.Ticket;
 ```
 
@@ -529,15 +620,34 @@ The settings of `OIDDANetworkSync` are in the scene: `GroupVisibility`, `AllowCl
 
 ### What the game must do
 
-Who can read and change the traffic; who may connect; whether a credential is good, and that a ticket is used once across all servers; who is banned; the address of a client; what decides the game, computed on the server; the keys and the database. OIDDA trusts the answers it gets on these.
+Which driver is used, and where its certificate and key are; who may connect; whether a credential is good, and that a ticket is used once across all servers; who is banned; the address of a client; what decides the game, computed on the server; the keys and the database. OIDDA trusts the answers it gets on these.
+
+The **service** that gives out the tickets has duties that OIDDA cannot take over, because it remembers only what happened in its own process:
+
+* mark a ticket as used, in one step, the first time a server asks about it, and refuse it to every other server and after a restart;
+* give it a short life, and bind it to one player and one server;
+* know who was banned or signed out, and refuse the new tickets too (`RevokeProfile` stops only the old ones);
+* limit the attempts for each account across all the servers;
+* answer, or say that it cannot, within a few seconds.
+
+### Putting a server on line
+
+1. Choose the driver in the Network Settings and cook the game for the server and the clients with the same settings.
+2. Make the certificate, put the PFX on the server with the permission to read it only for the account of the server, and its password in the settings of the server.
+3. Put the name or the fingerprint in the client, and a second fingerprint for the next certificate.
+4. Open the TCP port in the firewall, and nothing else.
+5. Start the server, and read the log: no error and no warning of `[OIDDA Network]`, and `driver = OIDDA TLS` where the engine starts the network.
+6. Try what must **fail**: a client with another fingerprint, a client with the default driver, a ticket used twice, a ticket used on two servers, the service turned off.
+7. Write down when the certificate ends, and change it before.
 
 ### Before going live
 
 - [ ] The server is dedicated, and its computer and settings are out of the players' reach.
 - [ ] `OIDDAPlayerAuth.Authenticator` is set, answers `Pending` without waiting, and answers `Unavailable` (not `Rejected`) when the service is down.
 - [ ] The tickets are for one use, live less than a minute, are marked as used by the service, and are asked over HTTPS.
-- [ ] The transport is encrypted and `RequireProtected` is on; or the risk of [The transport](#the-transport) has been accepted in writing.
-- [ ] `AddressOf` and `AccountOf` are set, or the service limits the logins by address and account.
+- [ ] The transport is encrypted and `RequireProtected` is on, in the server **and** in the client; a client with another certificate or another driver was tried, and did not get in; or the risk of [The transport](#the-transport) has been accepted in writing.
+- [ ] The key of the certificate is not in the game nor in its repository, and somebody knows the day it ends.
+- [ ] `AddressOf` (not needed with `OIDDATlsDriver`, unless there is a proxy) and `AccountOf` are set, or the service limits the logins by address and account.
 - [ ] `ClientConnecting` refuses other builds; `MaxClients` and the limits of messages in the Network Settings fit the game.
 - [ ] `GroupVisibility` is not `AllGroups`, and the message of one client, decoded, has nothing of the other teams.
 - [ ] No metric that decides the game is in `AllowedClientMetrics`; the others have a real range and a real `MaxPerSecond`; rewards and rankings use `TryGetTrustedMetric`.
@@ -563,6 +673,8 @@ With nothing new configured a game works as before: same RPCs, same message form
 | After a profile that could not be applied, a store that was not of OIDDA kept the variables it had added, with no value. | See `IRemovableValueStore` above. |
 | A credential that was replaced, withdrawn or expired, or a ticket used by another client, was good again if the service said so. | It is refused (`Replayed`). |
 | Whoever connected again had 5 new attempts, without an end. | There are limits for the address, the account and the whole server. |
+| A service that answered `Pending` for ever was asked at each update, and the credential was kept as long as the client. | After 30 seconds it is asked less and less, after 5 minutes the credential is given up. |
+| With `RequireProtected` a client without protection was connected, and only its credential was refused. | It is refused when it connects. An `IOIDDATransportSecurity` must be able to answer at that moment. |
 | Keys and changes of the network that did not fit in the queue were lost without a word; a callback that came back into the queue made it repeat its actions. | They are reported, and each is done once. |
 | A message of a custom codec could be of any size, and have numbers that are not finite. | 1 MB at most, and it is refused. |
 | A message with the same player or group twice was accepted by the Standard codec. | It is rejected. |

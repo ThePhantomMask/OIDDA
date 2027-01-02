@@ -302,9 +302,9 @@ When the server stops (`NetworkManager.Stop`), every player is let go at once: a
 `SaveProfiles`) and kept for `ReconnectGraceSeconds`, so they get their state back if the server starts again in the same scene.
 The clients can take about 30 seconds to notice (see [Troubleshooting](#troubleshooting)).
 
-The key travels in clear: the engine's default network driver (ENet) does not encrypt. Someone who can read the traffic can copy a
+With the engine's default network driver (ENet), which does not encrypt, the key travels in clear. Someone who can read the traffic can copy a
 key and take that player's kept state or profile. A game that needs more uses an authenticator with tickets that are short-lived and good for one use, an
-encrypted transport, or both.
+encrypted transport (OIDDA has one: see [The protected driver](NetworkSecurity.md#the-protected-driver)), or both.
 
 **Changing level.** The clients stay connected while the server loads another level, and it keeps their keys (or who the authenticator said they are): with the new `OIDDAManager`
 they are recognised without sending them again. Their state starts from that of the new level, unless `SaveProfiles` is on: then it goes on from
@@ -406,6 +406,8 @@ conversion.
 | Nothing happens on the server | **Enable Network** is off in the OIDDA settings, or there is no `OIDDAManager` in the scene, or `OIDDANetworkSync` is missing or is a duplicate (check the log). |
 | `SetPlayerGroup` returns false | The player is not registered, or `MaxGroups` is reached (the log warns once). |
 | A client is not recognised with an authenticator | See `OIDDANetworkSync.GetAuthStatus(clientId)`: `None`, it sent nothing (`SendPlayerKey` off, or the credential provider gives null); `InUse`, the player is still connected from another client; `Unavailable`, the service does not answer (see the log); `Replayed`, the credential was already used, replaced or withdrawn: send a new one; `Throttled`, too many attempts, it is tried again shortly; `NotProtected`, `OIDDATransport.RequireProtected` is on and the connection is not protected. |
+| Nobody can connect with `OIDDATlsDriver` | The log of the server or of the client says why: no certificate, one that has expired or has no key, a list of fingerprints with a mistake, another certificate than the expected one, a port that is taken, too many connections from one address. It uses **TCP**: open that port. |
+| Every client is refused, or its status is `NotProtected` | `OIDDATransport.RequireProtected` is on with a driver that does not encrypt, or with an `IOIDDATransportSecurity` that says no. |
 | A client sees no group | `GroupVisibility` is `AuthorizedGroups` and `OIDDAGroupAccess.Authorizer` is not set, says no, or throws (see the log). |
 | "N client(s) have no player" warning | `OIDDAManager.MaxPlayers` is smaller than the number of connected clients. |
 | `QuickReceiver` throws on a client | By design: game variables live on the server. Read the replicated state instead. |
@@ -462,4 +464,7 @@ Then a cooked game (Windows, Development) was run as a dedicated server, and as 
 middle). Tried: the login by RPC, a copied ticket, tickets used again after a reconnection and after a restart of the server, a build refused in `ClientConnecting`, `OwnGroup` with changes of group, reported metrics that are good, wrong, or too many, `RevokeProfile`, everybody
 reconnecting at once, a client killed, the server stopped and started. The test is in [`Tests/Flax`](../Tests/Flax/README.md), with how to repeat it.
 
-**Not** tried in the engine: two machines or a real network, more than four clients, a server on Linux, an encrypted transport, a real login service, and a change of level in the cooked game.
+The same test was run with the [protected driver](NetworkSecurity.md#the-protected-driver), as a dedicated server and as a host: with a certificate made for the run, a client that expects another one, and the program in the middle, which could not find the tickets. A short run with the default driver and
+`RequireProtected` on checked that nobody gets in and no ticket leaves.
+
+**Not** tried in the engine: two machines or a real network, more than four clients, a server on Linux, the protected driver with lost packets or with a certificate signed by a public authority, a real login service, and a change of level in the cooked game.

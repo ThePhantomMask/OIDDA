@@ -75,6 +75,8 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - Who a client is (`AuthTests.cs`, group Auth): impersonation, the same credential twice, expired, withdrawn and renewed credentials, tickets for one use, a service that is slow, down or throws, levels, the client side, and no secrets in the log.
 - Profiles that cannot be written (`RestoreTests.cs`, group Restore): the stores of OIDDA and two of a game, with and without removal, a failure at each write, before and after the value is in, and while the old values are put back.
 - Logins (`LoginTests.cs`, group Login): tickets used again from another connection, level or run, credentials replaced or withdrawn, guessing by connecting again and again, and a transport that is not protected.
+- The protected driver (`TlsTests.cs`, group Tls): real TLS over real sockets of this PC, with a program in the middle that looks for the ticket and changes the bytes; another certificate, an expired one, no TLS at all, messages that are too long or cut, floods, clients that are slow or silent, start and stop.
+  The certificates are made at each run. The calls of the engine come from the stand-in: for the engine itself see [`Tests/Flax`](../Flax/README.md).
 - Limits (`GateTests.cs`, group Gate): every setting of a client metric that makes no sense, extreme numbers, a clock that goes back, and the limits under load.
 - Client metrics (`MetricTests.cs`, group Metric): what a client may report, its limits, the validator, and the origin of a value.
 - Who decides a value (`TrustTests.cs`, group Trust): variables that a rule changes, the four origins, and what is a proof.

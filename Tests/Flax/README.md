@@ -7,7 +7,7 @@ Flax builds only the modules under `Source`, so none of this is part of a game t
 |---|---|
 | `RealTest.cs` | A game plugin: the steps of the server and of each client, an authenticator whose tickets are good for ever (so that only OIDDA can refuse one used twice), and the script `Probe` with two RPCs of its own. |
 | `Game.Build.cs` | The module of the game. It has the `Network` tag: without it the engine generates no RPC for `Probe`. |
-| `play.py` | Starts the processes, kills one of them when the test asks for it, and sits between the clients and the server to count, lose and delay the packets. |
+| `play.py` | Starts the processes, kills one of them when the test asks for it, and sits between the clients and the server to count, lose and delay the packets, and to look for the tickets in them. |
 
 ## How to run it
 
@@ -24,6 +24,12 @@ In a **new, empty project** of Flax 1.13, not in the one of your game:
 5. Network settings: address 127.0.0.1, port 7777. Windows settings: `Run In Background` on.
 6. Cook it for Windows, Development. From a command line: `FlaxEditor.exe -project <folder> -headless -null -mute -std -build=Development`, with the name of the preset only.
 7. `python play.py "<game>.exe" <new folder> server`, then the same with `host 420 0.10 50` in place of `server`, for a host with 10% of the packets lost and 50 ms of delay each way.
+
+Two more runs are about the [protection of the connection](../../Docs/NetworkSecurity.md#the-transport):
+
+* **The protected driver.** Write `OIDDA.Network.OIDDATlsDriver` as `NetworkDriver` in the Network Settings, cook again, and add `--tls` (with `server`, then with `host`). The server makes its certificate when it starts, and gives the clients the fingerprint in a file of the folder: no key is written there.
+  The program in the middle carries TCP, without losses or delays.
+* **The default driver, with protection required.** `python play.py "<game>.exe" <new folder> server 120 --clear`: one client, which must not get in, and the ticket, which must not leave until the scenario turns the protection off on purpose. That last part shows that the program in the middle can find it.
 
 Each process writes `result-<name>.txt` in the folder, with a line `PASS` or `FAIL` for each check. About 100 seconds, and 200 with lost packets: 30 are those the engine takes to notice a process that was killed.
 The environment variable `OIDDA_RT_ROLE` chooses the part a process plays. Without it the plugin does nothing.
@@ -47,12 +53,36 @@ The environment variable `OIDDA_RT_ROLE` chooses the part a process plays. Witho
 The 30.5 seconds are not a slow server: a packet that says goodbye was lost, the engine kept the old connection until its time ran out, and the player waited as `InUse` (see [One player, one connection](../../Docs/NetworkSecurity.md#one-player-one-connection)).
 In an earlier run, with the same losses, the median of the reliable RPC was 367 ms: with lost packets this number changes much from one run to the next.
 
+### With the protected driver
+
+The same day and PC, the same five processes, one run of each kind with these sources. TLS over TCP on one PC: **not two computers, and no losses or delays**. Every check passed.
+
+| | Dedicated server | Host |
+|---|---|---|
+| Checks: server, and the four clients | 27, and 13 + 12 + 9 + 13 | 27, and 13 + 12 + 9 + 13 |
+| RPCs and events of the engine on the game thread / elsewhere (server) | 195 / 0 | 199 / 0 |
+| A reliable RPC there and back (50): median / longest | 100 / 100 ms | 100 / 100 ms |
+| A change of group (20): mean / longest | 132 / 187 ms | 123 / 188 ms |
+| Four clients reconnect at the same time (6 times): the slowest | 1.0 s | 1.0 s |
+| A client that is killed: noticed after | 0.1 s | 0.1 s |
+| Bytes from the clients / to the clients, the connections included | 45088 / 157233 | 45088 / 163899 |
+| Connections, and how each one starts | 34, all `16 03 01`: a TLS handshake | 34, all `16 03 01` |
+| The credential can be read in the traffic | **not found**, as ASCII or as UTF-16 | **not found** |
+
+Also in these runs: without a certificate the server does not start; a client that expects another certificate, or that asks the system about one nobody has signed, does not connect and does not ask the game for its ticket; a client sent away leaves the server at once.
+A process that is killed is noticed so soon because Windows closes its connections. A computer that disappears is noticed after 30 seconds of silence (only tried without the engine, in `Tests/PEM`).
+
+### With the default driver and protection required
+
+One run, a server and one client: 5 and 4 checks, all passed. The server refused the client 3 times out of 3; with the protection required only by the client, it connected and did not ask for its ticket; a client that was already in when the server began to require it got `NotProtected`, and the authenticator was not asked.
+The ticket was not in the packets until the protection was turned off on purpose, and then it was (as UTF-16). The engine kept an entry for each refused attempt in `NetworkManager.Clients`, with the state `Disconnected`.
+
 ## To be tried by hand
 
 What this does not reach. Tick it on your game:
 
 - [ ] Two computers, and then two networks.
-- [ ] A driver or a tunnel that encrypts, with `OIDDATransport.RequireProtected` on both sides, and a client without it, which must be refused.
+- [ ] The protected driver between two computers, with your real certificate, and with a bad line (lost packets hold back what follows). Or your own transport, with `OIDDATransport.RequireProtected` on both sides, and a client without it, which must be refused.
 - [ ] The real login service: slow, off, a ticket used twice on two servers.
 - [ ] As many clients as the game has places.
 - [ ] A dedicated server on its own platform (Linux), for some hours.
