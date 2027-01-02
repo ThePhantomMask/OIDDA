@@ -84,16 +84,38 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - Many players (`StressTests.cs`, group Stress): a simulated server with many clients, groups, disconnections, lost and late messages. The clients are simulated in the same process and nothing crosses a network, so the times are those of OIDDA
   alone, with the stand-in of the engine.
 
-Measured on 2 January 2027, three runs, .NET 10.0.16, Release, 12 processors, seed 20270102, **with the stand-in of the engine, not Flax**. 60 simulated seconds, 10 state updates a second, each client sees its own group,
-10% of the unreliable messages lost. The lowest and the highest of the three runs, in milliseconds:
+Measured on 2 January 2027, three runs one after the other with no other test running, .NET 10.0.16, Release, 12 processors, seed 20270102, **with the stand-in of the engine, not Flax**: nothing crosses a network.
+60 simulated seconds, 10 state updates a second, each client sees its own group, 10% of the unreliable messages lost. The lowest and the highest of the three runs; times in milliseconds unless it says so.
 
-| Players | Session update, mean | Session update, longest | Allocated per update | Message, mean / longest | Reconnections | Everybody leaves at once: profiles in memory | ... in encrypted files |
+| Players | Session update, mean | Session update, longest | Allocated per update | Message, mean / longest | Messages sent / lost | Reconnections | Age of the state a client has, mean / longest (simulated) |
 |---|---|---|---|---|---|---|---|
-| 16 | 0.05 - 0.07 | 1.0 - 1.8 | 12 KB | 79 / 445 B | 37 | 0.6 - 1.1 | 14 - 18 |
-| 32 | 0.11 - 0.14 | 2.5 - 4.7 | 25 KB | 121 / 861 B | 76 | 1.2 - 1.8 | 31 - 37 |
-| 64 | 0.22 - 0.30 | 7.4 - 9.8 | 50 KB | 206 / 1693 B | 160 | 2.4 - 4.5 | 59 - 77 |
-| 128 | 0.25 - 0.38 | 11 - 22 | 98 KB | 379 / 3357 B | 310 | 5.1 - 7.6 | 109 - 134 |
-| 256 | 0.38 - 0.41 | 32 - 39 | 204 KB | 725 / 6685 B | 661 | 10 - 15 | 196 - 239 |
+| 16 | 0.05 - 0.06 | 1.0 - 1.3 | 12 KB | 79 / 445 B | 8421 / 781 | 37 | 101 / 400 |
+| 32 | 0.10 - 0.11 | 2.9 - 3.4 | 25 KB | 121 / 861 B | 17008 / 1617 | 76 | 100 / 500 |
+| 64 | 0.21 - 0.24 | 7.7 - 11 | 50 KB | 206 / 1693 B | 32460 / 3090 | 160 | 100 / 600 |
+| 128 | 0.33 - 0.37 | 9.0 - 16 | 98 KB | 379 / 3357 B | 64398 / 5886 | 310 | 100 / 600 |
+| 256 | 0.34 - 0.39 | 24 - 34 | 204 KB | 725 / 6685 B | 127664 / 10617 | 661 | 101 / 600 |
+
+One message with every player in it, written and read by the Standard codec:
+
+| Players | Size | Write | Writes per second | Allocated | Read | Reads per second | Allocated |
+|---|---|---|---|---|---|---|---|
+| 16 | 720 B | 3.7 - 4.7 us | 214000 - 273000 | 0.8 KB | 1.1 - 1.4 us | 722000 - 884000 | 2.9 KB |
+| 32 | 1200 B | 6.0 - 7.9 us | 126000 - 166000 | 1.3 KB | 1.8 - 2.0 us | 503000 - 561000 | 4.7 KB |
+| 64 | 2160 B | 6.4 - 6.5 us | 153000 - 156000 | 2.3 KB | 3.2 - 3.6 us | 277000 - 315000 | 8.3 KB |
+| 128 | 4080 B | 12 us | 81000 - 84000 | 4.2 KB | 5.9 - 6.3 us | 159000 - 168000 | 15 KB |
+| 256 | 7920 B | 23 - 27 us | 37000 - 43000 | 8.0 KB | 11 - 14 us | 70000 - 89000 | 30 KB |
+
+Everybody leaves in one update, and then comes back in one update, with the profiles in memory or in the encrypted files:
+
+| Players | Leave, memory | Leave, files | Come back, memory | Come back, files |
+|---|---|---|---|---|
+| 16 | 0.6 - 0.7 | 13 - 14 | 1.6 - 1.8 | 5.4 - 6.9 |
+| 32 | 1.4 - 2.0 | 25 - 29 | 3.1 - 3.6 | 11 - 13 |
+| 64 | 2.4 - 2.9 | 50 - 54 | 7.6 - 8.0 | 22 - 29 |
+| 128 | 7.8 - 8.9 | 125 - 138 | 12 - 22 | 63 - 73 |
+| 256 | 9.6 - 10 | 200 - 204 | 37 - 47 | 90 |
+
+What was measured in the real engine, with four clients, is in [`Tests/Flax`](../Flax/README.md).
 
 The group prints these numbers again, with more of them, in the lines `STRESS`. No check depends on a time.
 
