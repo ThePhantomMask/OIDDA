@@ -72,7 +72,9 @@ Without fuzzy logic the rule would do nothing: 12 rounds are more than 10.
 | Int | Moves by `d` times the change, **rounded to the nearest** (halves away from zero). A change of 1 happens from 0.5 up. |
 | Bool, string, bounding box, bounding sphere, rectangle, textures | Cannot be done in part: all of the change from 0.5 up, nothing under it. |
 
-The operator does not matter: `Toggle` and `Append` also act from 0.5 up. If nothing moves, because the change of an int is rounded to 0 or a bool is under 0.5, the rule **has not fired**: no decision, no cooldown, no holdout.
+The operator does not matter: `Toggle` and `Append` also act from 0.5 up. At the threshold the degree is 0.5 for a strict comparison too: with a margin over 0, `Lives` `Less` `1` sets a bool also when `Lives` is exactly 1.
+For a strict threshold leave the margin at 0.
+If nothing moves, because the change of an int is rounded to 0 or a bool is under 0.5, the rule **has not fired**: no decision, no cooldown, no holdout.
 In a rule with several values each one goes its own way.
 
 `MinValue` and `MaxValue` are applied last, to the result. So near a limit a rule met in part can do as much as in full, and a variable that is already out of its limits goes back to them as soon as the rule fires.
@@ -80,6 +82,7 @@ In a rule with several values each one goes its own way.
 ## What is not affected
 
 * **The Director.** Its rules keep sharp conditions, and so does its part of a rule of `Type` = `All`: there the DDA acts in part and the Director, from the threshold on, in full.
+  With the smoothing on, while the Director is already taking a variable to the value the rule would reach in full, as with a `Set`, the DDA leaves it to it.
 * **The exceptions of a rule.** An exception replaces the rule from its threshold on, whatever its `FuzzyMargin`, and acts in full. Under its threshold the rule acts, at its own degree.
 * **Play styles**, `Context` and the score filter: they say yes or no. The score moves the DDA as before.
 * **The cooldowns and the smoothing** work as before.

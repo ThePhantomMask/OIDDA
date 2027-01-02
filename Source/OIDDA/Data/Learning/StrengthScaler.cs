@@ -21,9 +21,11 @@ internal static class StrengthScaler
 
         switch (target.Type)
         {
-            case ValueType.Float or ValueType.Vector2 or ValueType.Vector3 or ValueType.Vector4 or ValueType.Color or ValueType.Quaternion or ValueType.Matrix or ValueType.Transform
-                when current.Type == target.Type:
+            case ValueType.Float or ValueType.Vector2 or ValueType.Vector3 or ValueType.Vector4 or ValueType.Color or ValueType.Matrix when current.Type == target.Type:
                 return GameplayValueOperations.Lerp(current, target, degree);
+            case ValueType.Quaternion or ValueType.Transform when current.Type == target.Type:
+                // The engine normalizes what it blends: a rotation already at the target could come out a little different, and count as a change.
+                return Equals(current.Value, target.Value) ? current : GameplayValueOperations.Lerp(current, target, degree);
             case ValueType.Int when current.Type == ValueType.Int:
             {
                 // In long and double: the distance between two ints can be over the largest int, and a float does not hold them exactly.

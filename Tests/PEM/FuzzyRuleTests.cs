@@ -262,6 +262,21 @@ static partial class PemTests
             }
         }
 
+        // ---- The variable is already going, or has already gone, where the rule takes it in full.
+        {
+            (Levels l, GameplayGlobals g, OIDDAManager m) Smooth(RuleType type, float x)
+            {
+                var r = RuleOn("v", F(20f), AdjustmentOperator.Set, type); r.IgnoreScoreFilter = true; r.Condition = Over50("x"); var (l, g, c) = Game(100f, 5f, r); g.Values["x"] = x;
+                c.UseFuzzyLogic = c.UseAdaptiveLearning = c.UseDDASmoothing = c.UseDirectorSmoothing = true; c.UseDirector = type == RuleType.All; c.SmoothingSpeed = 0.5f; c.DirectorUpdateInterval = 0f;
+                return (l, g, l.Of(l.Load(null)));
+            }
+            var (both, bothG, bothM) = Smooth(RuleType.All, 52f); both.Run(30f);
+            Check("FUZZY R48 a rule of both systems: while the Director takes the variable all the way, the DDA does not take it away to go part of it", bothM.DecisionCount == 0 && Near(V(bothG), 20f, 0.5f), $"{bothM.DecisionCount} {V(bothG)}");
+            var (one, oneG, oneM) = Smooth(RuleType.DDA, 90f); one.Run(40f); int fired = oneM.DecisionCount; float there = V(oneG); oneG.Values["x"] = 45f; one.Run(40f);
+            Check("FUZZY R49 a change done in full is done: with a lower degree the rule does not fire for the little the smoothing left", fired == 1 && oneM.DecisionCount == 1 && V(oneG) == there && there != 20f, $"{fired} {oneM.DecisionCount} {there} {V(oneG)}");
+            var (part, partG, partM) = Smooth(RuleType.DDA, 50f); part.Run(6f); partG.Values["x"] = 90f; part.Run(40f);
+            Check("FUZZY R50 ... from part of the way it still goes on to the end when the degree rises", partM.DecisionCount >= 2 && Near(V(partG), 20f, 0.5f), $"{partM.DecisionCount} {V(partG)}");
+        }
         // ---- Nothing more to collect at every cycle.
         {
             var r = RuleOn("v", F(10f)); r.Condition = Over50("x"); var (l, g, _) = Game(100f, 1e6f, r); g.Values["x"] = 55f; l.Load(null); var ctx = new DifficultyContext(0.95f, 0.3f, 0.7f);

@@ -55,6 +55,10 @@ public class Rule
 
     public virtual bool IsContextSatisfied(in DifficultyContext ctx) => ctx.Matches(Context);
 
+    /// <summary>
+    /// The values of the rule that count now, with sharp conditions, as the Director reads them. With <see cref="OIDDAConfig.UseFuzzyLogic"/> the DDA also applies, in part, a rule
+    /// whose condition is met only in part: that one is not here (see <see cref="ConditionBase.Degree"/>).
+    /// </summary>
     public IEnumerable<RuleValue> GetValuesToApply(Dictionary<string, object> metrics, DifficultyContext ctx)
     {
         var source = GetActiveRule(metrics, ctx);

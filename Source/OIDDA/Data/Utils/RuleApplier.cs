@@ -97,6 +97,8 @@ internal static class RuleApplier
             }
 
             changes = rv.TryChange(from, strength, out to, degree) && !(useSmoothing && smoothing.IsSettled(rv.TargetGlobal, from, to));
+            // The variable is already going, or has gone, all the way (in the Director's part of the rule, or at a higher degree): going part of it is nothing to do.
+            if (changes && useSmoothing && degree < 1f && rv.TryChange(from, strength, out var full) && smoothing.IsSettled(rv.TargetGlobal, from, full)) changes = false;
             return true;
         }
         catch (Exception e)
