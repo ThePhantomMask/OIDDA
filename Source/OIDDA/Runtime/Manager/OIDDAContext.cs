@@ -26,7 +26,7 @@ public sealed class OIDDAContext
     readonly List<RuleValue> _appliedValues = new();
     DDEE _director;
 
-    bool _isUseSmoothing, _isUseDirector, _isUseProfiling, _isUseExperience, _isUseLearning, _applyLearning, _useHoldouts, _isAnalyzing;
+    bool _isUseSmoothing, _isUseFuzzyLogic, _isUseDirector, _isUseProfiling, _isUseExperience, _isUseLearning, _applyLearning, _useHoldouts, _isAnalyzing;
 
     // Saved learning: ready once the config is known. The skill of an imported state is kept while the estimate is off, so the next save still has it.
     bool _learningReady;
@@ -128,6 +128,7 @@ public sealed class OIDDAContext
     {
         _director.currentConfig = config;
         _isUseSmoothing = config.UseDDASmoothing;
+        _isUseFuzzyLogic = config.UseFuzzyLogic;
         _director.ShareSmoothing(_smoothing);
         _isUseDirector = config.UseDirector;
         _isUseProfiling = config.UseProfiling;
@@ -400,7 +401,7 @@ public sealed class OIDDAContext
                 strength = _learner.GetStrength(i, direction, _isUseDirector, state, now);
             }
 
-            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, strength) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
+            if (_useHoldouts && RuleApplier.WouldFire(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, strength, _isUseFuzzyLogic) && !PassesHoldout(i, rule, direction, state, strength, baseScore, now))
             {
                 // For every cooldown a holdout is a firing: otherwise the other rules would act sooner after a skipped rule than after an applied one.
                 rulesApplied++;
@@ -408,8 +409,12 @@ public sealed class OIDDAContext
                 continue;
             }
 
+            // For the log alone, and before the rule changes what it was asked about. The holdouts and the learning know only the learned strength.
+            float degree = 1f;
+            if (_isUseFuzzyLogic && _owner.DebugMode) rule.GetActiveRule(currentValues, ctx, true, out degree);
+
             if (RuleApplier.ApplyRule(rule, currentValues, ctx, _isUseSmoothing, Store, _smoothing, config.SmoothingSpeed, _owner.DebugMode,
-                    _isUseLearning ? _appliedValues : null, strength))
+                    _isUseLearning ? _appliedValues : null, strength, useFuzzyLogic: _isUseFuzzyLogic))
             {
                 rulesApplied++;
                 if (_useHoldouts)
@@ -418,7 +423,7 @@ public sealed class OIDDAContext
                     _holdouts.NoteFired(i, now);
                 }
                 if (_applyLearning && !onlyPostponed) _learner.NoteFired(i, direction, _isUseDirector, state, now);
-                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, hasModelScore, modelScore);
+                if (_isUseLearning) RecordDecision(i, rule, baseScore, overallScore, currentValues, direction, strength, degree, hasModelScore, modelScore);
             }
         }
         if (_useHoldouts) _holdouts.EndCycle(_firedRules);
@@ -578,7 +583,7 @@ public sealed class OIDDAContext
         var dropped = new SortedSet<string>(System.StringComparer.Ordinal);
         _holdouts.Import(read.Sessions, dropped);
         if (dropped.Count > 0)
-            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing, the observation window, the score of the model or (Type All) the Director " +
+            Debug.LogWarning($"[OIDDA] Saved learning: the holdouts of {string.Join(", ", dropped)} were discarded: the rule, the metrics, the thresholds, the cooldown, the smoothing, the fuzzy logic, the observation window, the score of the model or (Type All) the Director " +
                              "have changed since, so the old cases cannot be compared with the new ones.");
 
         if (read.Skill == null) return true;
@@ -773,7 +778,7 @@ public sealed class OIDDAContext
     public void GetRuleTrust(List<RuleTrust> result) => _learner.CopyTo(result, Age);
 
     void RecordDecision(int ruleIndex, Rule rule, float baseScore, float adjustedScore, Dictionary<string, object> currentValues,
-        DecisionDirection direction, float strength, bool hasModelScore, float modelScore)
+        DecisionDirection direction, float strength, float degree, bool hasModelScore, float modelScore)
     {
         var changes = new DecisionChange[_appliedValues.Count];
         for (int i = 0; i < changes.Length; i++)
@@ -795,6 +800,7 @@ public sealed class OIDDAContext
 
         if (_owner.DebugMode)
             Debug.Log($"[OIDDA] Decision: rule {ruleIndex} '{rule.RuleName}' ({direction}), base score {baseScore:F2}, adjusted {adjustedScore:F2}, {changes.Length} value(s) changed, strength {strength:F2}" +
+                      (_isUseFuzzyLogic ? $", degree {degree:F2}" : "") +
                       (hasModelScore ? $", adjustment need {modelScore:F2}" : ""));
     }
 

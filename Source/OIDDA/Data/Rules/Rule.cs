@@ -55,6 +55,10 @@ public class Rule
 
     public virtual bool IsContextSatisfied(in DifficultyContext ctx) => ctx.Matches(Context);
 
+    /// <summary>
+    /// The values of the rule that count now, with sharp conditions, as the Director reads them. With <see cref="OIDDAConfig.UseFuzzyLogic"/> the DDA also applies, in part, a rule
+    /// whose condition is met only in part: that one is not here (see <see cref="ConditionBase.Degree"/>).
+    /// </summary>
     public IEnumerable<RuleValue> GetValuesToApply(Dictionary<string, object> metrics, DifficultyContext ctx)
     {
         var source = GetActiveRule(metrics, ctx);
@@ -70,6 +74,27 @@ public class Rule
         if (TryGetActiveException(metrics, ctx, out var exception)) return exception;
         if (Condition != null && !IsConditionMet(Condition, metrics, ctx)) return null;
         return IsContextSatisfied(ctx) ? this : null;
+    }
+
+    /// <summary>
+    /// As <see cref="GetActiveRule(Dictionary{string, object}, in DifficultyContext)"/>, for the DDA. With fuzzy logic this rule counts also where its condition is met
+    /// only in part. The exceptions stay sharp: an active one replaces the rule, and acts in full.
+    /// </summary>
+    /// <param name="degree">How much the values of the rule count, over 0 and up to 1. Always 1 without fuzzy logic and for an exception; 0 when none of them acts.</param>
+    internal Rule GetActiveRule(Dictionary<string, object> metrics, in DifficultyContext ctx, bool useFuzzyLogic, out float degree)
+    {
+        degree = 1f;
+        Rule active;
+        if (!useFuzzyLogic) active = GetActiveRule(metrics, ctx);
+        else if (TryGetActiveException(metrics, ctx, out var exception)) active = exception;
+        else
+        {
+            if (Condition != null) degree = Condition.Degree(metrics, ctx);
+            active = degree > 0f && IsContextSatisfied(ctx) ? this : null;
+        }
+
+        if (active == null) degree = 0f;
+        return active;
     }
 
     /// <summary> True when this value of the rule passes the score filter (or the rule has none). </summary>

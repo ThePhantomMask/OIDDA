@@ -22,6 +22,12 @@ public class OIDDAConfig
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("DDA")]
     public bool UseDDASmoothing = true;
     /// <summary>
+    /// Fuzzy logic for the DDA rules: near its thresholds a condition is met in part (<see cref="ConditionBase.Degree"/>, from 0 to 1, over the <c>FuzzyMargin</c> of its
+    /// clauses), and the rule acts in proportion. The Director and the exceptions of the rules keep sharp conditions. Off by default: nothing changes without it.
+    /// </summary>
+    [EditorDisplay("DDA"), Tooltip("Near its thresholds a condition is met in part, and the DDA rule acts in proportion. It needs a FuzzyMargin in the clauses. The Director and the exceptions are not affected. Off by default.")]
+    public bool UseFuzzyLogic = false;
+    /// <summary>
     /// Turns on the Director (pacing and Director rules). The other settings of the Director are shown, and count, only while it is on.
     /// </summary>
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Director"), Tooltip("Turns on the Director (pacing and Director rules). Its other settings count only while it is on.")]

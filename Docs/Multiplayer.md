@@ -116,6 +116,8 @@ use a normal clause on `Group.Frustration` instead.
 **Combat hold and forecast.** Each player has their own, the past fights of `UseSegmentHistory` and the comparison of `UseAdaptiveSegmentHistory` included. With `UseForecast` on, the group also publishes `Group.Risk.<resource>`, the highest
 risk of its players that the resource runs out soon. See [Forecast.md](Forecast.md#several-players).
 
+**Fuzzy logic.** With `UseFuzzyLogic` on, each player has their own degree. The rules of the group stay sharp. See [FuzzyLogic.md](FuzzyLogic.md#several-players-multiplayer).
+
 **Leaving a player out of the group.** `ORS.SetGroupExcluded(playerId, true)` (or `OIDDAContext.ExcludedFromGroup`) takes a player
 out of every aggregation and out of `Group.PlayerCount`, for example while they are dead or spectating; `false` brings them back.
 An excluded player keeps their own difficulty and still reads the `Group.*` variables and the group's state. Nothing else changes:

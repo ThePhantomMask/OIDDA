@@ -52,7 +52,7 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   a level with no variables, agents disconnected twice or never connected.
 
 - Values and smoothing (`ValueTests.cs`): variables that the engine keeps as Float or Double vectors, types OIDDA does not know, how much of a small change gets done, speeds out of range,
-  several rules on one variable, the DDA and the Director on the same one.
+  several rules on one variable, the DDA and the Director on the same one, matrices that turn without shrinking.
 - When a rule counts as fired (`RuleTests.cs`): rules with nothing to do (at their limit, wrong type, missing variable), operators that never act, a game that acts inside `OnDecisionEvaluated`,
   configs that are not filled in yet.
 - Custom Directors (`CustomDirectorTests.cs`): each function of `DDEE` replaced alone, the emotions and the play styles replaced or left out, the Director of the manager replaced before and during the game, the fingerprint of the saved learning.
@@ -70,6 +70,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   forecast worse. The adaptive history: seconds without losses, a single blow, a lucky start, the calm after the fight, past losses all equal.
   In multiplayer: each player apart, what the group takes from them, a player parked and resumed, a restored profile, a remote client (a stand-in, without the network module).
   The play segments of each player: kept apart, parked and resumed, dropped with a restored profile, closed when they are left open, and the adaptive history of each one.
+- Fuzzy logic, the degree of a condition (`FuzzyDegreeTests.cs`): off by default, the ramps of the clauses, AND and OR, what stays sharp.
+- Fuzzy logic in the rules (`FuzzyRuleTests.cs`): how far each type of value moves, whole numbers, limits, what does not count as a firing, the learned strength kept apart from the degree, holdouts, exceptions, the Director part of a
+  rule of both systems, the fingerprint of the saved holdouts, and the game identical with the option off or with every margin at 0.
+  In multiplayer: the degree, the log and the holdouts of each player, a player parked and resumed, saves with other margins, the rules of a group, which stay sharp, and a margin on a variable of the group.
 
 ## Traces of master
 
@@ -82,4 +86,5 @@ The traces were written from master 92849e1 with this program built without PEM:
 ## Not covered (needs Flax)
 
 Compiling with the real engine, the new fields in the editor (Experience group of the config, Dimension and
-CountInOverallScore on metrics) and their saving, loading older configs, and a real game session.
+CountInOverallScore on metrics, `UseFuzzyLogic` in the DDA group, `FuzzyMargin` on the clauses, shown for a variable only when its value is a Float or an Int) and their saving, loading older configs, and a real game session.
+The stub repeats the steps of the engine for matrices and rotations: how a partial change of a `Matrix`, a `Quaternion` or a `Transform` looks has to be checked there too.

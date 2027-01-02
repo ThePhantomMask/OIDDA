@@ -245,6 +245,9 @@ static partial class PemTests
         ForecastMultiplayerTests();
         SegmentMultiplayerTests();
         CodecTests();
+        FuzzyDegreeTests();
+        FuzzyRuleTests();
+        FuzzyMultiplayerTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;

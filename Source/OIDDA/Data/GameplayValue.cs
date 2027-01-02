@@ -495,7 +495,8 @@ public static class GameplayValueOperations
         };
     }
 
-    static bool CompareScalar(float a, float b, ComparisonOperator op) => op switch
+    // double: with Large Worlds the vectors of the engine have 64 bit components.
+    static bool CompareScalar(double a, double b, ComparisonOperator op) => op switch
     {
         ComparisonOperator.Greater => a > b,
         ComparisonOperator.Less => a < b,
@@ -586,7 +587,7 @@ public static class GameplayValueOperations
             ValueType.Vector4 => new GameplayValue(Vector4.Lerp(current.Vector4Value, target.Vector4Value, t)),
             ValueType.Color => new GameplayValue(Color.Lerp(current.ColorValue, target.ColorValue, t)),
             ValueType.Quaternion => new GameplayValue(Quaternion.Lerp(current.QuaternionValue, target.QuaternionValue, t)),
-            ValueType.Matrix => new GameplayValue(Matrix.Lerp(current.MatrixValue, target.MatrixValue, t)),
+            ValueType.Matrix => new GameplayValue(LerpMatrix(current.MatrixValue, target.MatrixValue, t)),
             ValueType.Transform => new GameplayValue(Transform.Lerp(current.TransformValue, target.TransformValue, t)),
             // Booleans and strings cannot be blended: apply the target immediately.
             _ => target
@@ -599,6 +600,41 @@ public static class GameplayValueOperations
         var next = (int)MathF.Round(Mathf.Lerp(current, target, t));
         return next == current && current != target ? current + Math.Sign(target - current) : next;
     }
+
+    // Under this (about 0.2 degrees) the two rotations are the same: element by element gives the same result, and ends exactly at the target.
+    const float SameRotation = 1e-6f;
+
+    // Element by element an object that turns would shrink on the way (to nothing, at half of a turn of 180 degrees): position, rotation and scale are blended apart.
+    // What is not made of those three (a projection, a skew, a mirror, a scale of 0) is still blended element by element.
+    static Matrix LerpMatrix(in Matrix current, in Matrix target, float t)
+    {
+        if (t <= 0f) return current;
+        if (t >= 1f) return target;
+
+        // Quaternion.Lerp and not Slerp: the one of the engine loses the target when the turn is of exactly 180 degrees.
+        if (TryDecompose(current, out var scaleA, out var rotationA, out var positionA) && TryDecompose(target, out var scaleB, out var rotationB, out var positionB) &&
+            Math.Abs(Quaternion.Dot(rotationA, rotationB)) < 1f - SameRotation)
+            return Matrix.Transformation(Float3.Lerp(scaleA, scaleB, t), Quaternion.Lerp(rotationA, rotationB, t), Float3.Lerp(positionA, positionB, t));
+
+        return Matrix.Lerp(current, target, t);
+    }
+
+    // False when the three parts put together do not give the matrix back.
+    static bool TryDecompose(in Matrix matrix, out Float3 scale, out Quaternion rotation, out Float3 position)
+    {
+        const float tolerance = 1e-3f;
+        matrix.Decompose(out scale, out rotation, out position);
+        if (matrix.M14 != 0f || matrix.M24 != 0f || matrix.M34 != 0f || matrix.M44 != 1f) return false;
+
+        var back = Matrix.Transformation(scale, rotation, position);
+        return NearRow(matrix.M11, matrix.M12, matrix.M13, back.M11, back.M12, back.M13, tolerance * scale.X) &&
+               NearRow(matrix.M21, matrix.M22, matrix.M23, back.M21, back.M22, back.M23, tolerance * scale.Y) &&
+               NearRow(matrix.M31, matrix.M32, matrix.M33, back.M31, back.M32, back.M33, tolerance * scale.Z);
+    }
+
+    // Under, and not equal: a row of zeros has no direction. With NaN it is false too.
+    static bool NearRow(float x, float y, float z, float backX, float backY, float backZ, float th) =>
+        Math.Abs(x - backX) < th && Math.Abs(y - backY) < th && Math.Abs(z - backZ) < th;
 
     static bool NearColor(Color a, Color b, float th) =>
         Math.Abs(a.R - b.R) < th && Math.Abs(a.G - b.G) < th && Math.Abs(a.B - b.B) < th && Math.Abs(a.A - b.A) < th;

@@ -162,6 +162,7 @@ namespace FlaxEngine
         public float X, Y, Z; public Float3(float x, float y, float z) { X = x; Y = y; Z = z; }
         public float Length => MathF.Sqrt(X * X + Y * Y + Z * Z);
         public static implicit operator Float3(Vector3 v) => new(v.X, v.Y, v.Z); public static implicit operator Vector3(Float3 v) => new(v.X, v.Y, v.Z);
+        public static Float3 Lerp(Float3 a, Float3 b, float t) => new(Mathf.Lerp(a.X, b.X, t), Mathf.Lerp(a.Y, b.Y, t), Mathf.Lerp(a.Z, b.Z, t));
     }
     public struct Float2
     {
@@ -203,7 +204,14 @@ namespace FlaxEngine
         public static readonly Quaternion Identity = new(0, 0, 0, 1);
         public float Angle => 0f; public Vector3 Axis => default;
         public static float Dot(Quaternion a, Quaternion b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W;
-        public static Quaternion Lerp(Quaternion a, Quaternion b, float t) => new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t, a.W + (b.W - a.W) * t);
+        // As the engine: the shortest way, and the result is normalized.
+        public static Quaternion Lerp(Quaternion a, Quaternion b, float t)
+        {
+            float i = 1f - t, s = Dot(a, b) >= 0f ? t : -t;
+            var q = new Quaternion(i * a.X + s * b.X, i * a.Y + s * b.Y, i * a.Z + s * b.Z, i * a.W + s * b.W);
+            float length = q.Length;
+            return length > 0f ? new(q.X / length, q.Y / length, q.Z / length, q.W / length) : q;
+        }
         public static Quaternion operator *(Quaternion a, Quaternion b) => a;
         public static Quaternion operator +(Quaternion a, Quaternion b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z, a.W + b.W);
         public static Quaternion operator -(Quaternion a, Quaternion b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z, a.W - b.W);
@@ -240,17 +248,44 @@ namespace FlaxEngine
     }
     public struct Matrix
     {
-        public Float3 TranslationVector;
+        public Float3 TranslationVector { get => new(M41, M42, M43); set { M41 = value.X; M42 = value.Y; M43 = value.Z; } }
         public float M11, M12, M13, M14, M21, M22, M23, M24, M31, M32, M33, M34, M41, M42, M43, M44;
-        public Matrix(float m11, float m12, float m13, float m14, float m21, float m22, float m23, float m24, float m31, float m32, float m33, float m34, float m41, float m42, float m43, float m44) { TranslationVector = default; M11 = m11; M12 = m12; M13 = m13; M14 = m14; M21 = m21; M22 = m22; M23 = m23; M24 = m24; M31 = m31; M32 = m32; M33 = m33; M34 = m34; M41 = m41; M42 = m42; M43 = m43; M44 = m44; }
+        public Matrix(float m11, float m12, float m13, float m14, float m21, float m22, float m23, float m24, float m31, float m32, float m33, float m34, float m41, float m42, float m43, float m44) { M11 = m11; M12 = m12; M13 = m13; M14 = m14; M21 = m21; M22 = m22; M23 = m23; M24 = m24; M31 = m31; M32 = m32; M33 = m33; M34 = m34; M41 = m41; M42 = m42; M43 = m43; M44 = m44; }
         public static Matrix operator /(Matrix a, Matrix b) => a;
         public static readonly Matrix Zero = default;
-        public static Matrix Lerp(Matrix a, Matrix b, float t) => a;
+        public static readonly Matrix Identity = new(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+        float[] Values => new[] { M11, M12, M13, M14, M21, M22, M23, M24, M31, M32, M33, M34, M41, M42, M43, M44 };
+        // Element by element, as the engine.
+        public static Matrix Lerp(Matrix a, Matrix b, float t)
+        {
+            float[] x = a.Values, y = b.Values, v = new float[16];
+            for (int i = 0; i < 16; i++) v[i] = Mathf.Lerp(x[i], y[i], t);
+            return new Matrix(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+        }
+        // The same steps as Matrix.Transformation and Matrix.Decompose of the engine (rows are the axes).
+        public static Matrix Transformation(Float3 s, Quaternion q, Float3 t) => new(
+            (1f - 2f * (q.Y * q.Y + q.Z * q.Z)) * s.X, 2f * (q.X * q.Y + q.Z * q.W) * s.X, 2f * (q.Z * q.X - q.Y * q.W) * s.X, 0f,
+            2f * (q.X * q.Y - q.Z * q.W) * s.Y, (1f - 2f * (q.Z * q.Z + q.X * q.X)) * s.Y, 2f * (q.Y * q.Z + q.X * q.W) * s.Y, 0f,
+            2f * (q.Z * q.X + q.Y * q.W) * s.Z, 2f * (q.Y * q.Z - q.X * q.W) * s.Z, (1f - 2f * (q.Y * q.Y + q.X * q.X)) * s.Z, 0f,
+            t.X, t.Y, t.Z, 1f);
+        public void Decompose(out Float3 scale, out Quaternion rotation, out Float3 translation)
+        {
+            translation = TranslationVector;
+            scale = new Float3(new Float3(M11, M12, M13).Length, new Float3(M21, M22, M23).Length, new Float3(M31, M32, M33).Length);
+            rotation = Quaternion.Identity;
+            if (scale.X < 1e-6f || scale.Y < 1e-6f || scale.Z < 1e-6f) return;
+            float a = M11 / scale.X, b = M12 / scale.X, c = M13 / scale.X, d = M21 / scale.Y, e = M22 / scale.Y, f = M23 / scale.Y, g = M31 / scale.Z, h = M32 / scale.Z, i = M33 / scale.Z;
+            float r, k;
+            if (a + e + i > 0f) { r = MathF.Sqrt(a + e + i + 1f); k = 0.5f / r; rotation = new((f - h) * k, (g - c) * k, (b - d) * k, r * 0.5f); }
+            else if (a >= e && a >= i) { r = MathF.Sqrt(1f + a - e - i); k = 0.5f / r; rotation = new(0.5f * r, (b + d) * k, (c + g) * k, (f - h) * k); }
+            else if (e > i) { r = MathF.Sqrt(1f + e - a - i); k = 0.5f / r; rotation = new((d + b) * k, 0.5f * r, (h + f) * k, (g - c) * k); }
+            else { r = MathF.Sqrt(1f + i - a - e); k = 0.5f / r; rotation = new((g + c) * k, (h + f) * k, 0.5f * r, (b - d) * k); }
+        }
         public static Matrix operator +(Matrix a, Matrix b) => a;
         public static Matrix operator -(Matrix a, Matrix b) => a;
         public static Matrix operator *(Matrix a, Matrix b) => a;
         public static Matrix operator *(Matrix a, float s) => a;
-        public static bool operator ==(Matrix a, Matrix b) => a.TranslationVector.X == b.TranslationVector.X;
+        public static bool operator ==(Matrix a, Matrix b) => a.Values.AsSpan().SequenceEqual(b.Values);
         public static bool operator !=(Matrix a, Matrix b) => !(a == b);
         public override bool Equals(object o) => o is Matrix v && v == this; public override int GetHashCode() => 0;
     }
