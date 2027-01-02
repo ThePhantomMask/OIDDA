@@ -40,18 +40,17 @@ jobs:
           E
           7z x -y -oflax packages/Editor.zip > /dev/null
           for p in Windows Linux; do 7z x -y -oflax/Source/Platforms/$p packages/$p.zip > /dev/null; done
-      - name: The .NET of Linux, which Flax looks for among the packs of the SDK
+      - name: The .NET of Linux
         run: |
-          root=$(cygpath -u "$DOTNET_ROOT"); dotnet --list-runtimes
-          for v in $(ls "$root/shared/Microsoft.NETCore.App" | grep -E '^1[01]\.[0-9.]+$'); do for k in host runtime; do
-            curl -sSf --retry 3 -o pack.zip "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.$k.linux-x64/$v/microsoft.netcore.app.$k.linux-x64.$v.nupkg"
-            7z x -y "-o$root/packs/Microsoft.NETCore.App.${k^}.linux-x64/$v" pack.zip > /dev/null
-          done; done
-          ls "$root/packs"
+          # On Windows Flax does not look for it in the SDK: a game for Linux takes the one that is next to the files of that platform.
+          v=$(dotnet --list-runtimes | sed -n 's/^Microsoft.NETCore.App \(10[0-9.]*\) .*/\1/p' | sort -V | tail -1)
+          curl -sSf --retry 3 -o packages/net.tar.gz "https://builds.dotnet.microsoft.com/dotnet/Runtime/$v/dotnet-runtime-$v-linux-x64.tar.gz"
+          for d in flax/Source/Platforms/Linux/Dotnet flax/Source/Platforms/Linux/Binaries/Dotnet; do mkdir -p $d; tar -xzf packages/net.tar.gz -C $d; done; rm packages/net.tar.gz
+          find flax/Source/Platforms/Linux -maxdepth 6 -type d | head -30
       - name: Cook
         run: |
           editor=$(find "$PWD/flax/Binaries/Editor/Win64" -name FlaxEditor.exe | grep -i development | head -1)
-          logs() { for l in "$1"/Logs/*.txt; do iconv -f UTF-16 -t UTF-8 "$l"; done | grep -aE "\[(Error|Warning)\]|error CS|cancelled" | sort -u | tail -40; }
+          logs() { for l in "$1"/Logs/*.txt; do iconv -f UTF-16 -t UTF-8 "$l"; done | grep -aE "\[(Error|Warning)\]|error CS|cancelled|NET Runtime|NET files" | sort -u | tail -40; }
           # A build that fails can leave half a game: what counts is the exit code, and the file the engine makes near the end.
           cook() { timeout 900 "$editor" -project "$(cygpath -w "$PWD/$1")" -headless -null -mute -std "-build=$2" || { echo "$1 $2: the editor ended with $?"; return 1; }; [ -s "$1/Output/$2/Content/head" ]; }
           python Tests/Flax/make_project.py games/tls --driver tls --competitive

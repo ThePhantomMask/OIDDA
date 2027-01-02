@@ -60,11 +60,12 @@ jobs:
           DOTNET_EnableCrashReport: 1
           DOTNET_DbgMiniDumpName: /tmp/crash.%p
         run: |
-          one() { dotnet Tests/PEM/bin/Release/net10.0/OIDDA.PemTests.dll --only Tls > tls-$1.txt 2>&1; echo "$1: exit code $?, $(grep -c ^PASS tls-$1.txt) passed"; }; export -f one
+          # One that does not end is stopped in a way that leaves a report too.
+          one() { timeout -s ABRT -k 60 120 dotnet Tests/PEM/bin/Release/net10.0/OIDDA.PemTests.dll --only Tls > tls-$1.txt 2>&1; echo "$1: exit code $?, $(grep -c ^PASS tls-$1.txt) passed"; }; export -f one
           seq 20 | xargs -P 4 -I{} bash -c 'one {}' | tee all.txt
           grep -h ^FAIL tls-*.txt || true
           python3 Tests/Net/crash.py /tmp/crash.*.crashreport.json || true
-          [ "$(grep -c 'exit code 0,' all.txt)" = 20 ] || { for n in $(grep -v 'exit code 0,' all.txt | cut -d: -f1); do echo "== $n"; tail -3 tls-$n.txt; done; exit 1; }
+          [ "$(grep -c 'exit code 0,' all.txt)" = 20 ] || { for n in $(grep -v 'exit code 0,' all.txt | cut -d: -f1); do echo "== $n"; tail -3 tls-$n.txt | cut -c1-300; done; exit 1; }
 
   # A server and a client of the same Linux computer, in two networks with a router between them.
   two-networks:
