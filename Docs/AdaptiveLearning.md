@@ -436,7 +436,7 @@ fire together share one verdict. **Holdouts** solve both by chance: now and then
 it does when the rule is applied. Since only chance decides, the two groups differ in nothing else, on average ([sources](../REFERENCES.md)).
 
 Off by default (`UseHoldouts`). It needs `UseAdaptiveLearning`; it does not need `ApplyLearning`.
-**With the Director on, first set `DirectorUpdateInterval`, in the OIDDA config, to a fixed value** (for example 0.5): at 0 its rules act once per frame, so the game and the data depend on the frame rate
+**With the Director on, first check that `DirectorUpdateInterval`, in the OIDDA config, is over 0** (1 by default): at 0 its rules act once per frame, so the game and the data depend on the frame rate
 (see [Rules the Director runs too](SavedLearning.md#rules-the-director-runs-too)).
 
 ### How it works

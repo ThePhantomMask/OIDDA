@@ -1171,7 +1171,7 @@ public class OIDDAManager : Script
             {
                 Variable = f.VariableName, Output = output,
                 Estimator = new ShortfallEstimator(f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds,
-                    _isUseSegments ? new PlaySegmentHistory(config.SegmentHistorySize, f.MinObservedSeconds) : null, config.SegmentPriorSeconds)
+                    _isUseSegments ? new PlaySegmentHistory(config.SegmentHistorySize, f.MinObservedSeconds) : null, config.SegmentPriorSeconds, config.UseAdaptiveSegmentHistory)
             });
         }
     }

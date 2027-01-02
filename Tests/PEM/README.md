@@ -56,9 +56,11 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - When a rule counts as fired (`RuleTests.cs`): rules with nothing to do (at their limit, wrong type, missing variable), operators that never act, a game that acts inside `OnDecisionEvaluated`,
   configs that are not filled in yet.
 - Custom Directors (`CustomDirectorTests.cs`): each function of `DDEE` replaced alone, the emotions and the play styles replaced or left out, the Director of the manager replaced before and during the game, the fingerprint of the saved learning.
+  The Director group of the config: the interval, which starts from that of the settings, `UseDirector` off, and the conditions of the fields shown (not how the editor shows them).
 - Combat hold and forecast (`ForecastTests.cs`): the decay with and without reports, with long intervals, the states during a fight; the forecast against what happens with random losses, gaps in the values,
   settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint. The play segments: what is kept and for how long, the start from the history, a player who changes, attempts cancelled,
-  left without a start or one inside another, no allocations, the option off, and a simulation with and without the history (the lines `SIM`), also where it makes the forecast worse.
+  left without a start or one inside another, no allocations, the option off, and a simulation without the history, with it and with the adaptive one (the lines `SIM`, two random seeds), also where they make the
+  forecast worse. The adaptive history: seconds without losses, a single blow, a lucky start, the calm after the fight, past losses all equal.
 
 ## Traces of master
 
