@@ -95,7 +95,18 @@ public enum OIDDAAuthStatus
     Unavailable,
 
     /// <summary> The credential is good, but the player is already connected. Never the answer of an authenticator. </summary>
-    InUse
+    InUse,
+
+    /// <summary>
+    /// The credential was good once and is not any more: it was for one use, a newer one took its place, or it was withdrawn. It is refused without asking. Never the answer of an authenticator.
+    /// </summary>
+    Replayed,
+
+    /// <summary> Too many credentials were refused for this address, this account or the whole server: this one waits its turn (see <see cref="OIDDALoginLimits"/>). Never the answer of an authenticator. </summary>
+    Throttled,
+
+    /// <summary> The credential came on a connection that is not protected, with <see cref="OIDDATransport.RequireProtected"/> on: it was not even looked at. Never the answer of an authenticator. </summary>
+    NotProtected
 }
 
 /// <summary> What came of looking for a saved profile. </summary>
@@ -135,7 +146,7 @@ public enum OIDDAMetricCheck
     /// <summary> Nothing proves it or rules it out: it is used as <see cref="OIDDAMetricOrigin.ClientReported"/>, unless the metric has <see cref="AllowedClientMetric.RequireVerification"/>. </summary>
     Unverified,
 
-    /// <summary> It agrees with what the server knows: it is used as <see cref="OIDDAMetricOrigin.ServerVerified"/>. </summary>
+    /// <summary> It agrees with what the server knows: it is used as <see cref="OIDDAMetricOrigin.Verified"/>. </summary>
     Verified,
 
     /// <summary> It cannot be true. It is dropped, and counts as an invalid report. </summary>
@@ -145,17 +156,34 @@ public enum OIDDAMetricCheck
 /// <summary> Where the value of a metric comes from, and so how much it can be trusted. </summary>
 public enum OIDDAMetricOrigin
 {
-    /// <summary> Clients may not report this metric: only the server writes it. </summary>
-    ServerComputed,
+    /// <summary> Only the server writes it: clients may not report it, or the rules of OIDDA change it. </summary>
+    ServerAuthoritative,
 
     /// <summary> Reported by the client, and the <see cref="IOIDDAMetricValidator"/> of the server found that it agrees with what the server knows. </summary>
-    ServerVerified,
+    Verified,
 
-    /// <summary> A metric the client may report, and nothing proves its value. A client that was modified can make it up, within its range. </summary>
+    /// <summary> A metric the client may report, and nothing proves its value. A client that was modified can make it up, within its range: it is no proof of how good a player is. </summary>
     ClientReported,
 
-    /// <summary> A report that did not pass the checks. It is never used. </summary>
+    /// <summary> A report that did not pass the checks, which is never used. Also the answer when there is no such player, or no server. </summary>
     Untrusted
+}
+
+#endregion
+
+#region Threads
+
+/// <summary> What may be lost when too much is waiting for the game thread. </summary>
+internal enum OIDDAQueueLane
+{
+    /// <summary> States and metrics: another one comes soon. </summary>
+    Droppable,
+
+    /// <summary> Keys and credentials: a client sends them once. </summary>
+    Important,
+
+    /// <summary> Changes of the network itself: they have room of their own. </summary>
+    Control
 }
 
 #endregion

@@ -1,5 +1,6 @@
 ﻿using FlaxEngine;
 using FlaxEngine.Networking;
+using OIDDA.Data;
 using System;
 using System.Collections.Generic;
 
@@ -77,6 +78,9 @@ public class OIDDANetworkSync : Script
     private int _gameThread;
     private bool _duplicate;
     private bool _off;
+
+    // Between OnEnable and OnDisable. The code of the game that this script calls may turn it off.
+    private bool _running;
     private int _lastRejected;
     private OIDDASessionStats _lastStats;
 
@@ -93,6 +97,9 @@ public class OIDDANetworkSync : Script
     // With an authenticator, the clients it recognised. Same life as the keys.
     private static readonly Dictionary<uint, OIDDAServerSession.ClientIdentity> _keptIdentities = new();
 
+    // The credentials travel in clear unless the game says otherwise: said once.
+    private static bool _warnedClear;
+
     // The manager was turned off: once it is on again the players get their profiles back.
     private bool _mustRestore;
 
@@ -106,7 +113,7 @@ public class OIDDANetworkSync : Script
     {
         ForgetKeys();
         _active = null;
-        _warnedOff = false;
+        _warnedOff = _warnedClear = false;
     }
 
     /// <inheritdoc />
@@ -136,7 +143,7 @@ public class OIDDANetworkSync : Script
         _active = this;
         _duplicate = false;
         _gameThread = Environment.CurrentManagedThreadId;
-        _queue.Clear();
+        _queue.Open();
 
         // The editor limits these, but values loaded from a scene are not checked.
         if (!(StateSendInterval >= 0.02f)) StateSendInterval = 0.02f;
@@ -162,6 +169,8 @@ public class OIDDANetworkSync : Script
             _reporter = SendMetric;
             cache.MetricReporter = _reporter;
         }
+
+        _running = true;
     }
 
     /// <inheritdoc />
@@ -191,28 +200,29 @@ public class OIDDANetworkSync : Script
 
         NetworkReplicator.RemoveObject(this);
 
-        // What is waiting is done now: a client sends its key once, and the next level must still find it.
+        // What is waiting is done now: a client sends its key once, and the next level must still find it. Nothing is done after this.
         _queue.Run();
-        _queue.Clear();
+        _queue.Close();
+        _running = false;
         DropSession();
     }
 
     // The session ends but the clients can stay connected: their profiles are saved, and their keys kept for the next session.
     private void DropSession()
     {
-        if (_host != null) _host.Manager.Stopping -= OnManagerStopping;
-        if (_session != null)
-        {
-            _session.FlushProfiles();
-            if (!NetworkManager.IsOffline)
-            {
-                _session.CopyKeys(_keptKeys);
-                _session.CopyIdentities(_keptIdentities);
-            }
-        }
+        // Let go first: saving calls the code of the game, which may come back here.
+        var (session, host) = (_session, _host);
         _session = null;
         _host = null;
         _mustRestore = false;
+
+        if (host != null) host.Manager.Stopping -= OnManagerStopping;
+        if (session == null) return;
+
+        session.FlushProfiles();
+        if (NetworkManager.IsOffline) return;
+        session.CopyKeys(_keptKeys);
+        session.CopyIdentities(_keptIdentities);
     }
 
     // The values of the players are about to be reset, and this script can be turned off after the manager.
@@ -236,8 +246,19 @@ public class OIDDANetworkSync : Script
     // Once per connection, tell the server who we are so that a reconnection can be recognised.
     internal void ClientTick()
     {
-        if (_duplicate || _off) return;
+        if (!_running) return;
         if (_identified || !SendPlayerKey || NetworkManager.State != NetworkConnectionState.Connected) return;
+
+        if (!OIDDATransport.Allows(OIDDANetworkIds.Server))
+        {
+            // Asked again: a protected tunnel can take a moment.
+            if (Time.UnscaledGameTime < _nextIdentify) return;
+            _nextIdentify = Time.UnscaledGameTime + 1f;
+            if (_warnedClear) return;
+            _warnedClear = true;
+            Debug.LogError("[OIDDA Network] OIDDATransport.RequireProtected is on, and OIDDATransport.Security does not say that the connection to the server is protected: this client does not send its key or credential.");
+            return;
+        }
 
         if (OIDDAPlayerCredential.Provider == null)
         {
@@ -278,7 +299,14 @@ public class OIDDANetworkSync : Script
     public bool RevokeProfile(string profileId) => _session != null && _session.RevokeProfile(profileId);
 
     /// <summary> Server side: how far a metric of a client can be trusted (see <see cref="OIDDAServerSession.GetMetricOrigin"/>). </summary>
-    public OIDDAMetricOrigin GetMetricOrigin(uint clientId, string name) => _session?.GetMetricOrigin(clientId, name) ?? OIDDAMetricOrigin.ServerComputed;
+    public OIDDAMetricOrigin GetMetricOrigin(uint clientId, string name) => _session?.GetMetricOrigin(clientId, name) ?? OIDDAMetricOrigin.Untrusted;
+
+    /// <summary> Server side: a metric of a client, only if it can be used as a proof (see <see cref="OIDDAServerSession.TryGetTrustedMetric"/>). </summary>
+    public bool TryGetTrustedMetric(uint clientId, string name, out float value)
+    {
+        value = 0f;
+        return _session != null && _session.TryGetTrustedMetric(clientId, name, out value);
+    }
 
     private bool IsGameThread => _gameThread == 0 || Environment.CurrentManagedThreadId == _gameThread;
 
@@ -289,12 +317,16 @@ public class OIDDANetworkSync : Script
         var mode = NetworkManager.Mode;
         if (!IsGameThread)
         {
-            _queue.Post(() => OnNetworkStateChanged(state, mode), false);
+            _queue.Post(() => OnNetworkStateChanged(state, mode), OIDDAQueueLane.Control);
             return;
         }
 
-        // What was waiting belongs to the run that is ending.
-        if (state != NetworkConnectionState.Connected && state != NetworkConnectionState.Connecting) _queue.Clear();
+        // What was waiting belongs to the run that is ending, but for the changes that came before this one: the server may have stopped in between.
+        if (state != NetworkConnectionState.Connected && state != NetworkConnectionState.Connecting)
+        {
+            _queue.Clear(keepControl: true);
+            _queue.Run();
+        }
         OnNetworkStateChanged(state, mode);
     }
 
@@ -333,7 +365,7 @@ public class OIDDANetworkSync : Script
 
     internal void ServerTick(float deltaTime)
     {
-        if (_duplicate || _off) return;
+        if (!_running) return;
 
         var manager = OIDDAPlugin.Instance?.Manager;
         if (!manager) return;
@@ -342,14 +374,18 @@ public class OIDDANetworkSync : Script
         if (_host == null || _host.Manager != manager)
         {
             DropSession();
+            if (!_running) return;
             _host = new ManagerPlayerHost(manager);
             manager.Stopping += OnManagerStopping;
+            OIDDAPlayerAuth.Shared.Configure(OIDDAPlayerAuth.Limits);
             // Room for everybody: when the connection of the server drops, every player leaves at once.
             _session = new OIDDAServerSession(_host, _gate, ReconnectGraceSeconds, Math.Max(64, manager.MaxPlayers), SaveProfiles, ProfileAutosaveSeconds, MaxMetricViolations, MetricViolationWindowSeconds)
             {
                 Authenticator = OIDDAPlayerAuth.Authenticator,
+                Logins = OIDDAPlayerAuth.Shared,
                 MetricValidator = OIDDAClientMetrics.Validator
             };
+            WarnAboutSettings(manager);
             _session.ExpectKeys(_keptKeys);
             _session.ExpectIdentities(_keptIdentities);
             ForgetKeys();
@@ -370,8 +406,10 @@ public class OIDDANetworkSync : Script
 
         bool defaultPlayerIsReal = NetworkManager.Mode != NetworkManagerMode.Server;
 
+        var session = _session;
         FillConnectedRemoteIds(_remoteIds);
-        _session.Reconcile(_remoteIds, defaultPlayerIsReal, Time.UnscaledGameTime);
+        session.Reconcile(_remoteIds, defaultPlayerIsReal, Time.UnscaledGameTime);
+        if (_session != session) return; // the code of the game turned this script off
 
         ReportProblems(manager);
 
@@ -381,9 +419,26 @@ public class OIDDANetworkSync : Script
             Debug.Log($"[OIDDA Network] Mode={NetworkManager.Mode}, LocalClientId={NetworkManager.LocalClientId}, remote clients=[{string.Join(", ", _session.Players)}]");
         }
 
-        _session.GroupVisibility = GroupVisibility;
-        foreach (var message in _session.BuildMessages(ReplicateStateToAll, defaultPlayerIsReal, StateChannel == OIDDAStateChannel.Unreliable, OnlyOwnGroup))
-            SendState(message.Payload, message.Targets, message.Reliable);
+        session.GroupVisibility = GroupVisibility;
+        var messages = session.BuildMessages(ReplicateStateToAll, defaultPlayerIsReal, StateChannel == OIDDAStateChannel.Unreliable, OnlyOwnGroup);
+        if (_session != session) return;
+        foreach (var message in messages) SendState(message.Payload, message.Targets, message.Reliable);
+    }
+
+    // Settings that work but leave the game open, said when a level starts.
+    private void WarnAboutSettings(OIDDAManager manager)
+    {
+        if (OIDDAPlayerAuth.Authenticator != null && !_warnedClear && OIDDATransport.Security == null)
+        {
+            _warnedClear = true;
+            Debug.LogWarning("[OIDDA Network] Nothing says that the connection is protected (OIDDATransport.Security): the default driver of the engine sends the credentials in clear, and whoever reads the traffic can copy them. Use tickets that are short-lived and good for one use, or a protected transport.");
+        }
+
+        var metrics = manager.Director?.currentConfig?.Metrics;
+        if (_gate == null || metrics == null) return;
+        foreach (var metric in metrics)
+            if (metric != null && metric.Dimension == ExperienceDimension.Performance && _gate.IsAllowed(metric.MetricName) && !_gate.RequiresVerification(metric.MetricName))
+                Debug.LogWarning($"[OIDDA Network] '{metric.MetricName}' measures the performance of the player, and clients may report it without any check: a modified client can choose its own difficulty. Turn on its Require Verification, or compute it on the server.");
     }
 
     // Clients the manager refused are a configuration problem worth a warning (once per change, not every tick).
@@ -400,9 +455,9 @@ public class OIDDANetworkSync : Script
         if (!manager.DebugMode) return;
 
         var stats = _session.Stats;
-        if (stats.Parked != _lastStats.Parked || stats.Resumed != _lastStats.Resumed || stats.Expired != _lastStats.Expired || stats.Evicted != _lastStats.Evicted || stats.Saved != _lastStats.Saved || stats.Restored != _lastStats.Restored || stats.Kicked != _lastStats.Kicked || stats.Authenticated != _lastStats.Authenticated || stats.Refused != _lastStats.Refused || stats.Lapsed != _lastStats.Lapsed || stats.Revoked != _lastStats.Revoked)
+        if (stats.Parked != _lastStats.Parked || stats.Resumed != _lastStats.Resumed || stats.Expired != _lastStats.Expired || stats.Evicted != _lastStats.Evicted || stats.Saved != _lastStats.Saved || stats.Restored != _lastStats.Restored || stats.Kicked != _lastStats.Kicked || stats.Authenticated != _lastStats.Authenticated || stats.Refused != _lastStats.Refused || stats.Lapsed != _lastStats.Lapsed || stats.Revoked != _lastStats.Revoked || stats.Replayed != _lastStats.Replayed || stats.ReportsInvalid != _lastStats.ReportsInvalid || stats.ReportsUnverified != _lastStats.ReportsUnverified || stats.ReportsServerOwned != _lastStats.ReportsServerOwned)
         {
-            Debug.Log($"[OIDDA Network] Reconnection: kept={_session.ParkedCount}, parked={stats.Parked}, resumed={stats.Resumed}, expired={stats.Expired}, evicted={stats.Evicted}; profiles: saved={stats.Saved}, restored={stats.Restored}; kicked={stats.Kicked}; identities: recognised={stats.Authenticated}, refused={stats.Refused}, expired={stats.Lapsed}, withdrawn={stats.Revoked}");
+            Debug.Log($"[OIDDA Network] Reconnection: kept={_session.ParkedCount}, parked={stats.Parked}, resumed={stats.Resumed}, expired={stats.Expired}, evicted={stats.Evicted}; profiles: saved={stats.Saved}, restored={stats.Restored}; kicked={stats.Kicked}; identities: recognised={stats.Authenticated}, refused={stats.Refused} (used again={stats.Replayed}), expired={stats.Lapsed}, withdrawn={stats.Revoked}; refused reports: invalid={stats.ReportsInvalid}, too many={stats.ReportsLimited}, not verified={stats.ReportsUnverified}, server only={stats.ReportsServerOwned}");
             _lastStats = stats;
         }
     }
@@ -503,11 +558,20 @@ public class OIDDANetworkSync : Script
         else PostIdentify(senderId, key);
     }
 
-    private void PostState(byte[] payload, uint senderId) => _queue.Post(() => ApplyState(payload, senderId), true);
+    private void PostState(byte[] payload, uint senderId) => _queue.Post(() => ApplyState(payload, senderId), OIDDAQueueLane.Droppable, senderId, payload?.Length ?? 0);
 
-    private void PostReport(uint senderId, string name, float value) => _queue.Post(() => HandleReport(senderId, name, value), true);
+    private void PostReport(uint senderId, string name, float value)
+    {
+        // A name that is too long is refused anyway, and counted: what waits need not be longer than that.
+        if (name != null && name.Length > OIDDAMetricGate.MaxNameLength) name = name.Substring(0, OIDDAMetricGate.MaxNameLength + 1);
+        _queue.Post(() => HandleReport(senderId, name, value), OIDDAQueueLane.Droppable, senderId);
+    }
 
-    private void PostIdentify(uint senderId, string key) => _queue.Post(() => HandleIdentify(senderId, key), false);
+    private void PostIdentify(uint senderId, string key)
+    {
+        if (key == null || key.Length > OIDDAPlayerCredential.MaxLength) return; // neither a key nor a credential
+        _queue.Post(() => HandleIdentify(senderId, key), OIDDAQueueLane.Important, senderId);
+    }
 
     internal IdentifyResult HandleIdentify(uint senderId, string key)
     {
@@ -525,7 +589,7 @@ public class OIDDANetworkSync : Script
     // No session yet (the level is still loading): the client does not send its key again, so it waits here.
     private IdentifyResult KeepKey(uint senderId, string key)
     {
-        if (_duplicate || _off || senderId == OIDDANetworkIds.Server) return IdentifyResult.Rejected;
+        if (!_running || senderId == OIDDANetworkIds.Server) return IdentifyResult.Rejected;
         if (OIDDAPlayerAuth.Authenticator != null ? !OIDDAPlayerCredential.IsValid(key) : !OIDDAPlayerKey.IsValid(key)) return IdentifyResult.Rejected;
 
         _keptKeys[senderId] = key;
@@ -537,29 +601,37 @@ public class OIDDANetworkSync : Script
     internal bool HandleReport(uint senderId, string name, float value)
         => _session != null && _session.HandleReport(senderId, name, value, Time.UnscaledGameTime);
 
+    // The id is read at once: by the next update the engine may have destroyed the client.
     private void OnClientConnected(NetworkClient client)
     {
-        if (!IsGameThread)
-        {
-            _queue.Post(() => OnClientConnected(client), true);
-            return;
-        }
+        uint id = client.ClientId;
+        if (IsGameThread) OnClientConnected(id);
+        else _queue.Post(() => OnClientConnected(id), OIDDAQueueLane.Droppable);
+    }
 
+    // The players follow the list of the connected clients at each state update (see OIDDAServerSession.Reconcile), so nothing is lost with these two.
+    private void OnClientConnected(uint id)
+    {
         var manager = OIDDAPlugin.Instance?.Manager;
         if (manager && manager.DebugMode)
-            Debug.Log($"[OIDDA Network] Client connected: ClientId={client.ClientId} (LocalClientId={NetworkManager.LocalClientId}, Mode={NetworkManager.Mode})");
+            Debug.Log($"[OIDDA Network] Client connected: ClientId={id} (LocalClientId={NetworkManager.LocalClientId}, Mode={NetworkManager.Mode})");
     }
 
     private void OnClientDisconnected(NetworkClient client)
     {
-        if (!IsGameThread)
-        {
-            _queue.Post(() => OnClientDisconnected(client), true);
-            return;
-        }
+        uint id = client.ClientId;
+        if (IsGameThread) OnClientDisconnected(id);
+        else _queue.Post(() => OnClientDisconnected(id), OIDDAQueueLane.Important);
+    }
+
+    private void OnClientDisconnected(uint id)
+    {
+        // What it sent before there was a session: nobody will ask for it.
+        _keptKeys.Remove(id);
+        _keptIdentities.Remove(id);
 
         var manager = OIDDAPlugin.Instance?.Manager;
         if (manager && manager.DebugMode)
-            Debug.Log($"[OIDDA Network] Client disconnected: ClientId={client.ClientId}");
+            Debug.Log($"[OIDDA Network] Client disconnected: ClientId={id}");
     }
 }

@@ -121,6 +121,7 @@ public sealed class OIDDAStateCache : IOIDDAStateProvider
     public void Clear()
     {
         _current.Clear();
+        _incoming.Clear(); // it has the message before the last one
         _hasSequence = _warnedUnreadable = false;
     }
 

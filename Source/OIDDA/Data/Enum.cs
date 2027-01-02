@@ -449,3 +449,29 @@ public enum DdaScoreSource
 }
 
 #endregion
+
+#region Saved profile
+
+/// <summary> What came of putting a saved profile back into a player. </summary>
+public enum ProfileRestoreResult
+{
+    /// <summary> It was applied. </summary>
+    Restored,
+
+    /// <summary> The block is not a valid profile of this version. Nothing was written. </summary>
+    Invalid,
+
+    /// <summary> There is no player, or its values are not there (the asset was unloaded). Nothing was written. </summary>
+    NoPlayer,
+
+    /// <summary> The profile adds variables, and the store cannot take a variable away if something goes wrong (see <see cref="IRemovableValueStore"/>). Nothing was written. </summary>
+    NotSupported,
+
+    /// <summary> Something failed, and the player is exactly as it was before. </summary>
+    RolledBack,
+
+    /// <summary> Something failed, and the store did not take all of the old values back: the player has some values of the profile. It is an error in the log. </summary>
+    RollbackFailed
+}
+
+#endregion

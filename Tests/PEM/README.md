@@ -71,11 +71,16 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
   `FlaxNetworkStub.cs` stands in for the networking of the engine: nothing is sent, so the RPCs and a real connection are not tested. This goes for all the groups below.
 - Profiles as untrusted data (`ProfileTests.cs`, group Profile): every type there and back, every kind of wrong value, blocks that are cut or damaged at random, and the player left exactly as it was when a profile is refused or a write fails.
 - Who a client is (`AuthTests.cs`, group Auth): impersonation, the same credential twice, expired, withdrawn and renewed credentials, tickets for one use, a service that is slow, down or throws, levels, the client side, and no secrets in the log.
+- Profiles that cannot be written (`RestoreTests.cs`, group Restore): the stores of OIDDA and two of a game, with and without removal, a failure at each write, before and after the value is in, and while the old values are put back.
+- Logins (`LoginTests.cs`, group Login): tickets used again from another connection, level or run, credentials replaced or withdrawn, guessing by connecting again and again, and a transport that is not protected.
+- Limits (`GateTests.cs`, group Gate): every setting of a client metric that makes no sense, extreme numbers, a clock that goes back, and the limits under load.
 - Client metrics (`MetricTests.cs`, group Metric): what a client may report, its limits, the validator, and the origin of a value.
+- Who decides a value (`TrustTests.cs`, group Trust): variables that a rule changes, the four origins, and what is a proof.
 - Group visibility (`VisibilityTests.cs`, group Visibility): what each client is sent in every mode, also after a change of group.
 - Providers that fail (`ProviderTests.cs`, group Provider): what is used instead, the pauses, the log, and no good profile lost.
 - Damaged messages (`FuzzTests.cs`, group Fuzz): the codec and the cache of a client with malformed, damaged and out of order messages.
 - Threads (`ThreadTests.cs`, group Thread): calls from other threads, and players removed while they are updated.
+- The queue (`QueueTests.cs`, group Queue): full, closed, used by what it runs, filled by 8 threads, and the script turned off by the code of the game that it calls.
 - Many players (`StressTests.cs`, group Stress): a simulated server with many clients, groups, disconnections, lost and late messages. The clients are simulated in the same process and nothing crosses a network, so the times are those of OIDDA
   alone, with the stand-in of the engine.
 
@@ -114,6 +119,6 @@ The traces were written from master 92849e1 with this program built without PEM:
 
 ## Not covered (needs Flax)
 
-A real connection: the RPCs, the thread they are called on, delays, two machines. Compiling with the real engine, the new fields in the editor (Experience group of the config, Dimension and
+A real connection: the RPCs, the thread they are called on, delays (for these see [`Tests/Flax`](../Flax/README.md)), two machines. The new fields in the editor (Experience group of the config, Dimension and
 CountInOverallScore on metrics, `UseFuzzyLogic` in the DDA group, `FuzzyMargin` on the clauses, shown for a variable only when its value is a Float or an Int) and their saving, loading older configs, and a real game session.
 The stub repeats the steps of the engine for matrices and rotations: how a partial change of a `Matrix`, a `Quaternion` or a `Transform` looks has to be checked there too.

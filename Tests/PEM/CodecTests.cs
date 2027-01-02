@@ -97,6 +97,35 @@ static partial class PemTests
             }
             finally { ORS.StateProvider = null; }
         }
+
+        // ---- The limits hold for a codec of the game too.
+        try
+        {
+            var players = Players((1, 0, Snap(null))); frame = new OIDDAStateFrame(); bool Refused(byte[] d) => !OIDDANetworkCodec.TryDecode(d, frame) && frame.Players.Count + frame.Groups.Count + frame.PlayerGroups.Count == 0;
+            var c = new GameCodec(); OIDDANetworkCodec.Current = c; int at = 0; bool all = true;
+            foreach (float bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+                for (at = 0; at < 8; at++) { c.Decoder = f => { f.Players[1] = Snap(null); f.Groups[0] = Spoiled(at, bad); return true; }; all &= Refused(new byte[1]); c.Decoder = f => { f.Players[1] = Spoiled(at, bad); return true; }; all &= Refused(new byte[1]); }
+            c.Decoder = f => { f.Players[1] = Snap(null); return true; }; Check("CODEC 13 a codec of the game that gives a number that is not finite, in any field: refused whole", all && OIDDANetworkCodec.TryDecode(new byte[1], frame) && frame.Players.Count == 1);
+            int asked = c.Asked; Check("CODEC 14 more than MaxPayloadBytes: it is not even asked", Refused(new byte[OIDDANetworkCodec.MaxPayloadBytes + 1]) && c.Asked == asked && OIDDANetworkCodec.TryDecode(new byte[OIDDANetworkCodec.MaxPayloadBytes], frame));
+            c.Decoder = f => { f.Players[1] = Snap(null); throw new InvalidOperationException(); }; bool thrown = Refused(new byte[1]); c.Decoder = f => { f.Players[1] = Snap(null); return false; }; Check("CODEC 15 one that fails half way leaves nothing", thrown && Refused(new byte[1]));
+            c.Length = OIDDANetworkCodec.MaxPayloadBytes + 1; bool threw = false; try { OIDDANetworkCodec.Encode(players, Groups()); } catch (InvalidOperationException) { threw = true; } Check("CODEC 16 what it writes has the same limit", threw);
+            using (var s = new Server(false, 1)) { OIDDANetworkCodec.Current = c; int before = s.Sent; Debug.Lines.Clear(); threw = false; try { s.Run(3f); } catch { threw = true; } Check("CODEC 17 ... on a server: nothing is sent, the game goes on, and it is in the log", !threw && s.Sent == before && Debug.Lines.Count(l => l.StartsWith("E ")) is 1 or 2 && s.Manager.HasPlayer(1), $"{threw} {s.Sent} {Debug.Lines.Count}"); }
+        }
+        finally { OIDDANetworkCodec.Current = null; }
+    }
+
+    // A state with one wrong number: in the field with this number, or in a risk.
+    static OIDDAStateSnapshot Spoiled(int at, float bad)
+    {
+        object s = new OIDDAStateSnapshot(); if (at == 7) { var x = new OIDDAStateSnapshot { ShortfallRisks = new[] { new ResourceRisk("a", 0.5f), new ResourceRisk("b", bad) } }; return x; }
+        typeof(OIDDAStateSnapshot).GetField(new[] { "Intensity", "Stress", "Fatigue", "Score", "DifficultyMultiplier", "Frustration", "ChallengeGap" }[at]).SetValue(s, bad); return (OIDDAStateSnapshot)s;
+    }
+
+    sealed class GameCodec : IOIDDANetworkCodec
+    {
+        public Func<OIDDAStateFrame, bool> Decoder; public int Asked, Length = 1;
+        public byte[] Encode(IReadOnlyList<(uint Id, uint GroupId, OIDDAStateSnapshot State)> players, IReadOnlyList<KeyValuePair<uint, OIDDAStateSnapshot>> groups, ushort sequence) => new byte[Length];
+        public bool TryDecode(byte[] data, OIDDAStateFrame frame) { Asked++; return Decoder(frame); }
     }
 }
 #endif

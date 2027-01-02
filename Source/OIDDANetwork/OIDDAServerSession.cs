@@ -39,6 +39,9 @@ public interface IOIDDAPlayerHost
         return false;
     }
 
+    /// <summary> True for a variable that only the server may write, whatever the list of the allowed metrics says: one that the rules change, for example. </summary>
+    bool IsServerOwned(uint playerId, string name) => false;
+
     /// <summary> Gives a player its starting state again, in the group it is in. False if it could not be put back in play. </summary>
     bool ResetPlayer(uint playerId)
     {
@@ -100,6 +103,21 @@ public struct OIDDASessionStats
 
     /// <summary> Identities that were withdrawn while in use. </summary>
     public int Revoked;
+
+    /// <summary> Credentials refused because they had been used up, replaced or withdrawn. Also counted in <see cref="Refused"/>. </summary>
+    public int Replayed;
+
+    /// <summary> Metric reports that are not valid, or that the validator refused. They count against the client. </summary>
+    public int ReportsInvalid;
+
+    /// <summary> Metric reports beyond the limits of frequency. </summary>
+    public int ReportsLimited;
+
+    /// <summary> Metric reports dropped because nothing proved them: the metric must be verified, or the validator failed. </summary>
+    public int ReportsUnverified;
+
+    /// <summary> Metric reports dropped because the server decides that variable. </summary>
+    public int ReportsServerOwned;
 }
 
 /// <summary>
@@ -574,7 +592,7 @@ public sealed partial class OIDDAServerSession
         {
             if (!OIDDAPlayerCredential.IsValid(key)) return IdentifyResult.Rejected;
         }
-        else if ((_graceSeconds <= 0f && !_saveProfiles) || !OIDDAPlayerKey.IsValid(key)) return IdentifyResult.Rejected;
+        else if ((_graceSeconds <= 0f && !_saveProfiles) || !OIDDAPlayerKey.IsValid(key) || !OIDDATransport.Allows(senderId)) return IdentifyResult.Rejected;
 
         if (senderId == OIDDANetworkIds.Server || _kicked.Contains(senderId)) return IdentifyResult.Rejected;
 
@@ -828,6 +846,7 @@ public sealed partial class OIDDAServerSession
     // An invalid report: warn once per client, and count it. Past the limit within the window the client is removed.
     void NoteInvalidReport(uint senderId, string name, float now)
     {
+        _stats.ReportsInvalid++;
         if (_warnedInvalid.Add(senderId))
         {
             Debug.LogWarning($"OIDDA: client {senderId} sent a metric report that was rejected ('{ShortName(name)}'): the name must be on the allowed list and the value a finite number that the game can believe." +
@@ -850,7 +869,7 @@ public sealed partial class OIDDAServerSession
         _violations[senderId] = violations;
     }
 
-    // Takes a client out of OIDDA. The engine has no way to disconnect a single client, so it stays connected to the network: it gets
+    // Takes a client out of OIDDA. The engine can cut it off (NetworkPeer.Disconnect) but then keeps it in the list of the server, so it stays connected to the network: it gets
     // no state, its reports are ignored, and it is not registered again. Its state is not kept for a return and its profile is not saved.
     void Kick(uint id)
     {

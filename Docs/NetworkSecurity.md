@@ -15,6 +15,7 @@ that, set an [authenticator](#authentication), keep the metrics that decide the 
 | The server process, its `OIDDAManager` and its game code | Yes | It is the authority: the analysis, the rules and the Directors run only there. |
 | The code of the game that OIDDA calls (authenticator, providers, validator, authorizer, codec) | Yes for its answers, not for working | An exception never reaches the game loop (see [When a provider fails](#when-a-provider-fails)). |
 | The client id of a message | Yes, as far as the engine is | It comes from the network layer, never from the message. It says which connection sent it, not which person. |
+| The connection itself (ENet) | No | It is not encrypted and proves nothing about who is at the other end (see [The transport](#the-transport)). |
 | A player key or a credential | No | It is checked for length and characters, then compared (key) or handed to the authenticator (credential). |
 | A metric reported by a client | No | See [Client metrics](#client-metrics). |
 | A saved profile | No | It is read and checked as a whole before anything is applied, even though only the server writes it. |
@@ -40,6 +41,15 @@ ticket); the authenticator answers with a **profile id**. The two are kept apart
 * the **credential** is the proof. It is a secret, it can expire, be renewed and be withdrawn;
 * the **profile id** is the name: what the kept state and the saved profile belong to. It stays the same when the credential changes, and knowing it gives nothing.
 
+Four things are easily taken for one another, and only the first three are OIDDA's business:
+
+| What | Lives | What it says |
+|---|---|---|
+| Profile id (persistent identity) | As long as the account | Which player it is. Given by the authenticator, never by the client. |
+| Client id (connection) | One connection. The engine gives a new one at each, and starts again when the server does | Which connection a message came from. Never a name: nothing is saved under it. |
+| Credential (temporary) | Until it is used, expires, is replaced or is withdrawn | That this connection may be that player. |
+| Authentication and encryption of the transport | | That nobody reads or changes the traffic. **OIDDA does not do it**, and a good credential does not replace it. |
+
 OIDDA has no cryptography of its own for this: whether a credential is good is decided by the service of the game.
 
 ```csharp
@@ -58,6 +68,7 @@ it is asked again, at the next state update. It can be asked about the same cred
 | Answer | What OIDDA does |
 |---|---|
 | `Accept(profileId, validForSeconds)` | The client is that player: it gets back its kept state, or its saved profile. After `validForSeconds` the credential is checked again; without it, never. |
+| `AcceptOnce(profileId, validForSeconds)` | The same, for a **ticket good for one use**: no other connection can use it again, and the service is not asked about it twice. After `validForSeconds` (none by default) the identity ends, until the client sends a new ticket. |
 | `Pending` | Asks again at the next state update. |
 | `Rejected` | The client is not recognised. |
 | `Expired`, `Revoked` | The same for a new client. For one already recognised see below. |
@@ -69,7 +80,7 @@ An answer that was never filled in (`default`) is a refusal. An accepted profile
 play at all, refuse it before it connects (see [Refusing a connection](#refusing-a-connection)) or act on `OIDDANetworkSync.GetAuthStatus(clientId)`.
 
 ```csharp
-OIDDAAuthStatus status = sync.GetAuthStatus(clientId);     // None, Pending, Accepted, Rejected, Expired, Revoked, Unavailable, InUse
+OIDDAAuthStatus status = sync.GetAuthStatus(clientId);     // None, Pending, Accepted, Rejected, Expired, Revoked, Unavailable, InUse, Replayed, Throttled, NotProtected
 if (sync.TryGetProfileId(clientId, out var profileId)) { /* recognised */ }
 sync.RevokeProfile(profileId);                             // now, without waiting for the next check
 ```
@@ -81,11 +92,11 @@ sync.RevokeProfile(profileId);                             // now, without waiti
 * **Expired.** The player is saved (with `SaveProfiles`) and **goes on playing from where it is, without an identity**: from then on it is not saved, and not kept if it leaves.
   When it sends a new credential of the same player it goes on from there. With the credential of *another* player it starts over, so that one does not inherit the state.
 * **Withdrawn** (`Revoked`, `Rejected`, or a different profile id, for a credential that was good). The identity is taken away, what the player did since the last save is not saved,
-  and the player starts over without an identity, in the group it was in. `RevokeProfile` does the same at once, and also drops the state kept for a return. It does
-  not touch the saved profile, and does not stop a later login: the authenticator must refuse it.
+  and the player starts over without an identity, in the group it was in. `RevokeProfile` does the same at once, also drops the state kept for a return, and the credentials accepted for that
+  profile are not good any more. It does not touch the saved profile, and does not stop a login with a **new** credential: the authenticator must refuse that.
 * **The service does not answer.** Who is already recognised stays so for 60 seconds, then is treated as expired: a short fault does not throw everybody out, and a long one does not keep a withdrawn player in.
 * **Renewed (rotation).** Call `OIDDANetworkSync.ResendCredential()` on the client when it has a new credential, before the old one expires. If the profile is the
-  same the new credential takes the place of the old one, which can then be withdrawn. A connected client cannot become another player: to change account it connects again.
+  same the new credential takes the place of the old one, **which is not good any more from that moment**, even if the service would still take it. A connected client cannot become another player: to change account it connects again.
 
 ### One player, one connection
 
@@ -93,13 +104,49 @@ A profile can be in use by one client at a time. A second client with a good cre
 when the first one leaves, the second takes its place without sending anything again. This is also what happens when somebody reconnects before the server has noticed
 that the old connection was lost.
 
-While it waits the accepted answer is kept, and it is asked again only if `validForSeconds` passes meanwhile. An identity is also carried to the next level without asking. So
-**a ticket good for one use works**: accept it without a time. With a time, the check that follows would find the ticket already used, and the player would lose its identity.
+While it waits the accepted answer is kept, and it is asked again only if `validForSeconds` passes meanwhile. An identity is also carried to the next level without asking, so a ticket good for one use works there too.
+
+A connection that is lost without a goodbye is noticed late: with the default driver the server took about 30 seconds in our test. Until then the returning player waits as `InUse`, and then gets in by itself. It also happens to one who leaves properly, when the packet that says goodbye is lost.
+
+### A credential used again
+
+These credentials are refused with the status `Replayed`, without asking the authenticator, whichever client sends them:
+
+* a ticket accepted with `AcceptOnce`, from any connection but the one that used it (which may send it again, and nothing happens);
+* one that was replaced by a renewal;
+* one that expired or was withdrawn while it was in use, or whose profile was given to `RevokeProfile`.
+
+The log says it, at most once a minute, without the credential. An identity that ended only because **the service did not answer** does not spoil its credential.
+
+What is remembered is a keyed hash (HMAC-SHA256 of the .NET library, with a random key made at each start of the process), never the credential, for the last 8192. It lasts as long as the **process**: also through a change of
+level and a stop of the network, **not through a restart of the program, and not on another server**. So the service must mark a ticket as used too: OIDDA is the second line, not the first.
+
+A credential accepted with `Accept` (a session token) may be used again on purpose, to reconnect. Whoever copies it can do the same until it is renewed, expires or is withdrawn.
 
 ### Attempts
 
-Each connection has 5 attempts with a different credential, then one more every 10 seconds; the others are refused without calling the authenticator. Sending the same credential again costs
-nothing and asks nothing. A new connection starts again with 5, so a limit on logins per account or address is still up to the service.
+Every new credential that a client sends costs an attempt, at four levels. A good one gives its attempt back (but for the connection), so a full server does not lock itself out.
+
+| `OIDDAPlayerAuth.Limits` | At once | Then per minute | Needs |
+|---|---|---|---|
+| `ConnectionBurst`, `ConnectionPerMinute` | 5 | 6 | |
+| `AddressBurst`, `AddressPerMinute` | 20 | 20 | `OIDDAPlayerAuth.AddressOf` |
+| `AccountBurst`, `AccountPerMinute` | 10 | 10 | `OIDDAPlayerAuth.AccountOf` |
+| `ServerBurst`, `ServerPerMinute` | 600 | 3000 | |
+
+Over the limit of its connection a credential is refused. Over the others it **waits** with the status `Throttled` and is tried again at each state update: a real player in the middle of an attack is late, not thrown out. Sending the same credential again costs nothing and asks nothing.
+
+**The client id is not enough against guessing**: whoever connects again has a new one. The engine does not give the address of a client to the game, so OIDDA cannot know it alone:
+
+```csharp
+OIDDAPlayerAuth.AddressOf = clientId => myGame.AddressOf(clientId);          // from your transport, relay or matchmaking. null: not known
+OIDDAPlayerAuth.AccountOf = credential => MyTickets.ClaimedAccount(credential); // the account the credential *says* it is for. Never an identity: it only counts attempts
+```
+
+Clients whose address is not known, or for which this throws, share one limit when `AddressOf` is set. Without the two, only the connection and the whole server are limited: then the limit by address and account must be in the service. A limit that
+is not a number above 0 is an error in the log, and its default is used, never "no limit". Addresses and accounts are never logged.
+
+The limits are read when a level starts, and like the spent credentials they live in the process.
 
 ### Example: a service asked over HTTP
 
@@ -159,7 +206,7 @@ public sealed class MyAccounts : IOIDDAPlayerAuthenticator
 
             var parts = (await response.Content.ReadAsStringAsync().ConfigureAwait(false)).Split(' ');
             float left = float.Parse(parts[1], CultureInfo.InvariantCulture);
-            return OIDDAAuthResult.Accept(parts[0], MathF.Min(left, 30f));             // asked again every 30 s: a withdrawn token is noticed
+            return OIDDAAuthResult.Accept(parts[0], MathF.Min(left, 30f));             // asked again every 30 s: a withdrawn token is noticed. For a ticket: AcceptOnce(parts[0])
         }
         catch (Exception)
         {
@@ -206,19 +253,25 @@ Off by default (`AllowClientMetrics`): then a client cannot send any. When on, a
 2. `MaxReportsPerSecond` (10), for all the metrics of a client together. Every report counts, good or not.
 3. The name is in `AllowedClientMetrics`, at most 64 characters long, and not in `ServerOnlyMetrics`, which wins over the list.
 4. The value is a finite number.
-5. `MaxPerSecond` of that metric, if it is not 0.
-6. The value is brought inside `Min` and `Max`. A metric with a limit that is not a number cannot be reported, and the log says so.
-7. The [validator](#checking-a-report), if there is one.
-8. The variable takes its own type: an `int` is rounded, a `bool` is true from 0.5. A variable that is neither these nor a `float` cannot be reported.
+5. `MaxPerSecond` of that metric.
+6. The value is brought inside `Min` and `Max`.
+7. The server does not decide that variable itself: one that a rule (or an exception of a rule) of the player or of its group changes, or a `Group.` variable, cannot be reported even if it is on the list. The log says it once: the list is wrong, not the client.
+8. The [validator](#checking-a-report), if there is one.
+9. The variable takes its own type: an `int` is rounded, a `bool` is true from 0.5. A variable that is neither these nor a `float` cannot be reported.
+
+Nothing is written before all of them have passed. The limits do not depend on what a report says: a flood of reports that are not valid is stopped like one of good ones.
 
 Reports that fail 3 or 4, or that the validator refuses, are **invalid**: more than `MaxMetricViolations` (10) within `MetricViolationWindowSeconds` (60) remove the client from OIDDA. Too many reports are
 only dropped.
 
 | Option of an `AllowedClientMetric` | Default | Meaning |
 |---|---|---|
-| `Min`, `Max` | 0, 1 | The range the value is brought into. |
-| `MaxPerSecond` | 0 | Reports per second of this metric from each client. 0: only the common limit. |
+| `Min`, `Max` | 0, 1 | The range the value is brought into. Both finite, `Min` not above `Max`. |
+| `MaxPerSecond` | 100 | Reports per second of this metric from each client, and how many at once. Finite and above 0. The common limit holds too. |
 | `RequireVerification` | off | Used only if the validator says `Verified`. Without a validator the metric is then never taken from a client. |
+
+**A metric that is not set up well is closed.** With a `Min`, `Max` or `MaxPerSecond` outside the rules of the table (NaN, infinite, `Min` above `Max`, 0 or negative), or a name that is too long, nobody can report it. It is an error in the log when the level
+starts, and its name is in `OIDDAMetricGate.Misconfigured`. Nothing is put right silently, and no value means "no limit": ask for a high number instead. Above 10000 per second a limit counts as 10000.
 
 **An allowed metric can be faked within its range.** The checks limit the damage, they do not make it true. Put what decides the game (kills, damage, score, time) in
 `ServerOnlyMetrics` and compute it on the server.
@@ -256,10 +309,16 @@ The report has the value that would be used (`Value`), the one that was sent (`S
 
 | Origin | Meaning |
 |---|---|
-| `ServerComputed` | Clients may not report this metric: only the server writes it. |
-| `ServerVerified` | The variable still holds a report that the validator verified. |
+| `ServerAuthoritative` | Clients may not report this metric: only the server writes it. |
+| `Verified` | The variable still holds a report that the validator verified. |
 | `ClientReported` | A metric clients may report, and nothing proves its value. Also after something else has changed the variable, and when it came back with a profile. |
-| `Untrusted` | A report that did not pass the checks. Never used. Given only by `OIDDAServerSession.HandleReport`. |
+| `Untrusted` | A report that did not pass the checks (never used), or a client that has no player. |
+
+For a ranking, a reward or the skill of a player, use `TryGetTrustedMetric(clientId, name, out value)`: it gives the number only if it is `ServerAuthoritative` or `Verified`.
+
+OIDDA itself does not make this difference: a `ClientReported` value goes into the analysis like any other, so **a client can move its own difficulty with it**. The log warns when a metric with the dimension Performance can be reported without `RequireVerification`.
+
+The refused reports are counted in `OIDDAServerSession.Stats` (`ReportsInvalid`, `ReportsLimited`, `ReportsUnverified`, `ReportsServerOwned`), and with `DebugMode` in the log.
 
 ## Group visibility
 
@@ -281,6 +340,8 @@ OIDDAGroupAccess.Authorizer = (clientId, groupId) => myGame.IsReferee(clientId) 
 * The authorizer is asked for every client and group at every state update, so a change takes effect with the next message, and it must answer at once.
 * In doubt the answer is no: with no authorizer set nobody sees any group (the log warns once), and after an exception that client sees none for 5 seconds.
 
+A player that changes group, leaves or comes back is looked up again at every state update: nothing of what it could see before is kept, on the server or in the client, which replaces its whole picture with each message.
+
 Clients that see the same groups share one message, so the modes cost little with `ReplicateStateToAll`. Sequence numbers and codecs work as before.
 
 ## Reconnection
@@ -297,9 +358,22 @@ keeps as many as `MaxPlayers` of the manager, and never fewer than 64; beyond th
 With `SaveProfiles` the server keeps the profile of every recognised player. A client never sends one.
 
 **Nothing is applied unless all of it is good.** The block is read and checked whole (version, date, sizes, names, types, every number); then it is decided what fits the player, and textures are loaded; only then is anything written.
-If a write fails, those before it are put back. Refused: numbers that are not finite, a name that is empty, too long or there twice, text that is not valid, unknown types, a sphere with a negative radius, a box whose
+If a write fails, everything is put back as it was, in reverse: the values that were there (null ones too), and the variables the profile added are taken away. Then the values are compared with those of before. The Director and the age go back too. Refused: numbers that are not finite, a name that is empty, too long or there twice, text that is not valid, unknown types, a sphere with a negative radius, a box whose
 minimum is above its maximum, a rotation that is almost zero, and a block that is cut, too long, or over the limits (256 values, names of 64 characters, strings of 4096, 64 KB). A rotation that is not normalized is normalized; one that is all zeros becomes no
 rotation. Values like these are also left out when a profile is saved, so one bad variable does not spoil the others.
+
+`OIDDAProfile.TryRestore(context, data, out ProfileRestoreResult result)` tells what happened:
+
+| Result | The player | Log |
+|---|---|---|
+| `Restored` | Has the profile. | |
+| `Invalid`, `NoPlayer` | Was not touched. | |
+| `NotSupported` | Was not touched: the profile adds variables, and the store of the player could not take them away again. | Error |
+| `RolledBack` | Is as it was: something failed, before or during the writes. | Error |
+| `RollbackFailed` | **Has some values of the profile**: the store failed also while they were put back. Do not save it. The server does not, and tries the load again. | Error |
+
+A store takes a variable away through `IRemovableValueStore.Remove`. It is apart from `IValueStore`, so a store written before it goes on working, and takes every profile that adds nothing. Writing null is **not** removing. Both stores of OIDDA have it.
+The store over the `GameplayGlobals` of the engine (only the first local player) cannot *add* one: the engine ignores a name that is not in the asset, so a variable the game no longer has is left out of a restore.
 
 ### Your own provider
 
@@ -349,8 +423,10 @@ paused for everybody, because then one client could turn them off for all.
 
 Everything in OIDDA belongs to the **game thread**: players, groups, sessions, profiles. There are no locks on that state.
 
-* **Network.** An RPC or a network event that arrives on another thread is put in a queue and handled at the next update of `OIDDANetworkSync`, in order. The queue holds 1024; states and metric reports
-  are dropped from 512 on, so that there is room for the rest. On the game thread, the normal case, nothing is queued.
+* **Network.** An RPC or a network event that arrives on another thread is put in a queue and handled at the next update of `OIDDANetworkSync`, in order, each once. On the game thread, the normal case, nothing is queued: in our test in the engine every one of them came there.
+* **When the queue is full** the new one is refused and what was waiting stays. It holds 1024. States and metric reports have half of it, at most 64 for each client and 4 MB in all, and are dropped with a warning. A key or a credential takes the place of the one of the same
+  client that is still waiting, so one client cannot fill it. The changes of the network have 64 places of their own. If one of these two is lost it is an **error** in the log, with the number.
+* **When a script is turned off**, or a network run ends, what belongs to it is dropped and nothing more is done: not on a player of the next run, nor after the plugin is gone. The code of the game may turn the script off from inside a callback.
 * **The code of the game.** Authenticator, providers, validator, authorizer and codec are called on the game thread, so they must not wait for a disk or a network. Work on a thread of your own and hand over the result, as in the example above.
 * **Calls from the game.** Call OIDDA (`ORS`, `OIDDAManager`, `OIDDANetworkSync`) only from the game thread. The queue covers what comes from the network, not these.
 
@@ -358,17 +434,46 @@ Everything in OIDDA belongs to the **game thread**: players, groups, sessions, p
 
 These are up to the game:
 
-* **Encrypt the connection.** The default driver (ENet) sends everything in clear: who can read the traffic can copy a credential or a key. Use a **ticket that is short-lived and good for one use** (a copy
-  is then worth nothing), an encrypted transport, or both. Never send a password or a long-lived token as the credential.
+* **Encrypt the connection.** See [The transport](#the-transport).
 * **Refuse or drop a connection.** See below. A client removed for invalid reports stays connected to the network, and **if it connects again it starts clean**: to keep it out, remember its account and refuse it in the authenticator or when it connects.
-* **Limit connections and logins** by address or account.
+* **Know the address of a client**, or limit the connections. `MaxClients`, `MaxMessagesPerUpdate` and `MaxMessagesPerUpdatePerClient` of the Network Settings of the engine limit what reaches OIDDA; a flood of packets is for the firewall or the host.
+* **Remember used tickets after a restart**, or across servers: that is for the service that gives them out.
 * **Protect the server.** In a listen server the host is a player who can change everything: use a dedicated server for a competitive game.
 * **Detect a modified client.** It can read everything it is sent, and report anything within the range of an allowed metric.
 
 Known limits:
 
 * At most **256 players in one message**. With more, and `ReplicateStateToAll`, each client gets its own state and only a part of the others (the log warns once): use `OnlyOwnGroup`, or leave `ReplicateStateToAll` off.
-* The installed engine has only headers, so that the RPCs are always called on the game thread **could not be proved** from it. That is why the queue is there.
+* The engine does not promise that the RPCs are always called on the game thread. In our test they were; the queue is there in case they are not.
+* **The engine throws away what a client sends over `MaxMessagesPerUpdatePerClient` (64) in one update of the server, also on a reliable channel**, and writes a warning for each message. In our test (Development build) a client that sent 300 at once held the server for more than a
+  second, and the messages it sent meanwhile were lost too. OIDDA sends a key or a credential only once, so a client that talks a lot can lose its own: keep the messages of your game well under the limit even when the server is late, and call `ResendCredential()` again if the login does not go through.
+* `SaveProfiles` with the encrypted files writes on the game thread (see [The encrypted file](#the-encrypted-file)).
+* The metrics a client may report feed the analysis also when nobody verified them.
+
+### The transport
+
+**The default driver of the engine (ENet) does not encrypt, does not prove who the server is, and does not protect a message from being changed.** We put a program between a client and a server of the same PC: it read the tickets in the datagrams, as plain text.
+Flax 1.13 has no setting for encryption. A modified or listening router, a shared Wi-Fi or a false server can therefore:
+
+* **read** a key, a credential, a metric and the state;
+* **use a ticket first**, if it stops the original from arriving. A ticket for one use makes a copy worthless *after* the player has used it, not before;
+* **take over the connection** once the login is done, without any credential.
+
+OIDDA does not hide this and has no encryption of its own. What can be done:
+
+1. The network driver of the engine can be replaced (`NetworkDriver` in the Network Settings, a class that implements `INetworkDriver`): one over DTLS, QUIC, or the relay of a platform (Steam, Epic) that encrypts and authenticates. Or carry ENet through a tunnel.
+2. Tell OIDDA about it, and make it refuse anything else:
+
+```csharp
+// On both sides, before the network starts.
+OIDDATransport.Security = new MyTransportSecurity();    // IOIDDATransportSecurity.IsProtected(clientId): ask the driver. On a client, the id is that of the server (0)
+OIDDATransport.RequireProtected = true;
+```
+
+With `RequireProtected` the client does not send its key or credential on a connection that is not protected (an error in the log), and the server refuses one that arrives on it (`NotProtected`). If `Security` is missing or throws, the answer is no.
+**This only asks and obeys: it does not protect anything by itself**, and it is worth what the answer of the game is worth. It is off by default, because the default driver could never pass. With an authenticator and no `Security` the log warns once.
+
+**Without a protected transport:** tickets for one use, that live a few seconds to a minute, asked over HTTPS from the service just before connecting, and bound by the service to this server. Never send a password or a token that lasts.
 
 ### Refusing a connection
 
@@ -382,7 +487,10 @@ NetworkManager.ClientConnecting += (ref NetworkClientConnectionData data) =>
 };
 ```
 
-The answer is needed at once, so check there only what the server can check alone (the build, a list of tickets the matchmaking sent beforehand). This has not been tried with OIDDA in the engine.
+The answer is needed at once, so check there only what the server can check alone (the build, a list of tickets the matchmaking sent beforehand). Tried in the engine: the client that is refused goes offline and never becomes a player.
+
+**Sending away a client that is already in** has no clean way in Flax 1.13. `NetworkManager.Peer.Disconnect(client.Connection)` cuts it off, and the client knows at once, but the server keeps it in `NetworkManager.Clients`, as connected, until the network stops: its place stays taken, and its profile in use. If
+you do it, call `RevokeProfile` too; the player then needs a new ticket. That is why OIDDA does not do it when it removes a client.
 
 ## Recommended configuration for a competitive game
 
@@ -390,8 +498,11 @@ The answer is needed at once, so check there only what the server can check alon
 |---|---|---|
 | Server | Dedicated | The host of a listen server is a player. |
 | `OIDDAPlayerAuth.Authenticator` | Set | The player key is not authentication. |
-| The credential | A ticket good for one use, or a token of a few minutes | It travels in clear. |
+| The transport | Encrypted, with `OIDDATransport.Security` and `RequireProtected` on | The default driver sends everything in clear. |
+| The credential | A ticket good for one use (`AcceptOnce`), or a token of a few minutes | On the default driver it can be copied. |
 | `validForSeconds` | About 30 with a token; none with a ticket for one use | How soon a withdrawn token is noticed. For a ticket use `RevokeProfile`. |
+| `OIDDAPlayerAuth.AddressOf`, `AccountOf` | Set, if the game can know them | Otherwise guessing is limited only for each connection and for the whole server. |
+| `MaxPerSecond` of each metric | What the game really sends, a little more | The default, 100, is only a ceiling. |
 | `GroupVisibility` | `OwnGroup`, or `AuthorizedGroups` with spectators | The default shows the state of the other teams. |
 | `ReplicateStateToAll` | Off, or with `OnlyOwnGroup` on | No client needs the state of its opponents. |
 | `AllowClientMetrics` | Off if you can | A client can make up what it reports. |
@@ -416,6 +527,25 @@ OIDDAPlayerCredential.Provider = () => session.Ticket;
 
 The settings of `OIDDANetworkSync` are in the scene: `GroupVisibility`, `AllowClientMetrics`, `AllowedClientMetrics`, `ServerOnlyMetrics`, `SaveProfiles`.
 
+### What the game must do
+
+Who can read and change the traffic; who may connect; whether a credential is good, and that a ticket is used once across all servers; who is banned; the address of a client; what decides the game, computed on the server; the keys and the database. OIDDA trusts the answers it gets on these.
+
+### Before going live
+
+- [ ] The server is dedicated, and its computer and settings are out of the players' reach.
+- [ ] `OIDDAPlayerAuth.Authenticator` is set, answers `Pending` without waiting, and answers `Unavailable` (not `Rejected`) when the service is down.
+- [ ] The tickets are for one use, live less than a minute, are marked as used by the service, and are asked over HTTPS.
+- [ ] The transport is encrypted and `RequireProtected` is on; or the risk of [The transport](#the-transport) has been accepted in writing.
+- [ ] `AddressOf` and `AccountOf` are set, or the service limits the logins by address and account.
+- [ ] `ClientConnecting` refuses other builds; `MaxClients` and the limits of messages in the Network Settings fit the game.
+- [ ] `GroupVisibility` is not `AllGroups`, and the message of one client, decoded, has nothing of the other teams.
+- [ ] No metric that decides the game is in `AllowedClientMetrics`; the others have a real range and a real `MaxPerSecond`; rewards and rankings use `TryGetTrustedMetric`.
+- [ ] `EncryptionKey` is your own and has a copy in a safe place; `OIDDAProfileStore.Provider` throws when it cannot tell, and does not wait on the game thread.
+- [ ] The log of a start of the server has no error and no warning of `[OIDDA Network]` that you cannot explain, and someone reads the errors afterwards.
+- [ ] `DebugMode` is off.
+- [ ] Tried with the real number of players, on two networks, with lost packets, a server that stops, and the login service turned off.
+
 ## What changed
 
 With nothing new configured a game works as before: same RPCs, same message format, same profile format (version 1), same defaults. These behaviours are different:
@@ -427,7 +557,14 @@ With nothing new configured a game works as before: same RPCs, same message form
 | A load that failed counted as "no profile", and the next save replaced the good one. | Nothing is saved until the provider answers. **A provider must throw when it cannot tell**, and return `false` only when there is no profile. |
 | A profile file written with another key was replaced. | It is kept as `.unreadable`. |
 | A metric from a client turned an `int` or a `bool` variable into a `float`, and could replace a vector or a string. | The variable keeps its type; a variable that is not a number cannot be reported. |
-| A metric with `NaN` in its range had no limit. | It cannot be reported. |
+| A metric with `NaN` or an infinite number in its range had no limit, and one with `Min` above `Max` was put right. | It cannot be reported, and it is an error in the log. |
+| A rate that was infinite, negative or very high turned a limit off. | It closes the metric, or counts as 10000 per second. |
+| A client could report a variable that a rule changes, if it was on the list. | It is refused. |
+| After a profile that could not be applied, a store that was not of OIDDA kept the variables it had added, with no value. | See `IRemovableValueStore` above. |
+| A credential that was replaced, withdrawn or expired, or a ticket used by another client, was good again if the service said so. | It is refused (`Replayed`). |
+| Whoever connected again had 5 new attempts, without an end. | There are limits for the address, the account and the whole server. |
+| Keys and changes of the network that did not fit in the queue were lost without a word; a callback that came back into the queue made it repeat its actions. | They are reported, and each is done once. |
+| A message of a custom codec could be of any size, and have numbers that are not finite. | 1 MB at most, and it is refused. |
 | A message with the same player or group twice was accepted by the Standard codec. | It is rejected. |
 | An exception of `OIDDAPlayerKey.Provider`, or of the codec while writing, reached the game loop. | It is logged, and the fallback is used. |
 | At most 64 disconnected players were kept. | As many as `MaxPlayers`, never fewer than 64. |

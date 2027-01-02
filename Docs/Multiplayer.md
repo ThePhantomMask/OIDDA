@@ -179,7 +179,7 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
   (see [Client metrics](NetworkSecurity.md#client-metrics)).
   **Invalid reports** (a name that is not allowed or is too long, a value that is not a finite number, or a report the validator refused) are logged once per
   client and counted: more than `MaxMetricViolations` of them within `MetricViolationWindowSeconds` of the first removes the client
-  from OIDDA. The engine has no way to disconnect a single client, so it stays connected to the network, but it gets no state, its
+  from OIDDA. The engine has no clean way to send a single client away (see [Refusing a connection](NetworkSecurity.md#refusing-a-connection)), so it stays connected to the network, but it gets no state, its
   reports are ignored, it is not registered again, its state is not kept for a return and its profile is not saved; the place it
   held goes to a client that was refused for lack of room. Reports that only exceed `MaxReportsPerSecond` are dropped and do not
   count, so a client that reports too often is slowed down, not removed. A client that disconnects and connects again is a new
@@ -202,7 +202,7 @@ the group members of its ORS follow its own group, and `ORS.TryGetGroupState(gro
 | `MaxReportsPerSecond` | 10 | Reports per second accepted from each client. |
 | `MaxMetricViolations` | 10 | A client that sends more invalid reports than this within the window is removed from OIDDA. 0 never removes anyone. |
 | `MetricViolationWindowSeconds` | 60 | Seconds, from a client's first invalid report, in which its invalid reports add up. |
-| `AllowedClientMetrics` | empty | The only metrics a client may report. Each has a range (`Min`, `Max`), its own limit of reports per second (`MaxPerSecond`, 0 for none) and `RequireVerification`, to use it only when the validator of the server agrees. |
+| `AllowedClientMetrics` | empty | The only metrics a client may report. Each has a range (`Min`, `Max`), its own limit of reports per second (`MaxPerSecond`, 100) and `RequireVerification`, to use it only when the validator of the server agrees. One with a range or a limit that makes no sense is closed, with an error in the log. |
 | `ServerOnlyMetrics` | empty | Metrics no client may ever report, even if they are in the list above. |
 
 Only one `OIDDANetworkSync` may be active: a second one warns and does nothing.
@@ -405,7 +405,7 @@ conversion.
 | A client reads `Build` / 0 for everything | No state received yet, or no `OIDDANetworkSync` on the server, or the client is not connected, or **Enable Network** is off in the OIDDA settings (the log warns once). |
 | Nothing happens on the server | **Enable Network** is off in the OIDDA settings, or there is no `OIDDAManager` in the scene, or `OIDDANetworkSync` is missing or is a duplicate (check the log). |
 | `SetPlayerGroup` returns false | The player is not registered, or `MaxGroups` is reached (the log warns once). |
-| A client is not recognised with an authenticator | See `OIDDANetworkSync.GetAuthStatus(clientId)`: `None`, it sent nothing (`SendPlayerKey` off, or the credential provider gives null); `InUse`, the player is still connected from another client; `Unavailable`, the service does not answer (see the log). |
+| A client is not recognised with an authenticator | See `OIDDANetworkSync.GetAuthStatus(clientId)`: `None`, it sent nothing (`SendPlayerKey` off, or the credential provider gives null); `InUse`, the player is still connected from another client; `Unavailable`, the service does not answer (see the log); `Replayed`, the credential was already used, replaced or withdrawn: send a new one; `Throttled`, too many attempts, it is tried again shortly; `NotProtected`, `OIDDATransport.RequireProtected` is on and the connection is not protected. |
 | A client sees no group | `GroupVisibility` is `AuthorizedGroups` and `OIDDAGroupAccess.Authorizer` is not set, says no, or throws (see the log). |
 | "N client(s) have no player" warning | `OIDDAManager.MaxPlayers` is smaller than the number of connected clients. |
 | `QuickReceiver` throws on a client | By design: game variables live on the server. Read the replicated state instead. |
@@ -413,7 +413,7 @@ conversion.
 | A returning player starts fresh | `ReconnectGraceSeconds` is 0 or expired, `SendPlayerKey` is off on the client, or the key is not valid. Turn on `DebugMode` on the manager to see "identified / resumed" lines. |
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
 | A client ignores every state message (the log warns that a message cannot be read) | Server and client use a different codec (for example a custom `OIDDANetworkCodec.Current` set on one side only: install the same codec on both sides, and raise the Protocol Version in the Network Settings when the codec changes), or the client is not connected. |
-| Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics` or is in `ServerOnlyMetrics`, it has `RequireVerification` and no validator verified it, the variable is not a number, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
+| Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics` or is in `ServerOnlyMetrics`, its range or `MaxPerSecond` is wrong (an error in the log when the level starts), a rule changes that variable, it has `RequireVerification` and no validator verified it, the variable is not a number, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
 | The server stopped, but a client still reads its last state | The client has not noticed yet: in a test on one PC it stayed `Connected` for about 30 seconds after `NetworkManager.Stop` on the host. If that matters, tell the clients with a message of your own before you stop the server. |
 | A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
 
@@ -458,4 +458,8 @@ and the `Unreliable` channel.
 A cooked game (Windows, Development) was tried as the client of an editor, which was first the host and then a dedicated server: client metrics, the degree of
 each player, reconnection, and the return of the player after the server had started again.
 
-**Not** tried in the engine: two machines (so no delay and no lost packets), more than one client at a time, and a cooked game as the host or the server.
+Then a cooked game (Windows, Development) was run as a dedicated server, and as a host, with **four clients** at the same time, each in its own process on the same PC, also with 10% of the packets lost and 50 ms of delay each way (made by a program in the
+middle). Tried: the login by RPC, a copied ticket, tickets used again after a reconnection and after a restart of the server, a build refused in `ClientConnecting`, `OwnGroup` with changes of group, reported metrics that are good, wrong, or too many, `RevokeProfile`, everybody
+reconnecting at once, a client killed, the server stopped and started. The test is in [`Tests/Flax`](../Tests/Flax/README.md), with how to repeat it.
+
+**Not** tried in the engine: two machines or a real network, more than four clients, a server on Linux, an encrypted transport, a real login service, and a change of level in the cooked game.

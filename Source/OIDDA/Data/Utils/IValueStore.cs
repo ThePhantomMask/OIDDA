@@ -25,10 +25,20 @@ public interface IValueStore
 }
 
 /// <summary>
+/// An <see cref="IValueStore"/> that can take a variable away again. OIDDA needs it to undo a change that fails half way: writing null is not the same, it leaves a
+/// variable that was not there before. A store without it still works, but a profile that would add variables to it is refused (see <see cref="OIDDAProfile.TryRestore(OIDDAContext, byte[])"/>).
+/// </summary>
+public interface IRemovableValueStore : IValueStore
+{
+    /// <summary> Takes a variable away: it is no longer in <see cref="IValueStore.Values"/>. Does nothing when it is not there. </summary>
+    void Remove(string name);
+}
+
+/// <summary>
 /// <see cref="IValueStore"/> that keeps its values in a plain dictionary. Used for every player except the default one,
 /// because a <see cref="GameplayGlobals"/> asset only has one set of values for the whole game.
 /// </summary>
-public sealed class DictionaryValueStore : IValueStore
+public sealed class DictionaryValueStore : IRemovableValueStore
 {
     readonly Dictionary<string, object> _values = new();
     readonly Dictionary<string, object> _initial = new();
@@ -78,11 +88,10 @@ public sealed class DictionaryValueStore : IValueStore
         _changed = true;
     }
 
-    /// <summary> Takes back a variable that should not have been added. </summary>
-    internal void Remove(string name)
+    /// <summary> Takes a variable away. If it is part of the initial state, <see cref="ResetValues"/> brings it back. </summary>
+    public void Remove(string name)
     {
-        _values.Remove(name);
-        _changed = true;
+        if (name != null && _values.Remove(name)) _changed = true;
     }
 
     public void ResetValues()
@@ -112,7 +121,8 @@ public sealed class DictionaryValueStore : IValueStore
 /// <summary>
 /// <see cref="IValueStore"/> backed by a <see cref="GameplayGlobals"/> asset (the behaviour OIDDA always had).
 /// </summary>
-public sealed class GameplayGlobalsStore : IValueStore
+/// <remarks> The engine ignores the writing of a variable that is not in the asset: this store changes and removes variables, and never adds one. </remarks>
+public sealed class GameplayGlobalsStore : IRemovableValueStore
 {
     public GameplayGlobals Globals { get; }
 
@@ -128,6 +138,14 @@ public sealed class GameplayGlobalsStore : IValueStore
     public void SetValue(string name, object value) => Globals.SetValue(name, ValueConversion.Write(value, Globals.GetValue(name)));
 
     public void ResetValues() => Globals.ResetValues();
+
+    /// <summary> Takes a variable away from the values in use. </summary>
+    public void Remove(string name)
+    {
+        // The engine has no call for one variable: what is not in the values it is given is taken away.
+        var values = new Dictionary<string, object>(Globals.Values);
+        if (name != null && values.Remove(name)) Globals.Values = values;
+    }
 }
 
 /// <summary> The vector conversions shared by the stores. </summary>

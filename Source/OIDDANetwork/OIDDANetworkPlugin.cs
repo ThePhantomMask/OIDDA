@@ -77,7 +77,9 @@ public class OIDDANetworkPlugin : GamePlugin
 
     private void OnNetworkStateChanged(NetworkManagerMode mode, bool connected)
     {
-        if (mode != _lastMode || !connected) Cache?.Clear();
+        if (Cache == null) return; // it was waiting for the game thread, and the plugin is gone
+
+        if (mode != _lastMode || !connected) Cache.Clear();
 
         // Also when no OIDDANetworkSync is there to see it, between two levels.
         if (!connected) OIDDANetworkSync.ForgetKeys();

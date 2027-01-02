@@ -36,12 +36,17 @@ static partial class PemTests
         ("FuzzyRule", _ => FuzzyRuleTests()),
         ("FuzzyMultiplayer", _ => FuzzyMultiplayerTests()),
         ("Profile", _ => ProfileTests()),
+        ("Restore", _ => RestoreTests()),
         ("Auth", _ => AuthTests()),
+        ("Login", _ => LoginTests()),
+        ("Gate", _ => GateTests()),
         ("Metric", _ => MetricTests()),
+        ("Trust", _ => TrustTests()),
         ("Visibility", _ => VisibilityTests()),
         ("Provider", _ => ProviderTests()),
         ("Fuzz", _ => FuzzTests()),
         ("Thread", _ => ThreadTests()),
+        ("Queue", _ => QueueTests()),
         ("Stress", _ => StressTests()),
     };
 

@@ -72,7 +72,8 @@ namespace FlaxEngine
         public object GetValue(string n) => Values.TryGetValue(n, out var v) ? v : null;
         public T GetValue<T>(string n) => Values.TryGetValue(n, out var v) && v is T t ? t : default;
         // The engine has no Vector type of its own: what goes in as a Vector3 comes out as a Float3 (Variant.h, MUtils.cpp).
-        public void SetValue(string n, object v) => Values[n] = v switch { Vector2 a => (Float2)a, Vector3 b => (Float3)b, Vector4 c => (Float4)c, _ => v };
+        // ... and a name that is not there is ignored (seen in the engine, 1.13).
+        public void SetValue(string n, object v) { if (Values.ContainsKey(n)) Values[n] = v switch { Vector2 a => (Float2)a, Vector3 b => (Float3)b, Vector4 c => (Float4)c, _ => v }; }
     }
     // The main thread is the one that loads the program (its id is not always 1). Scripting.Update is called by a test, where the engine would do it at each update.
     public static class Platform

@@ -108,8 +108,8 @@ static partial class PemTests
             var (s, a) = Start(true, 1, 2); using var _ = s; s.Sync.HandleIdentify(1, TokenA); s.Set(1, 42f); s.Sync.HandleIdentify(2, TokenA2);
             bool done = s.Sync.RevokeProfile(Ann); bool none = !s.Sync.TryGetProfileId(1, out string _) && s.Get(1) == 0f; s.Run(1f);
             Check("AUTH C12 RevokeProfile acts at once, also on who was waiting for that player", done && none && !s.Sync.TryGetProfileId(2, out string _) && s.Sync.GetAuthStatus(2) == OIDDAAuthStatus.Revoked && !s.Sync.RevokeProfile(Ann) && !s.Sync.RevokeProfile(null));
-            s.Sync.HandleIdentify(2, TokenB); s.Set(2, 7f); s.Connect(1); s.Run(0.3f); s.Connect(1, 3); s.Run(0.2f); bool parked = s.Sync.RevokeProfile(Bob); OIDDAProfileStore.Delete(Bob);
-            Check("AUTH C13 ... and on the state kept for a return", parked && s.Sync.HandleIdentify(3, TokenB) == IdentifyResult.Identified && s.Get(3) == 0f);
+            s.Sync.HandleIdentify(2, TokenB); s.Set(2, 7f); s.Connect(1); s.Run(0.3f); s.Connect(1, 3); s.Run(0.2f); bool parked = s.Sync.RevokeProfile(Bob); OIDDAProfileStore.Delete(Bob); a.With("token.bob.2", Bob);
+            Check("AUTH C13 ... and on the state kept for a return: the old credential is refused, and a new one starts over", parked && s.Sync.HandleIdentify(3, TokenB) == IdentifyResult.Rejected && s.Sync.GetAuthStatus(3) == OIDDAAuthStatus.Replayed && s.Sync.HandleIdentify(3, "token.bob.2") == IdentifyResult.Identified && s.Get(3) == 0f);
         }
 
         // ---- The service is slow, down, or broken.

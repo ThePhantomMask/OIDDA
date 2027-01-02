@@ -39,7 +39,7 @@ static partial class PemTests
     sealed class StressClient
     {
         public uint Id; public int Account; public float SendsKeyAt, LeavesListAt = float.MaxValue; public bool KeySent, Ghost, Recognised; public OIDDAStateCache Cache;
-        public readonly List<(int Tick, byte[] Payload, ushort Sequence, uint Allowed)> OnTheWay = new(); public int LastReliable; public ushort Last; public bool HasLast;
+        public readonly List<(int Tick, byte[] Payload, ushort Sequence, uint Allowed, int Written)> OnTheWay = new(); public int LastReliable; public ushort Last; public bool HasLast; public int Newest = -1;
     }
 
     /// <summary> Times of one thing, in milliseconds. </summary>
@@ -136,7 +136,7 @@ static partial class PemTests
             for (int a = 0; a < _n; a++) _comesBackAt[a] = _now + 3f;
             var clock = new Times(); _tookLeave = clock; Tick(false, true); _tookLeave = null; return LeaveMs;
         }
-        Times _tookLeave;
+        Times _tookLeave; long _ages, _looks; public int OldestState;
 
         public void Tick(bool measure, bool quiet)
         {
@@ -208,9 +208,9 @@ static partial class PemTests
                     if (c.Ghost) continue;
 
                     Sent++; int delay = _r.Next(3);
-                    if (m.Reliable) { c.LastReliable = Math.Max(c.LastReliable, _tick + delay); c.OnTheWay.Add((c.LastReliable, m.Payload, _frame.Sequence, allowed)); continue; }
+                    if (m.Reliable) { c.LastReliable = Math.Max(c.LastReliable, _tick + delay); c.OnTheWay.Add((c.LastReliable, m.Payload, _frame.Sequence, allowed, _tick)); continue; }
                     if (_r.Next(10) == 0) { Lost++; continue; }
-                    c.OnTheWay.Add((_tick + delay, _r.Next(200) == 0 ? m.Payload[..^1] : m.Payload, _frame.Sequence, allowed)); // some are damaged
+                    c.OnTheWay.Add((_tick + delay, _r.Next(200) == 0 ? m.Payload[..^1] : m.Payload, _frame.Sequence, allowed, _tick)); // some are damaged
                 }
             }
             Fault("a client gets nothing", got.Count != _clients.Count);
@@ -222,13 +222,14 @@ static partial class PemTests
             {
                 for (int i = 0; i < c.OnTheWay.Count; i++)
                 {
-                    var (tick, payload, sequence, allowed) = c.OnTheWay[i]; if (tick > _tick) continue;
+                    var (tick, payload, sequence, allowed, written) = c.OnTheWay[i]; if (tick > _tick) continue;
                     c.OnTheWay.RemoveAt(i--);
                     if (!c.Cache.Apply(payload, 0)) continue;
-                    Fault("a client goes back in time", c.HasLast && !OIDDANetworkCodec.IsNewer(sequence, c.Last)); c.Last = sequence; c.HasLast = true;
+                    Fault("a client goes back in time", c.HasLast && !OIDDANetworkCodec.IsNewer(sequence, c.Last)); c.Last = sequence; c.HasLast = true; c.Newest = written;
                     for (uint g = 0; g < StressGroups; g++) Fault("a client holds a group it may not see", c.Cache.TryGetGroupState(g, out _) && (allowed >> (int)g & 1) == 0);
                     Fault("a client does not know its own state", !c.Cache.TryGetPlayerState(c.Id, out _));
                 }
+                if (c.Newest >= 0 && !c.Ghost) { int age = _tick - c.Newest; _ages += age; _looks++; OldestState = Math.Max(OldestState, age); }
             }
         }
 
@@ -256,11 +257,11 @@ static partial class PemTests
         public OIDDASessionStats Stats => _session.Stats;
 
         public string Line(string name) => FormattableString.Invariant(
-            $"STRESS {name} players={_n}: session update {Session}; manager frame {Update}; report {Report}; allocated {Allocated / Math.Max(1, _updates)} B per session update; packet mean {Bytes / Math.Max(1, Built)} max {Biggest} B; packets sent {Sent} lost {Lost} late {Late} refused {Refused}; reports {Reports} refused {ReportsRefused}; reconnections {Reconnections} (resumed {Stats.Resumed}, from the profile {Stats.Restored}, over a ghost {Ghosts}); group changes {GroupChanges}; profiles saved {Stats.Saved}; everybody leaves {LeaveMs:F2} ms; managed memory {Memory / 1048576.0:F1} MB (clients included)");
+            $"STRESS {name} players={_n}: session update {Session}; age of the state a client has (simulated network) mean {1000.0 * _ages / Math.Max(1, _looks) / TicksPerSecond:F0} max {1000 * OldestState / TicksPerSecond} ms; manager frame {Update}; report {Report}; allocated {Allocated / Math.Max(1, _updates)} B per session update; packet mean {Bytes / Math.Max(1, Built)} max {Biggest} B; packets sent {Sent} lost {Lost} late {Late} refused {Refused}; reports {Reports} refused {ReportsRefused}; reconnections {Reconnections} (resumed {Stats.Resumed}, from the profile {Stats.Restored}, over a ghost {Ghosts}); group changes {GroupChanges}; profiles saved {Stats.Saved}; everybody leaves {LeaveMs:F2} ms; managed memory {Memory / 1048576.0:F1} MB (clients included)");
     }
 
     // The update in which every player leaves at once, with the profiles in memory or in the encrypted files. They come back after the time they are kept for, so only the profile can know them.
-    static (double Ms, bool Right) EverybodyLeaves(int players, bool files)
+    static (double Ms, double Back, bool Right) EverybodyLeaves(int players, bool files)
     {
         var folder = Path.Combine(Path.GetTempPath(), "oidda-stress-" + Guid.NewGuid().ToString("N"));
         try
@@ -271,10 +272,23 @@ static partial class PemTests
             s.Reconcile(ids, false, 1f); foreach (var id in ids) { s.HandleIdentify(id, StressAccounts.Token((int)id), 1f); for (int i = 0; i < 20; i++) m.GetContext(id).Store.SetValue("x" + i, id + i * 0.01f); }
             var clock = new Times(); clock.Start(); s.Reconcile(new List<uint>(), false, 2f); double ms = clock.Stop();
             bool kept = s.ParkedCount == players && s.Stats.Saved == players; s.Reconcile(new List<uint>(), false, 20f);
-            var back = ids.Select(i => i + (uint)players).ToList(); s.Reconcile(back, false, 21f); foreach (var id in ids) s.HandleIdentify(id + (uint)players, StressAccounts.Token((int)id), 21f);
-            return (ms, kept && s.ParkedCount == 0 && s.Stats.Restored == players && ids.All(id => m.GetContext(id + (uint)players).Store.GetValue<float>("x3") == id + 3 * 0.01f));
+            var back = ids.Select(i => i + (uint)players).ToList(); clock.Start(); s.Reconcile(back, false, 21f); foreach (var id in ids) s.HandleIdentify(id + (uint)players, StressAccounts.Token((int)id), 21f); double returned = clock.Stop();
+            return (ms, returned, kept && s.ParkedCount == 0 && s.Stats.Restored == players && ids.All(id => m.GetContext(id + (uint)players).Store.GetValue<float>("x3") == id + 3 * 0.01f));
         }
         finally { OIDDAProfileStore.ResetForTests(); if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    /// <summary> The messages alone: how long the standard codec takes to write and to read one with this many players, 8 groups and 4 resources each. </summary>
+    static string Messages(int players, out bool right)
+    {
+        OIDDAStateSnapshot State(int i) => new() { State = DirectorState.Peak, Intensity = i % 100, Stress = 50f, Fatigue = 20f, Score = 0.5f, DifficultyMultiplier = 1f, ShortfallRisks = new[] { new ResourceRisk("health", 0.1f), new ResourceRisk("ammo", 0.2f), new ResourceRisk("mana", 0.3f), new ResourceRisk("stamina", 0.4f) } };
+        var all = Enumerable.Range(0, players).Select(i => ((uint)i, (uint)(i % 8), State(i))).ToList(); var groups = Enumerable.Range(0, 8).Select(i => new KeyValuePair<uint, OIDDAStateSnapshot>((uint)i, State(i))).ToList(); var frame = new OIDDAStateFrame(); byte[] data = null; bool read = true;
+        (double Us, long Bytes) Measure(Action action)
+        {
+            for (int i = 0; i < 2000; i++) action(); long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp(); int n = 0; TimeSpan took; do { for (int i = 0; i < 20; i++) action(); n += 20; } while ((took = Stopwatch.GetElapsedTime(start)).TotalMilliseconds < 150); return (took.TotalMicroseconds / n, (GC.GetAllocatedBytesForCurrentThread() - before) / n);
+        }
+        var write = Measure(() => data = OIDDANetworkCodec.Encode(all, groups, 1)); var take = Measure(() => read &= OIDDANetworkCodec.TryDecode(data, frame)); right = read && frame.Players.Count == players && frame.Groups.Count == 8;
+        return FormattableString.Invariant($"STRESS messages players={players}: {data.Length} B; write {write.Us:F1} us ({1e6 / write.Us:F0} per second, {write.Bytes} B allocated); read {take.Us:F1} us ({1e6 / take.Us:F0} per second, {take.Bytes} B allocated)");
     }
 
     static void StressTests()
@@ -305,11 +319,13 @@ static partial class PemTests
         foreach (int n in new[] { 16, 32, 64, 128, 256 }) One("own group", n, OIDDAGroupVisibility.OwnGroup, true, 60f);
         foreach (int n in new[] { 64, 256 }) { One("every group", n, OIDDAGroupVisibility.AllGroups, true, 20f); One("authorized groups", n, OIDDAGroupVisibility.AuthorizedGroups, true, 20f); One("only itself", n, OIDDAGroupVisibility.OwnGroup, false, 20f); }
 
+        foreach (int n in new[] { 16, 32, 64, 128, 256 }) { Console.WriteLine(Messages(n, out bool right)); Check($"STRESS a message with {n} players is read back", right); }
+
         EverybodyLeaves(16, false); EverybodyLeaves(16, true);
         foreach (int n in new[] { 16, 32, 64, 128, 256 })
         {
             var memory = EverybodyLeaves(n, false); var files = EverybodyLeaves(n, true);
-            Console.WriteLine(FormattableString.Invariant($"STRESS everybody leaves in one update players={n}: provider in memory {memory.Ms:F2} ms, encrypted files {files.Ms:F2} ms ({files.Ms / n:F3} ms each)"));
+            Console.WriteLine(FormattableString.Invariant($"STRESS everybody leaves in one update players={n}: provider in memory {memory.Ms:F2} ms, encrypted files {files.Ms:F2} ms ({files.Ms / n:F3} ms each); everybody comes back in one update: in memory {memory.Back:F2} ms, encrypted files {files.Back:F2} ms"));
             Check($"STRESS {n} players leave at once, and each finds its profile again", memory.Right && files.Right, $"{memory.Right} {files.Right}");
         }
     }

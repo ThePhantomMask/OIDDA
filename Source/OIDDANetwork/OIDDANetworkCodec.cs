@@ -27,6 +27,9 @@ public interface IOIDDANetworkCodec
 /// </summary>
 public static class OIDDANetworkCodec
 {
+    /// <summary> The longest message of any codec, in bytes. A longer one is not sent, and is not looked at when it arrives. </summary>
+    public const int MaxPayloadBytes = 1024 * 1024;
+
     static IOIDDANetworkCodec _current = OIDDAStandardCodec.Instance;
 
     /// <summary>
@@ -40,20 +43,27 @@ public static class OIDDANetworkCodec
         set => _current = value ?? OIDDAStandardCodec.Instance;
     }
 
-    /// <summary> Encodes with <see cref="Current"/>. </summary>
+    /// <summary> Encodes with <see cref="Current"/>. Throws if the codec gives nothing, or more than <see cref="MaxPayloadBytes"/>. </summary>
     public static byte[] Encode(IReadOnlyList<(uint Id, uint GroupId, OIDDAStateSnapshot State)> players, IReadOnlyList<KeyValuePair<uint, OIDDAStateSnapshot>> groups, ushort sequence = 0)
-        => _current.Encode(players, groups, sequence) ?? throw new InvalidOperationException($"{_current.GetType().Name}.Encode returned null.");
+    {
+        var payload = _current.Encode(players, groups, sequence) ?? throw new InvalidOperationException($"{_current.GetType().Name}.Encode returned null.");
+        return payload.Length <= MaxPayloadBytes ? payload : throw new InvalidOperationException($"{_current.GetType().Name}.Encode returned {payload.Length} bytes: {MaxPayloadBytes} at most.");
+    }
 
     /// <summary>
     /// Decodes with <see cref="Current"/> into <paramref name="frame"/> (which is cleared first). Atomic, whatever the codec: on any
-    /// failure, an exception of the codec included, false is returned and the frame is left empty, never partly filled.
+    /// failure, an exception of the codec included, false is returned and the frame is left empty, never partly filled. A message longer than <see cref="MaxPayloadBytes"/>, or whose states have
+    /// a number that is not finite, is a failure for every codec.
     /// </summary>
     public static bool TryDecode(byte[] data, OIDDAStateFrame frame)
     {
         frame.Clear();
+        if (data == null || data.Length > MaxPayloadBytes) return false;
+
         try
         {
-            if (_current.TryDecode(data, frame)) return true;
+            // The Standard codec cannot write a number that is not finite: one of the game might.
+            if (_current.TryDecode(data, frame) && (_current == OIDDAStandardCodec.Instance || (AreFinite(frame.Players) && AreFinite(frame.Groups)))) return true;
         }
         catch (Exception)
         {
@@ -62,6 +72,19 @@ public static class OIDDANetworkCodec
 
         frame.Clear();
         return false;
+    }
+
+    static bool AreFinite(Dictionary<uint, OIDDAStateSnapshot> states)
+    {
+        foreach (var s in states.Values)
+        {
+            if (!float.IsFinite(s.Intensity) || !float.IsFinite(s.Stress) || !float.IsFinite(s.Fatigue) || !float.IsFinite(s.Score) || !float.IsFinite(s.DifficultyMultiplier) ||
+                !float.IsFinite(s.Frustration) || !float.IsFinite(s.ChallengeGap)) return false;
+            if (s.ShortfallRisks == null) continue;
+            foreach (var risk in s.ShortfallRisks)
+                if (!float.IsFinite(risk.Risk)) return false;
+        }
+        return true;
     }
 
     /// <summary>

@@ -97,43 +97,88 @@ public static class OIDDAProfile
     /// <summary>
     /// Puts a profile back into a player: the Director state, the age and the values. The block is first read and checked as a whole (version, sizes, names,
     /// types, and that every number makes sense): if anything in it is wrong false is returned and the player is left as it was.
+    /// If a write fails, those before it are undone. A store that could not undo them (see <see cref="IRemovableValueStore"/>) is not written to at all.
     /// </summary>
-    public static bool TryRestore(OIDDAContext context, byte[] data)
+    public static bool TryRestore(OIDDAContext context, byte[] data) => TryRestore(context, data, out _);
+
+    /// <summary> Same as the other overload, and tells what happened. Every result but <see cref="ProfileRestoreResult.RollbackFailed"/> leaves the player either restored or untouched. </summary>
+    public static bool TryRestore(OIDDAContext context, byte[] data, out ProfileRestoreResult result)
     {
-        if (context == null || context.Store == null || context.Director == null) return false;
-        if (!TryDecode(data, out var profile)) return false;
+        result = Restore(context, data);
+        return result == ProfileRestoreResult.Restored;
+    }
+
+    static ProfileRestoreResult Restore(OIDDAContext context, byte[] data)
+    {
+        if (context == null || context.Store == null || context.Director == null) return ProfileRestoreResult.NoPlayer;
+        if (!TryDecode(data, out var profile)) return ProfileRestoreResult.Invalid;
 
         var store = context.Store;
-        var undo = new List<(string Name, bool Existed, object Value)>();
+        var writes = new List<(string Name, object Value)>(profile.Values.Count);
+        Dictionary<string, object> before;
+        bool adds = false;
         try
         {
-            // What can be applied is decided, and the textures loaded, before anything is written.
-            var current = store.Values;
-            var writes = new List<(string Name, object Value)>(profile.Values.Count);
+            if (!store.IsValid) return ProfileRestoreResult.NoPlayer;
+
+            // What can be applied is decided, and the textures loaded, before anything is written. A copy: a store may give out the very values it is going to change.
+            before = new Dictionary<string, object>(store.Values);
             foreach (var (name, value) in profile.Values)
             {
-                bool exists = current.TryGetValue(name, out var existing);
-                if (TryFit(value, existing, out var fitted)) writes.Add((name, fitted));
-                if (fitted != null) undo.Add((name, exists, existing));
+                bool exists = before.TryGetValue(name, out var existing);
+                if (!TryFit(value, existing, out var fitted)) continue;
+                writes.Add((name, fitted));
+                adds |= !exists;
             }
-
-            foreach (var (name, value) in writes) store.SetValue(name, value);
         }
         catch (Exception e)
         {
-            Undo(store, undo);
-            Debug.LogError($"[OIDDA] A profile could not be applied to player {context.PlayerId} ({e.GetType().Name}): the player keeps its values.");
-            return false;
+            Debug.LogError($"[OIDDA] A profile could not be applied to player {context.PlayerId} ({e.GetType().Name}): nothing was written, the player keeps its values.");
+            return ProfileRestoreResult.RolledBack;
         }
 
-        context.Director.RestoreState(profile.State, Mathf.Clamp(profile.Intensity, 0f, 100f), Mathf.Clamp(profile.Stress, 0f, 100f),
-            Mathf.Clamp(profile.Fatigue, 0f, 100f), Mathf.Clamp(profile.Engagement, 0f, 100f), Mathf.Clamp(profile.StateTimer, 0f, 1000000f));
-        context.RestoreAge(Mathf.Clamp(profile.Age, 0f, 1000000000f));
-        context.RestartForecasts();
-        return true;
+        if (adds && store is not IRemovableValueStore)
+        {
+            Debug.LogError($"[OIDDA] A profile was not applied to player {context.PlayerId}: it adds variables, and {store.GetType().Name} could not take them away if a write failed (it does not implement IRemovableValueStore).");
+            return ProfileRestoreResult.NotSupported;
+        }
+
+        var director = context.Director;
+        var (state, intensity, stress, fatigue, engagement, timer, age) = (director.CurrentState, director.CurrentIntensity, director.StressLevel, director.FatigueLevel, director.EngagementLevel, director.StateTimer, context.Age);
+        int attempted = 0;
+        try
+        {
+            foreach (var (name, value) in writes)
+            {
+                attempted++; // also the one that throws: it may have written something
+                store.SetValue(name, value);
+            }
+
+            director.RestoreState(profile.State, Mathf.Clamp(profile.Intensity, 0f, 100f), Mathf.Clamp(profile.Stress, 0f, 100f),
+                Mathf.Clamp(profile.Fatigue, 0f, 100f), Mathf.Clamp(profile.Engagement, 0f, 100f), Mathf.Clamp(profile.StateTimer, 0f, 1000000f));
+            context.RestoreAge(Mathf.Clamp(profile.Age, 0f, 1000000000f));
+            context.RestartForecasts();
+            return ProfileRestoreResult.Restored;
+        }
+        catch (Exception e)
+        {
+            director.RestoreState(state, intensity, stress, fatigue, engagement, timer);
+            context.RestoreAge(age);
+
+            int wrong = Undo(store, writes, attempted, before, out var undoError);
+            if (wrong == 0)
+            {
+                Debug.LogError($"[OIDDA] A profile could not be applied to player {context.PlayerId} ({e.GetType().Name}): the player keeps its values.");
+                return ProfileRestoreResult.RolledBack;
+            }
+
+            Debug.LogError($"[OIDDA] A profile could not be applied to player {context.PlayerId} ({e.GetType().Name}), and the store did not take the old values back ({undoError}; {wrong} wrong): " +
+                           "the player has some values of the profile. Do not save it, and reset it or restore the profile again.");
+            return ProfileRestoreResult.RollbackFailed;
+        }
     }
 
-    /// <summary> True if <see cref="TryRestore"/> would accept the block. Nothing is applied. </summary>
+    /// <summary> True if <see cref="TryRestore(OIDDAContext, byte[])"/> would accept the block. Nothing is applied. </summary>
     public static bool IsValid(byte[] data) => TryDecode(data, out _);
 
     sealed class Decoded
@@ -219,19 +264,40 @@ public static class OIDDAProfile
         return fitted != null;
     }
 
-    static void Undo(IValueStore store, List<(string Name, bool Existed, object Value)> undo)
+    // Takes back the first writes, the last one first, then looks at what the store really has: how many values are not as they were. The store may fail here too, so nothing is taken for granted.
+    static int Undo(IValueStore store, List<(string Name, object Value)> writes, int attempted, Dictionary<string, object> before, out string error)
     {
-        foreach (var (name, existed, value) in undo)
+        error = null;
+        for (int i = attempted - 1; i >= 0; i--)
         {
+            var name = writes[i].Name;
             try
             {
-                if (!existed && store is DictionaryValueStore own) own.Remove(name);
-                else store.SetValue(name, value);
+                if (before.TryGetValue(name, out var old)) store.SetValue(name, old);
+                else ((IRemovableValueStore)store).Remove(name); // checked before the first write
             }
-            catch (Exception)
+            catch (Exception e)
             {
-                // The store fails: the caller says so in the log. The other values are still put back.
+                error ??= e.GetType().Name; // the others are still put back
             }
+        }
+
+        try
+        {
+            var after = store.Values;
+            int wrong = 0;
+            foreach (var pair in before)
+                if (!after.TryGetValue(pair.Key, out var value) || !Equals(value, pair.Value)) wrong++;
+            foreach (var name in after.Keys)
+                if (!before.ContainsKey(name)) wrong++;
+
+            if (wrong > 0) error ??= "no error, but other values";
+            return wrong;
+        }
+        catch (Exception e)
+        {
+            error ??= e.GetType().Name;
+            return Math.Max(1, attempted); // it cannot be known
         }
     }
 

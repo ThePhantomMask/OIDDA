@@ -76,6 +76,42 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
         return context != null && context.HasStore && OIDDAValue.TryToFloat(context.Store.GetValue<object>(name), out value);
     }
 
+    // What a rule changes, and what the group publishes. Looked up each time, because the config can change while the game runs.
+    public bool IsServerOwned(uint playerId, string name)
+    {
+        if (name.StartsWith(OIDDAGroupVariables.Prefix, System.StringComparison.Ordinal)) return true;
+
+        var context = Manager.GetContext(playerId);
+        return context != null && (Changes(context.Director?.currentConfig?.Rules, name) || Changes(Manager.GetGroup(context.GroupId)?.Director?.currentConfig?.Rules, name));
+    }
+
+    static bool Changes(List<Rule> rules, string name)
+    {
+        if (rules == null) return false;
+
+        for (int r = 0; r < rules.Count; r++)
+        {
+            if (rules[r] == null) continue;
+            if (Changes(rules[r].Values, name)) return true;
+
+            // The exceptions of a rule have values of their own.
+            var exceptions = rules[r].RuleExceptions;
+            if (exceptions == null) continue;
+            for (int e = 0; e < exceptions.Count; e++)
+                if (exceptions[e] != null && Changes(exceptions[e].Values, name)) return true;
+        }
+        return false;
+    }
+
+    static bool Changes(List<RuleValue> values, string name)
+    {
+        if (values == null) return false;
+
+        for (int v = 0; v < values.Count; v++)
+            if (values[v] != null && values[v].TargetGlobal == name) return true;
+        return false;
+    }
+
     public bool ResetPlayer(uint playerId)
     {
         uint group = GetPlayerGroup(playerId);

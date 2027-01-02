@@ -18,12 +18,12 @@ static partial class PemTests
 
     static void MetricTests()
     {
-        static AllowedClientMetric Allow(string name, float min = 0f, float max = 10f, float perSecond = 0f, bool verify = false) => new() { Name = name, Min = min, Max = max, MaxPerSecond = perSecond, RequireVerification = verify };
+        static AllowedClientMetric Allow(string name, float min = 0f, float max = 10f, float perSecond = 1000f, bool verify = false) => new() { Name = name, Min = min, Max = max, MaxPerSecond = perSecond, RequireVerification = verify };
         static FakeValidator Says(OIDDAMetricCheck check) => new() { Check = _ => check };
         // A session over a real manager, with clients 1 and 2. The time is given to each call.
         static (OIDDAManager, OIDDAServerSession) Session(AllowedClientMetric[] allowed, IOIDDAMetricValidator validator = null, int perSecond = 1000, string[] serverOnly = null, int violations = 3, float window = 60f)
         {
-            var m = new World(3, 0f, 0f).Start().Manager; Debug.Lines.Clear();
+            var w = new World(3, 0f, 0f); w.Config.Rules.Clear(); var m = w.Start().Manager; Debug.Lines.Clear();
             var se = new OIDDAServerSession(new ManagerPlayerHost(m), new OIDDAMetricGate(allowed, perSecond, serverOnly), maxMetricViolations: violations, metricViolationWindowSeconds: window) { MetricValidator = validator };
             se.Reconcile(new List<uint> { 1, 2 }, true, 0f); return (m, se);
         }
@@ -36,9 +36,9 @@ static partial class PemTests
 
         // ---- What a client may send.
         {
-            var (m, se) = Session(new[] { Allow("v0", -5f, 10f), Allow("swapped", 10f, 0f) }, violations: 0);
-            bool up = se.HandleReport(1, "v0", 1e30f, 1f); var top = Value(m, 1, "v0"); bool down = se.HandleReport(1, "v0", -1e30f, 1f); var bottom = Value(m, 1, "v0"); se.HandleReport(1, "swapped", 99f, 1f);
-            Check("METRIC A1 a made up value is brought inside the range, at both ends", up && down && top.Equals(10f) && bottom.Equals(-5f) && Value(m, 1, "swapped").Equals(10f), $"{top} {bottom}");
+            var (m, se) = Session(new[] { Allow("v0", -5f, 10f) }, violations: 0);
+            bool up = se.HandleReport(1, "v0", 1e30f, 1f); var top = Value(m, 1, "v0"); bool down = se.HandleReport(1, "v0", -1e30f, 1f); var bottom = Value(m, 1, "v0");
+            Check("METRIC A1 a made up value is brought inside the range, at both ends", up && down && top.Equals(10f) && bottom.Equals(-5f), $"{top} {bottom}");
             se.HandleReport(1, "v0", 3f, 1f); bool any = false; foreach (var x in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity }) any |= se.HandleReport(1, "v0", x, 1f);
             Check("METRIC A2 NaN and infinities are refused, and the value stays", !any && Value(m, 1, "v0").Equals(3f));
             any = false; foreach (var name in new[] { null, "", "s", "V0", "v0 ", "v0\0", new string('v', 65), "EnemyDamage" }) any |= se.HandleReport(1, name, 1f, 1f);
@@ -55,10 +55,10 @@ static partial class PemTests
             Check("METRIC A8 ... and trying again and again removes the client", se.Kicked.Contains(1u) && !m.HasPlayer(1));
         }
         {
-            Debug.Lines.Clear(); var gate = new OIDDAMetricGate(new[] { Allow("min", float.NaN, 1f), Allow("max", 0f, float.NaN), Allow("rate", perSecond: float.NaN), Allow("open", float.NegativeInfinity, float.PositiveInfinity), Allow("good") }, 1000);
+            Debug.Lines.Clear(); var gate = new OIDDAMetricGate(new[] { Allow("min", float.NaN, 1f), Allow("max", 0f, float.NaN), Allow("rate", perSecond: float.NaN), Allow("good") }, 1000);
             bool any = new[] { "min", "max", "rate" }.Any(n => gate.IsAllowed(n) || gate.TryAccept(1, n, 1e9f, 0f, out _));
-            Check("METRIC A9 a limit that is NaN does not open the metric: it is closed, with a warning", !any && new[] { "'min'", "'max'", "'rate'" }.All(n => Debug.Lines.Count(l => l.StartsWith("W ") && l.Contains(n)) == 1));
-            Check("METRIC A10 ... a range without an end still works", gate.TryAccept(1, "open", 1e9f, 0f, out var v) && v == 1e9f && !gate.TryAccept(1, "open", float.PositiveInfinity, 0f, out _) && gate.TryAccept(1, "good", 1e9f, 0f, out v) && v == 10f);
+            Check("METRIC A9 a limit that is NaN does not open the metric: it is closed, with a warning", !any && new[] { "'min'", "'max'", "'rate'" }.All(n => Debug.Lines.Count(l => l.StartsWith("E ") && l.Contains(n)) == 1));
+            Check("METRIC A10 ... and the others still work", gate.TryAccept(1, "good", 1e9f, 0f, out var v) && v == 10f && gate.Misconfigured.Order().SequenceEqual(new[] { "max", "min", "rate" }));
         }
 
         // ---- How often.
@@ -87,7 +87,7 @@ static partial class PemTests
             Check("METRIC C1 not verified: used as reported by the client, unless the metric must be verified", plain && o1 == OIDDAMetricOrigin.ClientReported && !strict && o2 == OIDDAMetricOrigin.Untrusted && Value(m, 1, "kills") == null);
             for (int i = 0; i < 20; i++) se.HandleReport(1, "kills", 4f, 1f); Check("METRIC C2 ... which is not held against the client", !se.Kicked.Any());
             v.Check = _ => OIDDAMetricCheck.Verified; plain = se.HandleReport(1, "v0", 5f, 1f, out o1); strict = se.HandleReport(1, "kills", 5f, 1f, out o2);
-            Check("METRIC C3 verified: both are used, and the server says so", plain && strict && o1 == OIDDAMetricOrigin.ServerVerified && o2 == OIDDAMetricOrigin.ServerVerified && Value(m, 1, "kills").Equals(5f) && se.GetMetricOrigin(1, "kills") == OIDDAMetricOrigin.ServerVerified);
+            Check("METRIC C3 verified: both are used, and the server says so", plain && strict && o1 == OIDDAMetricOrigin.Verified && o2 == OIDDAMetricOrigin.Verified && Value(m, 1, "kills").Equals(5f) && se.GetMetricOrigin(1, "kills") == OIDDAMetricOrigin.Verified);
             v.Check = _ => (OIDDAMetricCheck)77; strict = se.HandleReport(1, "kills", 6f, 1f, out o2); Check("METRIC C4 an answer that does not exist is not a yes", !strict && o2 == OIDDAMetricOrigin.Untrusted && Value(m, 1, "kills").Equals(5f));
             v.Check = _ => OIDDAMetricCheck.Refused; bool refused = se.HandleReport(1, "v0", 9f, 1f, out o1);
             Check("METRIC C5 refused: dropped, and the value stays", !refused && o1 == OIDDAMetricOrigin.Untrusted && Value(m, 1, "v0").Equals(5f) && !se.Kicked.Any());
@@ -114,14 +114,14 @@ static partial class PemTests
         // ---- How far a value can be trusted.
         {
             var v = Says(OIDDAMetricCheck.Verified); var (m, se) = Session(new[] { Allow("v0") }, v);
-            Check("METRIC D1 a metric clients may not report comes from the server; one they may report does not, until it is verified", se.GetMetricOrigin(1, "s") == OIDDAMetricOrigin.ServerComputed && se.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ClientReported && se.GetMetricOrigin(1, null) == OIDDAMetricOrigin.ServerComputed);
-            se.HandleReport(1, "v0", 4f, 1f); bool verified = se.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ServerVerified; Check("METRIC D2 verified for client 1 says nothing about client 2", verified && se.GetMetricOrigin(2, "v0") == OIDDAMetricOrigin.ClientReported);
+            Check("METRIC D1 a metric clients may not report comes from the server; one they may report does not, until it is verified", se.GetMetricOrigin(1, "s") == OIDDAMetricOrigin.ServerAuthoritative && se.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ClientReported && se.GetMetricOrigin(1, null) == OIDDAMetricOrigin.Untrusted);
+            se.HandleReport(1, "v0", 4f, 1f); bool verified = se.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.Verified; Check("METRIC D2 verified for client 1 says nothing about client 2", verified && se.GetMetricOrigin(2, "v0") == OIDDAMetricOrigin.ClientReported);
             m.GetContext(1).Store.SetValue("v0", 9f); bool changed = se.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ClientReported; Check("METRIC D3 ... nor about a value written after it", changed);
             se.HandleReport(1, "v0", 4f, 2f); v.Check = _ => OIDDAMetricCheck.Unverified; se.HandleReport(1, "v0", 4f, 3f); Check("METRIC D4 a later report that is not verified takes the mark away, even with the same value", se.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ClientReported);
         }
         {
             OIDDAClientMetrics.Validator = Says(OIDDAMetricCheck.Verified); using var s = Script(true, _ => { }, 1, 2); s.Sync.HandleIdentify(1, Server.Key); s.Sync.TakeReport(1, "v0", 6f);
-            Check("METRIC D5 the sender comes from the network: a report only changes the player of its sender", s.Get(1) == 6f && s.Get(2) == 0f && s.Get(0) == 0f && s.Sync.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ServerVerified);
+            Check("METRIC D5 the sender comes from the network: a report only changes the player of its sender", s.Get(1) == 6f && s.Get(2) == 0f && s.Get(0) == 0f && s.Sync.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.Verified);
             Check("METRIC D6 ... and nobody reports for the player of the server", !s.Sync.HandleReport(0, "v0", 6f) && s.Get(0) == 0f);
             s.Connect(2); s.Run(0.3f); bool left = s.Sync.HandleReport(1, "v0", 3f); s.Connect(2, 3); s.Run(0.2f); s.Sync.HandleIdentify(3, Server.Key); var resumed = s.Sync.GetMetricOrigin(3, "v0");
             Check("METRIC D7 a report of a client that left is ignored", !left); Check("METRIC D8 the value of a player that comes back is not verified any more", s.Get(3) == 6f && resumed == OIDDAMetricOrigin.ClientReported, $"{s.Get(3)} {resumed}");
@@ -141,7 +141,7 @@ static partial class PemTests
             var (m, se) = Session(new[] { Allow("i", -100f, 100f), Allow("big", float.MinValue, float.MaxValue), Allow("b"), Allow("vec"), Allow("text"), Allow("new"), Allow("empty") }, Says(OIDDAMetricCheck.Verified)); var store = m.GetContext(1).Store;
             store.SetValue("i", 3); store.SetValue("big", 3); store.SetValue("b", false); store.SetValue("vec", new Float3(1, 2, 3)); store.SetValue("text", "x"); store.SetValue("empty", null);
             bool ok = se.HandleReport(1, "i", 6.6f, 1f); var up = Value(m, 1, "i"); var origin = se.GetMetricOrigin(1, "i"); se.HandleReport(1, "i", -6.6f, 1f); var down = Value(m, 1, "i");
-            Check("METRIC E1 an int stays an int, rounded", ok && up.Equals(7) && down.Equals(-7), $"{up} {up?.GetType().Name} {down}"); Check("METRIC E2 ... and is still a verified value", origin == OIDDAMetricOrigin.ServerVerified);
+            Check("METRIC E1 an int stays an int, rounded", ok && up.Equals(7) && down.Equals(-7), $"{up} {up?.GetType().Name} {down}"); Check("METRIC E2 ... and is still a verified value", origin == OIDDAMetricOrigin.Verified);
             se.HandleReport(1, "big", 1e30f, 1f); var most = Value(m, 1, "big"); se.HandleReport(1, "big", -1e30f, 1f); Check("METRIC E3 ... and does not overflow", most.Equals(int.MaxValue) && Value(m, 1, "big").Equals(int.MinValue), $"{most} {Value(m, 1, "big")}");
             se.HandleReport(1, "b", 1f, 1f); var yes = Value(m, 1, "b"); se.HandleReport(1, "b", 0.4f, 1f); Check("METRIC E4 a bool stays a bool", yes.Equals(true) && Value(m, 1, "b").Equals(false));
             bool vec = se.HandleReport(1, "vec", 5f, 1f, out var o), text = se.HandleReport(1, "text", 5f, 1f); Check("METRIC E5 a variable that is not a number cannot be reported, and that is not the fault of the client", !vec && !text && o == OIDDAMetricOrigin.Untrusted && Value(m, 1, "vec").Equals(new Float3(1, 2, 3)) && Value(m, 1, "text").Equals("x") && !se.Kicked.Any());
@@ -155,14 +155,14 @@ static partial class PemTests
             se = new OIDDAServerSession(new ManagerPlayerHost(m), new OIDDAMetricGate(new[] { Allow("v0") }, 10)); se.Reconcile(new List<uint> { 1 }, true, 0f); Debug.Lines.Clear(); bool threw = false; try { se.HandleReport(1, null, 1f, 1f); } catch { threw = true; } Check("METRIC F2 ... or without a name", !threw && Debug.Lines.Count == 1);
         }
         {
-            using var s = Script(false, x => { x.AllowedClientMetrics.Add(Allow("score")); x.ServerOnlyMetrics = new() { "score" }; }, 1); Check("METRIC F3 the script hands over its server-only metrics", s.Sync.HandleReport(1, "v0", 3f) && !s.Sync.HandleReport(1, "score", 3f) && s.Sync.GetMetricOrigin(1, "score") == OIDDAMetricOrigin.ServerComputed);
+            using var s = Script(false, x => { x.AllowedClientMetrics.Add(Allow("score")); x.ServerOnlyMetrics = new() { "score" }; }, 1); Check("METRIC F3 the script hands over its server-only metrics", s.Sync.HandleReport(1, "v0", 3f) && !s.Sync.HandleReport(1, "score", 3f) && s.Sync.GetMetricOrigin(1, "score") == OIDDAMetricOrigin.ServerAuthoritative);
         }
         {
             OIDDAClientMetrics.Validator = Says(OIDDAMetricCheck.Refused); using var s = Script(false, _ => { }, 1); Check("METRIC F4 ... and the validator", !s.Sync.HandleReport(1, "v0", 3f));
         }
         {
-            var x = new OIDDANetworkSync(); var a = new AllowedClientMetric(); Check("METRIC F5 the defaults are as before: no client metrics, no limit of its own, no check", !x.AllowClientMetrics && x.MaxReportsPerSecond == 10 && x.MaxMetricViolations == 10 && x.ServerOnlyMetrics.Count == 0 && a.MaxPerSecond == 0f && !a.RequireVerification && a.Min == 0f && a.Max == 1f && OIDDAClientMetrics.Validator == null);
-            using var s = new Server(false, 1); s.Run(0.2f); Check("METRIC F6 with client metrics off nothing is taken", !s.Sync.HandleReport(1, "v0", 3f) && s.Get(1) == 0f && s.Sync.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ServerComputed);
+            var x = new OIDDANetworkSync(); var a = new AllowedClientMetric(); Check("METRIC F5 the defaults are as before: no client metrics, no limit of its own, no check", !x.AllowClientMetrics && x.MaxReportsPerSecond == 10 && x.MaxMetricViolations == 10 && x.ServerOnlyMetrics.Count == 0 && a.MaxPerSecond == 100f && !a.RequireVerification && a.Min == 0f && a.Max == 1f && OIDDAClientMetrics.Validator == null);
+            using var s = new Server(false, 1); s.Run(0.2f); Check("METRIC F6 with client metrics off nothing is taken", !s.Sync.HandleReport(1, "v0", 3f) && s.Get(1) == 0f && s.Sync.GetMetricOrigin(1, "v0") == OIDDAMetricOrigin.ServerAuthoritative);
         }
     }
 }

@@ -18,6 +18,7 @@ public sealed partial class OIDDAServerSession
 
     readonly Dictionary<uint, Dictionary<string, AcceptedReport>> _reports = new();
     readonly OIDDAProviderGuard _validatorGuard = new("The metric validator", "the report is dropped");
+    readonly HashSet<string> _warnedServerOwned = new();
 
     /// <summary> Compares the reports with what the server knows. Null: no report is ever verified (see <see cref="OIDDAClientMetrics.Validator"/>). </summary>
     public IOIDDAMetricValidator MetricValidator { get; init; }
@@ -26,6 +27,7 @@ public sealed partial class OIDDAServerSession
     /// Handles a metric a client reported. The sender id comes from the network layer, never from the message, so a client
     /// can only report for itself. Invalid reports (not a metric the client may report, not a finite number, or refused by the <see cref="MetricValidator"/>) are
     /// counted and past the limit the client is removed (see <see cref="Kicked"/>); reports over the rate limit are only dropped.
+    /// Nothing is written before every check has passed, and a variable that the rules of OIDDA change is never written.
     /// </summary>
     public bool HandleReport(uint senderId, string name, float value, float now) => HandleReport(senderId, name, value, now, out _);
 
@@ -46,7 +48,17 @@ public sealed partial class OIDDAServerSession
                 return false;
             default:
                 // Too many reports: the gate already dropped it, and a client that is merely too fast is not punished.
+                _stats.ReportsLimited++;
                 return false;
+        }
+
+        if (_host.IsServerOwned(senderId, name))
+        {
+            // The list of the allowed metrics is wrong, not the client.
+            _stats.ReportsServerOwned++;
+            if (_warnedServerOwned.Add(name))
+                Debug.LogError($"[OIDDA Network] '{name}' is an allowed client metric, but the server decides its value (a rule changes it, or it is a variable of the group): clients cannot report it. Take it off the list.");
+            return false;
         }
 
         AcceptedReport previous = default;
@@ -62,6 +74,7 @@ public sealed partial class OIDDAServerSession
             catch (Exception e)
             {
                 _validatorGuard.Report(e);
+                _stats.ReportsUnverified++;
                 return false;
             }
 
@@ -75,26 +88,44 @@ public sealed partial class OIDDAServerSession
         }
 
         bool verified = check == OIDDAMetricCheck.Verified;
-        if (!verified && _gate.RequiresVerification(name)) return false;
+        if (!verified && _gate.RequiresVerification(name))
+        {
+            _stats.ReportsUnverified++;
+            return false;
+        }
         if (!_host.WriteMetric(senderId, name, clamped)) return false;
 
-        origin = verified ? OIDDAMetricOrigin.ServerVerified : OIDDAMetricOrigin.ClientReported;
+        origin = verified ? OIDDAMetricOrigin.Verified : OIDDAMetricOrigin.ClientReported;
         if (!_reports.TryGetValue(senderId, out known)) _reports[senderId] = known = new Dictionary<string, AcceptedReport>();
         known[name] = new AcceptedReport { Value = clamped, At = now, Origin = origin, Written = _host.TryReadMetric(senderId, name, out var written) ? written : clamped };
         return true;
     }
 
     /// <summary>
-    /// How far the value a variable of a client has now can be trusted. A metric that clients may report is never <see cref="OIDDAMetricOrigin.ServerComputed"/>, whoever wrote it last:
-    /// it is <see cref="OIDDAMetricOrigin.ServerVerified"/> while it still holds a verified report, and <see cref="OIDDAMetricOrigin.ClientReported"/> otherwise (also when it came
-    /// back with a saved profile).
+    /// How far the value a variable of a client has now can be trusted. A metric that clients may report is never <see cref="OIDDAMetricOrigin.ServerAuthoritative"/>, whoever wrote it last:
+    /// it is <see cref="OIDDAMetricOrigin.Verified"/> while it still holds a verified report, and <see cref="OIDDAMetricOrigin.ClientReported"/> otherwise (also when it came
+    /// back with a saved profile). <see cref="OIDDAMetricOrigin.Untrusted"/> for a client that has no player.
     /// </summary>
+    /// <remarks> It goes by the list of today: a value that a client reported when the metric was still allowed, and that came back with a saved profile, cannot be told apart. </remarks>
     public OIDDAMetricOrigin GetMetricOrigin(uint clientId, string name)
     {
-        if (_gate == null || name == null || !_gate.IsAllowed(name)) return OIDDAMetricOrigin.ServerComputed;
-        if (!_reports.TryGetValue(clientId, out var known) || !known.TryGetValue(name, out var report) || report.Origin != OIDDAMetricOrigin.ServerVerified) return OIDDAMetricOrigin.ClientReported;
+        if (string.IsNullOrEmpty(name) || (clientId != OIDDANetworkIds.Server && !_players.Contains(clientId))) return OIDDAMetricOrigin.Untrusted;
+
+        // Nobody reports for the player of the server.
+        if (clientId == OIDDANetworkIds.Server || _gate == null || !_gate.IsAllowed(name) || _host.IsServerOwned(clientId, name)) return OIDDAMetricOrigin.ServerAuthoritative;
+        if (!_reports.TryGetValue(clientId, out var known) || !known.TryGetValue(name, out var report) || report.Origin != OIDDAMetricOrigin.Verified) return OIDDAMetricOrigin.ClientReported;
 
         bool changed = _host.TryReadMetric(clientId, name, out var current) && current != report.Written;
-        return changed ? OIDDAMetricOrigin.ClientReported : OIDDAMetricOrigin.ServerVerified;
+        return changed ? OIDDAMetricOrigin.ClientReported : OIDDAMetricOrigin.Verified;
+    }
+
+    /// <summary>
+    /// The number a variable of a client has, only if it can be used as a proof (a ranking, a reward, the skill of a player): the server computed it or verified it. False, and 0, for what
+    /// a client only says, and for a variable that is not there or is not a number.
+    /// </summary>
+    public bool TryGetTrustedMetric(uint clientId, string name, out float value)
+    {
+        value = 0f;
+        return GetMetricOrigin(clientId, name) is OIDDAMetricOrigin.ServerAuthoritative or OIDDAMetricOrigin.Verified && _host.TryReadMetric(clientId, name, out value);
     }
 }

@@ -42,6 +42,9 @@ public readonly struct GroupInputs
 /// </summary>
 public static class OIDDAGroupVariables
 {
+    /// <summary> How the name of every one of them begins. </summary>
+    public const string Prefix = "Group.";
+
     /// <summary> Aggregated difficulty score of the players (0 easy .. 1 difficult). </summary>
     public const string Score = "Group.Score";
     /// <summary> Group intensity (aggregated players' intensity plus group boosts). </summary>

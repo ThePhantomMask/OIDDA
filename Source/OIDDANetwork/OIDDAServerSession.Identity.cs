@@ -10,22 +10,27 @@ public sealed partial class OIDDAServerSession
     /// <summary> Seconds a client that was already recognised stays so while the authenticator cannot answer. </summary>
     public const float AuthOutageSeconds = 60f;
 
-    // Every new credential costs an attempt, so a client cannot try them by the thousand: 5 at once, then one every 10 seconds.
-    const float MaxAttempts = 5f, AttemptsPerSecond = 0.1f;
     const float FirstRetry = 5f, LongestRetry = 60f;
+    const double SecondsBetweenReplayLogs = 60.0;
 
     /// <summary> What the server knows of the identity of a client. It has the credential in it: never log it. </summary>
     internal sealed class ClientIdentity
     {
         public OIDDAAuthStatus Status;
 
-        // Recognised: the profile, the credential that proved it, and when to check it again.
+        // Recognised: the profile, the credential that proved it, whether it was good for one use, and when to check it again.
         public string ProfileId, Credential;
+        public bool SingleUse;
         public float RecheckAt, UnavailableSince = -1f;
 
         // A credential being checked: the first one, or a new one in place of Credential.
         public string Candidate;
         public float CandidateAt, RetryDelay;
+        public bool CandidateSingleUse;
+
+        // The limits beyond this connection: whether the candidate must still take an attempt from them, and from whose.
+        public bool MustBegin, Begun;
+        public string Address, Account;
 
         // The candidate is good, but its player is still connected: what to do when that one leaves, without asking again.
         public string Waiting;
@@ -34,14 +39,21 @@ public sealed partial class OIDDAServerSession
         // The profile the player had until its credential expired. The player still has that state.
         public string Lapsed;
 
-        public float Attempts = MaxAttempts, AttemptsAt;
+        public float Attempts, AttemptsAt;
     }
 
     readonly Dictionary<uint, ClientIdentity> _identities = new();
     readonly Dictionary<uint, ClientIdentity> _expectedIdentities = new();
     readonly List<uint> _identityScratch = new();
     readonly OIDDAProviderGuard _authGuard = new("The player authenticator", "nobody is recognised without its answer, and it is asked again later");
+    readonly OIDDAProviderGuard _addressGuard = new("OIDDAPlayerAuth.AddressOf", "the client shares one limit with the others that have no address");
+    readonly OIDDAProviderGuard _accountGuard = new("OIDDAPlayerAuth.AccountOf", "the credential shares one limit with the others that have no account");
+    readonly OIDDALoginGuard _logins = new();
+    double _nextReplayLog = double.NegativeInfinity;
     bool _warnedProfileId;
+
+    /// <summary> What is remembered of the credentials beyond this session. </summary>
+    internal OIDDALoginGuard Logins { get => _logins; init => _logins = value; }
 
     /// <summary> Who says which player a client is. Null: the player key alone decides (see <see cref="OIDDAPlayerAuth.Authenticator"/>). </summary>
     public IOIDDAPlayerAuthenticator Authenticator { get; init; }
@@ -61,7 +73,8 @@ public sealed partial class OIDDAServerSession
 
     /// <summary>
     /// Takes a profile away from whoever is using it, at once: that client starts over without an identity, what it did since the last save is not saved, and the state kept for
-    /// a return is dropped. The saved profile stays (see <see cref="OIDDAProfileStore.Delete"/>). It does not stop a later login: the authenticator must refuse it.
+    /// a return is dropped. The saved profile stays (see <see cref="OIDDAProfileStore.Delete"/>). The credentials this server has accepted for the profile are refused from now on, without asking; a new
+    /// one is up to the authenticator, which must refuse it if the player is to stay out.
     /// </summary>
     /// <returns> False if nobody was using it. </returns>
     public bool RevokeProfile(string profileId)
@@ -69,6 +82,7 @@ public sealed partial class OIDDAServerSession
         if (profileId == null) return false;
 
         bool found = _parked.Remove(profileId);
+        if (Authenticator != null) _logins.SpendAllOf(profileId);
 
         foreach (var c in _identities.Values)
         {
@@ -110,30 +124,119 @@ public sealed partial class OIDDAServerSession
 
     IdentifyResult HandleCredential(uint id, string credential, float now)
     {
-        if (!_identities.TryGetValue(id, out var c)) _identities[id] = c = new ClientIdentity { AttemptsAt = now };
+        if (!_identities.TryGetValue(id, out var c)) _identities[id] = c = new ClientIdentity { Attempts = _logins.ConnectionBurst, AttemptsAt = now };
 
         // Sent again: nothing new to ask.
         if (c.ProfileId != null && credential == c.Credential) return IdentifyResult.Identified;
         if (credential == c.Candidate) return IdentifyResult.Pending;
 
-        c.Attempts = Math.Min(MaxAttempts, c.Attempts + Math.Max(0f, now - c.AttemptsAt) * AttemptsPerSecond);
-        c.AttemptsAt = now;
+        if (now > c.AttemptsAt)
+        {
+            c.Attempts = Math.Min(_logins.ConnectionBurst, c.Attempts + (now - c.AttemptsAt) * _logins.ConnectionPerSecond);
+            c.AttemptsAt = now;
+        }
         if (c.Attempts < 1f) return IdentifyResult.Rejected;
         c.Attempts -= 1f;
+
+        if (!OIDDATransport.Allows(id))
+        {
+            _stats.Refused++;
+            if (c.ProfileId == null) c.Status = OIDDAAuthStatus.NotProtected;
+            return IdentifyResult.Rejected;
+        }
+
+        if (_logins.IsSpent(credential)) return RefuseReplay(id, c);
 
         c.Candidate = credential;
         c.Waiting = null;
         c.RetryDelay = 0f;
+        c.MustBegin = true;
+        c.Begun = false;
+        c.Address = KeyFor(OIDDAPlayerAuth.AddressOf, id, _addressGuard);
+        c.Account = KeyFor(OIDDAPlayerAuth.AccountOf, credential, _accountGuard);
         return CheckCandidate(id, c, now);
+    }
+
+    // Null without a provider: then there is no such limit. What the provider cannot tell about has one limit for all of it, so that it is no way around.
+    static string KeyFor<T>(Func<T, string> provider, T of, OIDDAProviderGuard guard)
+    {
+        if (provider == null) return null;
+
+        try
+        {
+            return provider(of) ?? "";
+        }
+        catch (Exception e)
+        {
+            guard.Report(e);
+            return "";
+        }
+    }
+
+    // A credential that was good once. Somebody may have copied it, so it is said, but not at every try.
+    IdentifyResult RefuseReplay(uint id, ClientIdentity c)
+    {
+        _stats.Refused++;
+        _stats.Replayed++;
+        if (c.ProfileId == null) c.Status = OIDDAAuthStatus.Replayed;
+
+        double time = OIDDAProviderGuard.Clock();
+        if (time >= _nextReplayLog)
+        {
+            _nextReplayLog = time + SecondsBetweenReplayLogs;
+            Debug.LogWarning($"[OIDDA Network] Client {id} sent a credential that was used up, replaced or withdrawn: it is refused. If it goes on, somebody may have copied it.");
+        }
+        return IdentifyResult.Rejected;
     }
 
     IdentifyResult CheckCandidate(uint id, ClientIdentity c, float now)
     {
-        if (c.Waiting != null && now < c.WaitingUntil) return UseWaiting(id, c, now);
-        c.Waiting = null;
+        if (c.Waiting != null)
+        {
+            if (now < c.WaitingUntil) return UseWaiting(id, c, now);
 
-        var answer = Ask(id, c.Candidate, c.ProfileId);
+            c.Waiting = null;
+            if (c.CandidateSingleUse)
+            {
+                // Its time ended while it waited, and it cannot be asked about twice.
+                c.Candidate = null;
+                if (c.ProfileId == null) c.Status = OIDDAAuthStatus.Expired;
+                return IdentifyResult.Rejected;
+            }
+        }
+
+        if (c.MustBegin)
+        {
+            if (!_logins.TryBegin(ref c.Address, ref c.Account))
+            {
+                c.CandidateAt = now; // at the next update
+                if (c.ProfileId == null) c.Status = OIDDAAuthStatus.Throttled;
+                return IdentifyResult.Pending;
+            }
+            c.MustBegin = false;
+            c.Begun = true;
+        }
+
+        var candidate = c.Candidate;
+        var answer = Ask(id, candidate, c.ProfileId);
         if (!IsCurrent(id, c) || c.Candidate == null) return IdentifyResult.Rejected; // the game removed the client, or its profile, from the authenticator
+
+        if (answer.Status == OIDDAAuthStatus.Accepted)
+        {
+            if (c.Begun) _logins.WasGood(c.Address, c.Account);
+            c.Begun = false;
+
+            // While the answer was on its way the same ticket may have been used by another client, or withdrawn.
+            if (_logins.IsSpent(candidate))
+            {
+                c.Candidate = null;
+                return RefuseReplay(id, c);
+            }
+
+            _logins.Remember(candidate, answer.ProfileId);
+            if (answer.SingleUse) _logins.Spend(candidate);
+            c.CandidateSingleUse = answer.SingleUse;
+        }
 
         switch (answer.Status)
         {
@@ -143,7 +246,9 @@ public sealed partial class OIDDAServerSession
                 return UseWaiting(id, c, now);
 
             case OIDDAAuthStatus.Accepted when c.ProfileId == answer.ProfileId:
+                _logins.Spend(c.Credential); // the new one takes its place
                 c.Credential = c.Candidate;
+                c.SingleUse = c.CandidateSingleUse;
                 c.Candidate = null;
                 Renew(c, answer, now);
                 return IdentifyResult.Identified;
@@ -190,6 +295,7 @@ public sealed partial class OIDDAServerSession
 
         c.ProfileId = profileId;
         c.Credential = c.Candidate;
+        c.SingleUse = c.CandidateSingleUse;
         c.RecheckAt = c.WaitingUntil;
         c.Candidate = c.Waiting = null;
         c.UnavailableSince = -1f;
@@ -201,6 +307,12 @@ public sealed partial class OIDDAServerSession
 
     void Recheck(uint id, ClientIdentity c, float now)
     {
+        if (c.SingleUse)
+        {
+            Lapse(id, c); // the ticket is used up: asking about it again would only tell that
+            return;
+        }
+
         var answer = Ask(id, c.Credential, c.ProfileId);
         if (!IsCurrent(id, c) || c.ProfileId == null) return;
 
@@ -219,6 +331,7 @@ public sealed partial class OIDDAServerSession
                 break;
 
             case OIDDAAuthStatus.Expired:
+                _logins.Spend(c.Credential);
                 Lapse(id, c);
                 break;
 
@@ -257,6 +370,7 @@ public sealed partial class OIDDAServerSession
     void Revoke(uint id, ClientIdentity c, OIDDAAuthStatus status)
     {
         Unbind(id);
+        _logins.Spend(c.Credential);
         c.ProfileId = c.Credential = c.Candidate = c.Waiting = c.Lapsed = null;
         c.Status = status;
         _stats.Revoked++;
@@ -323,9 +437,15 @@ public sealed partial class OIDDAServerSession
             c.Waiting = c.ProfileId;
             c.WaitingUntil = c.RecheckAt;
             c.Candidate = c.Credential;
+            c.CandidateSingleUse = c.SingleUse;
+            c.MustBegin = c.Begun = false; // it was good already
             c.ProfileId = null;
             CheckCandidate(id, c, now);
-            if (c.ProfileId != null) c.Candidate = next;
+            if (c.ProfileId != null && next != null)
+            {
+                c.Candidate = next;
+                c.MustBegin = true;
+            }
         }
     }
 

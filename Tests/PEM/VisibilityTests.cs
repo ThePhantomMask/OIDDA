@@ -116,6 +116,18 @@ static partial class PemTests
             Check($"VIEW D6 it can withdraw a profile while it is asked (to all {(toAll ? "on" : "off")})", done && !threw && clients.All(c => g.Frame(c).Players.ContainsKey(c)) && !g.Broken);
         }
 
+        // ---- Clients that leave and come back.
+        {
+            using var g = new GroupServer(OIDDAGroupVisibility.OwnGroup, true, false); g.S.Sync.HandleIdentify(1, Server.Key); g.S.Manager.SetPlayerGroup(1, B); g.Tick(); bool before = g.Seen(1) == "p1,3 gB"; g.S.Connect(2, 3, 4); g.Tick(); g.S.Connect(2, 3, 4, 5); g.Tick(); string fresh = g.Seen(5); bool hidden = !g.Holds(5, A) && !g.Holds(5, B);
+            g.S.Sync.HandleIdentify(5, Server.Key); g.Tick(); Check("VIEW F1 a player that comes back: a stranger of group 0 until it is recognised, and then its group again and no other", before && fresh == "p0,4,5 g0" && hidden && g.Seen(5) == "p3,5 gB" && !g.Holds(5, A), $"{fresh} {g.Seen(5)}");
+            g.S.Connect(1, 2, 3, 4); g.Tick(); Check("VIEW F2 ... and another client with the old id sees nothing of it", g.Seen(1) == "p0,1,4 g0" && !g.Holds(1, B), g.Seen(1));
+        }
+        {
+            using var g = new GroupServer(OIDDAGroupVisibility.AuthorizedGroups, true, false); var cache = new OIDDAStateCache(new ServerClient { LocalClientId = 1 }); bool may = true; OIDDAGroupAccess.Authorizer = (c, x) => x == A || (c == 1 && x == B && may); g.Tick(); cache.Apply(g.Bytes[1], 0); bool had = cache.TryGetGroupState(B, out _) && cache.TryGetPlayerState(3, out _);
+            may = false; g.Tick(); bool sent = g.Holds(1, B); cache.Apply(g.Bytes[1], 0); Check("VIEW F3 a permission that is withdrawn: not in the next message, and not in what the client keeps", had && !sent && !cache.TryGetGroupState(B, out _) && !cache.TryGetPlayerState(3, out _) && cache.TryGetGroupState(A, out _));
+            cache.Clear(); Check("VIEW F4 ... and after a disconnection nothing is left, in any field", cache.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).All(f => f.GetValue(cache) is not OIDDAStateFrame x || x.Players.Count + x.Groups.Count + x.PlayerGroups.Count == 0));
+        }
+
         // ---- The messages are shared.
         {
             using var g = new GroupServer(OIDDAGroupVisibility.OwnGroup, true, false); g.Tick(); Check("VIEW E1 the clients that see the same get one message", g.Messages == 3 && ReferenceEquals(g.Bytes[1], g.Bytes[2]) && !ReferenceEquals(g.Bytes[1], g.Bytes[3]), $"{g.Messages}");
