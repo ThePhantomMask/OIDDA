@@ -93,10 +93,13 @@ public sealed partial class OIDDAServerSession
             _stats.ReportsUnverified++;
             return false;
         }
+
+        if (!_reports.TryGetValue(senderId, out known)) _reports[senderId] = known = new Dictionary<string, AcceptedReport>();
         if (!_host.WriteMetric(senderId, name, clamped)) return false;
 
         origin = verified ? OIDDAMetricOrigin.Verified : OIDDAMetricOrigin.ClientReported;
-        if (!_reports.TryGetValue(senderId, out known)) _reports[senderId] = known = new Dictionary<string, AcceptedReport>();
+        // The write runs the rules, and with them code of the game: if it took the client out, or its profile away, what the variable has now is not this report.
+        if (!_reports.TryGetValue(senderId, out var still) || !ReferenceEquals(still, known)) return true;
         known[name] = new AcceptedReport { Value = clamped, At = now, Origin = origin, Written = _host.TryReadMetric(senderId, name, out var written) ? written : clamped };
         return true;
     }
@@ -106,7 +109,10 @@ public sealed partial class OIDDAServerSession
     /// it is <see cref="OIDDAMetricOrigin.Verified"/> while it still holds a verified report, and <see cref="OIDDAMetricOrigin.ClientReported"/> otherwise (also when it came
     /// back with a saved profile). <see cref="OIDDAMetricOrigin.Untrusted"/> for a client that has no player.
     /// </summary>
-    /// <remarks> It goes by the list of today: a value that a client reported when the metric was still allowed, and that came back with a saved profile, cannot be told apart. </remarks>
+    /// <remarks>
+    /// It says who writes the variable, not what the value was computed from: a variable that a rule changes is <see cref="OIDDAMetricOrigin.ServerAuthoritative"/> also when the rule looked at a metric
+    /// that a client reported (see <see cref="OIDDANetworkSync.OnlyVerifiedMetrics"/>). It goes by the list of today: a value that a client reported when the metric was still allowed, and that came back with a saved profile, cannot be told apart.
+    /// </remarks>
     public OIDDAMetricOrigin GetMetricOrigin(uint clientId, string name)
     {
         if (string.IsNullOrEmpty(name) || (clientId != OIDDANetworkIds.Server && !_players.Contains(clientId))) return OIDDAMetricOrigin.Untrusted;

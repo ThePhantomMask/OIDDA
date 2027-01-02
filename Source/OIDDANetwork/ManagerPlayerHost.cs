@@ -76,13 +76,26 @@ public sealed class ManagerPlayerHost : IOIDDAPlayerHost
         return context != null && context.HasStore && OIDDAValue.TryToFloat(context.Store.GetValue<object>(name), out value);
     }
 
-    // What a rule changes, and what the group publishes. Looked up each time, because the config can change while the game runs.
+    // What a rule changes, the risk a forecast writes, and what the group publishes. Looked up each time, because the config can change while the game runs.
     public bool IsServerOwned(uint playerId, string name)
     {
         if (name.StartsWith(OIDDAGroupVariables.Prefix, System.StringComparison.Ordinal)) return true;
 
         var context = Manager.GetContext(playerId);
-        return context != null && (Changes(context.Director?.currentConfig?.Rules, name) || Changes(Manager.GetGroup(context.GroupId)?.Director?.currentConfig?.Rules, name));
+        if (context == null) return false;
+
+        var config = context.Director?.currentConfig;
+        return Forecasts(config, name) || Changes(config?.Rules, name) || Changes(Manager.GetGroup(context.GroupId)?.Director?.currentConfig?.Rules, name);
+    }
+
+    // OIDDA writes the risk only when it changes: a value of a client in its place would stay there.
+    static bool Forecasts(OIDDAConfig config, string name)
+    {
+        if (config == null || !config.UseForecast || config.Forecasts == null) return false;
+
+        for (int f = 0; f < config.Forecasts.Count; f++)
+            if (config.Forecasts[f]?.OutputVariable == name) return true;
+        return false;
     }
 
     static bool Changes(List<Rule> rules, string name)

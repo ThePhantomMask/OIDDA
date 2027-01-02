@@ -39,6 +39,12 @@ public sealed class OIDDAMetricGate
     /// <summary> The metrics of the list that are closed because their settings are wrong. Look at it at start-up: it should be empty. </summary>
     public IReadOnlyCollection<string> Misconfigured => _misconfigured;
 
+    /// <summary> On: every metric of the list must be verified, whatever its own <see cref="AllowedClientMetric.RequireVerification"/> says (see <see cref="OIDDANetworkSync.OnlyVerifiedMetrics"/>). </summary>
+    public bool RequireVerification { get; init; }
+
+    /// <summary> The metrics clients may report. </summary>
+    internal IReadOnlyCollection<string> AllowedNames => _allowed.Keys;
+
     /// <param name="allowed">Metrics clients may report. Empty means none.</param>
     /// <param name="maxReportsPerSecond">Reports per second and per client, at most <see cref="HighestRate"/>. 0 or less rejects everything.</param>
     public OIDDAMetricGate(IEnumerable<AllowedClientMetric> allowed, int maxReportsPerSecond) : this(allowed, maxReportsPerSecond, null) { }
@@ -67,14 +73,15 @@ public sealed class OIDDAMetricGate
             }
 
             if (_misconfigured.Contains(metric.Name)) continue;
-            if (_allowed.ContainsKey(metric.Name)) Debug.LogWarning($"[OIDDA Network] The allowed client metric '{metric.Name}' is on the list more than once: the last one counts.");
+            bool twice = _allowed.TryGetValue(metric.Name, out var first);
+            if (twice) Debug.LogWarning($"[OIDDA Network] The allowed client metric '{metric.Name}' is on the list more than once: the last one counts, and it must be verified if any of them says so.");
 
             _allowed[metric.Name] = new Allowed
             {
                 Min = metric.Min,
                 Max = metric.Max,
                 PerSecond = metric.MaxPerSecond,
-                RequireVerification = metric.RequireVerification
+                RequireVerification = metric.RequireVerification || (twice && first.RequireVerification)
             };
         }
 
@@ -100,7 +107,7 @@ public sealed class OIDDAMetricGate
     /// <summary> True if clients may report this metric. </summary>
     public bool IsAllowed(string name) => name != null && _allowed.ContainsKey(name);
 
-    internal bool RequiresVerification(string name) => _allowed.TryGetValue(name, out var metric) && metric.RequireVerification;
+    internal bool RequiresVerification(string name) => _allowed.TryGetValue(name, out var metric) && (RequireVerification || metric.RequireVerification);
 
     /// <summary>
     /// Decides whether to accept or reject a value received from a sender

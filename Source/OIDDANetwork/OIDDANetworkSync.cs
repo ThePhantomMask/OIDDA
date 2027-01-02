@@ -58,6 +58,9 @@ public class OIDDANetworkSync : Script
     [EditorDisplay("Client metrics"), Tooltip("Metrics that no client may ever report, even if they are in the list above. Put here what decides who wins.")]
     public List<string> ServerOnlyMetrics = new();
 
+    [EditorDisplay("Client metrics"), Tooltip("On: a metric of a client is used only if the game's OIDDAClientMetrics.Validator verified it, as if every metric of the list had Require Verification. Then no score, rule, Director or group ever works on what a client only says. Without a validator no report is used. Turn it on in a competitive game. Off by default. Read when the script starts.")]
+    public bool OnlyVerifiedMetrics = false;
+
     // Test seams: where state and reports go when they are not sent through the network.
     internal Action<byte[], uint[], bool> StateSender; // payload, targets, reliable
     internal Func<string, float, bool> ReportSender;
@@ -97,6 +100,9 @@ public class OIDDANetworkSync : Script
     // With an authenticator, the clients it recognised. Same life as the keys.
     private static readonly Dictionary<uint, OIDDAServerSession.ClientIdentity> _keptIdentities = new();
 
+    // How the clients behaved in this run of the server: a client that was removed stays out when the level changes.
+    private static readonly OIDDAServerSession.Conduct _conduct = new();
+
     // The credentials travel in clear unless the game says otherwise: said once.
     private static bool _warnedClear;
 
@@ -112,6 +118,7 @@ public class OIDDANetworkSync : Script
     internal static void ForgetActive()
     {
         ForgetKeys();
+        _conduct.Clear();
         _active = null;
         _warnedOff = _warnedClear = false;
     }
@@ -155,7 +162,7 @@ public class OIDDANetworkSync : Script
 
         NetworkReplicator.AddObject(this);
 
-        _gate = AllowClientMetrics ? new OIDDAMetricGate(AllowedClientMetrics, MaxReportsPerSecond, ServerOnlyMetrics) : null;
+        _gate = AllowClientMetrics ? new OIDDAMetricGate(AllowedClientMetrics, MaxReportsPerSecond, ServerOnlyMetrics) { RequireVerification = OnlyVerifiedMetrics } : null;
 
         NetworkManager.ClientConnected += OnClientConnected;
         NetworkManager.ClientDisconnected += OnClientDisconnected;
@@ -338,6 +345,8 @@ public class OIDDANetworkSync : Script
             ForgetKeys();
         }
 
+        if (state is NetworkConnectionState.Offline or NetworkConnectionState.Connecting) _conduct.Clear(); // another run gives out the same client ids again
+
         // The engine ignores AddObject while it is offline and forgets every object when it stops, so the script registers itself
         // each time the network starts (Connecting comes before any message). Adding it twice does nothing.
         if (!NetworkManager.IsOffline) NetworkReplicator.AddObject(this);
@@ -383,6 +392,7 @@ public class OIDDANetworkSync : Script
             {
                 Authenticator = OIDDAPlayerAuth.Authenticator,
                 Logins = OIDDAPlayerAuth.Shared,
+                ClientConduct = _conduct,
                 MetricValidator = OIDDAClientMetrics.Validator
             };
             WarnAboutSettings(manager);
@@ -434,11 +444,48 @@ public class OIDDANetworkSync : Script
             Debug.LogWarning("[OIDDA Network] Nothing says that the connection is protected (OIDDATransport.Security): the default driver of the engine sends the credentials in clear, and whoever reads the traffic can copy them. Use tickets that are short-lived and good for one use, or a protected transport.");
         }
 
-        var metrics = manager.Director?.currentConfig?.Metrics;
-        if (_gate == null || metrics == null) return;
+        if (_gate == null) return;
+
+        if (OIDDAClientMetrics.Validator == null)
+        {
+            var never = new List<string>();
+            foreach (var name in _gate.AllowedNames)
+                if (_gate.RequiresVerification(name)) never.Add(name);
+            if (never.Count > 0)
+                Debug.LogError($"[OIDDA Network] The allowed client metrics '{string.Join("', '", never)}' must be verified, and OIDDAClientMetrics.Validator is not set: no report of them is ever used.");
+        }
+
+        var config = manager.Director?.currentConfig;
+        WarnAboutRules(config?.Rules);
+
+        var metrics = config?.Metrics;
+        if (metrics == null) return;
         foreach (var metric in metrics)
             if (metric != null && metric.Dimension == ExperienceDimension.Performance && _gate.IsAllowed(metric.MetricName) && !_gate.RequiresVerification(metric.MetricName))
                 Debug.LogWarning($"[OIDDA Network] '{metric.MetricName}' measures the performance of the player, and clients may report it without any check: a modified client can choose its own difficulty. Turn on its Require Verification, or compute it on the server.");
+    }
+
+    // A rule that decides on what a client only says is in the hands of that client.
+    private void WarnAboutRules(List<Rule> rules)
+    {
+        if (rules == null) return;
+
+        foreach (var rule in rules)
+        {
+            if (rule == null) continue;
+            WarnAboutCondition(rule.RuleName, rule.Condition);
+            if (rule.RuleExceptions == null) continue;
+            foreach (var exception in rule.RuleExceptions) WarnAboutCondition(rule.RuleName, exception?.Condition);
+        }
+    }
+
+    private void WarnAboutCondition(string rule, RuleCondition condition)
+    {
+        if (condition?.Clauses == null) return;
+
+        foreach (var clause in condition.Clauses)
+            if (clause != null && _gate.IsAllowed(clause.MetricName) && !_gate.RequiresVerification(clause.MetricName))
+                Debug.LogWarning($"[OIDDA Network] The rule '{rule}' depends on '{clause.MetricName}', and clients may report it without any check: a modified client decides when the rule acts. Turn on Only Verified Metrics, or the Require Verification of the metric, or compute it on the server.");
     }
 
     // Clients the manager refused are a configuration problem worth a warning (once per change, not every tick).
@@ -629,6 +676,7 @@ public class OIDDANetworkSync : Script
         // What it sent before there was a session: nobody will ask for it.
         _keptKeys.Remove(id);
         _keptIdentities.Remove(id);
+        if (_session == null) _conduct.ByClient.Remove(id); // a session does it by itself, and remembers the player
 
         var manager = OIDDAPlugin.Instance?.Manager;
         if (manager && manager.DebugMode)

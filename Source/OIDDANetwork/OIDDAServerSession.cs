@@ -185,15 +185,38 @@ public sealed partial class OIDDAServerSession
     readonly List<uint> _pendingScratch = new();
 
     // Invalid metric reports: how many a client sent in the current window, and when the window began.
-    struct Violations
+    internal struct Violations
     {
         public int Count;
         public float WindowStart;
     }
 
-    readonly Dictionary<uint, Violations> _violations = new();
+    /// <summary> How the clients behaved. It lives as long as a run of the server: a new level, or a player that connects again, does not start clean. </summary>
+    internal sealed class Conduct
+    {
+        /// <summary> Most players remembered after they left. Beyond it the oldest is forgotten: without an authenticator a client can make up as many keys as it likes. </summary>
+        public const int MaxPlayers = 1024;
+
+        public readonly HashSet<uint> Kicked = new();
+        public readonly Dictionary<uint, Violations> ByClient = new();
+        public readonly Dictionary<string, Violations> ByPlayer = new();
+
+        public void Clear()
+        {
+            Kicked.Clear();
+            ByClient.Clear();
+            ByPlayer.Clear();
+        }
+    }
+
+    readonly Conduct _conduct = new();
+
+    /// <summary> What is remembered of the clients beyond this session. </summary>
+    internal Conduct ClientConduct { get => _conduct; init => _conduct = value; }
+
+    Dictionary<uint, Violations> _violations => _conduct.ByClient;
+    HashSet<uint> _kicked => _conduct.Kicked;
     readonly HashSet<uint> _warnedInvalid = new();
-    readonly HashSet<uint> _kicked = new();
     readonly int _maxViolations;
     readonly float _violationWindow;
     uint[] _allTargets = System.Array.Empty<uint>();
@@ -241,7 +264,7 @@ public sealed partial class OIDDAServerSession
 
     /// <summary>
     /// Clients that were removed from OIDDA for repeated invalid metric reports and are still connected to the network. They get
-    /// no state, their reports are ignored and they are not registered again until they disconnect.
+    /// no state, their reports are ignored and they are not registered again until they disconnect, not even in the next level.
     /// </summary>
     public IReadOnlyCollection<uint> Kicked => _kicked;
 
@@ -275,6 +298,7 @@ public sealed partial class OIDDAServerSession
         _now = now;
         _host.SetDefaultPlayerIsReal(defaultPlayerIsReal);
         PurgeExpired(now);
+        PurgeConduct(now);
         RetryLoads(now);
         Autosave(now);
 
@@ -482,6 +506,7 @@ public sealed partial class OIDDAServerSession
                 return false;
         }
 
+        _reports.Remove(id); // as above: nobody verified what is in a profile
         if (!_host.RestoreProfile(id, profile))
         {
             // The profile is good (the store has checked it), so what failed is putting it into the player: it must not be lost for that.
@@ -525,6 +550,7 @@ public sealed partial class OIDDAServerSession
     {
         if (_keyByPlayer.TryGetValue(id, out var key))
         {
+            if (_violations.TryGetValue(id, out var violations)) RememberConduct(key, violations);
             if (_saveProfiles) SaveProfile(id, key);
 
             bool unloaded = _unloaded.Contains(id);
@@ -614,6 +640,7 @@ public sealed partial class OIDDAServerSession
     {
         _keyByPlayer[senderId] = key;
         _playerByKey[key] = senderId;
+        RecallConduct(senderId, key);
         if (goesOn) return IdentifyResult.Identified;
 
         var result = IdentifyResult.Identified;
@@ -627,6 +654,7 @@ public sealed partial class OIDDAServerSession
                 _stats.Resumed++;
                 result = IdentifyResult.Resumed;
                 _needReliable.Add(senderId); // their state jumped back: make sure they get it
+                _reports.Remove(senderId); // what was verified was in the state it had before
                 if (parked.Unloaded) _unloaded.Add(senderId);
             }
         }
@@ -862,7 +890,7 @@ public sealed partial class OIDDAServerSession
 
         if (violations.Count > _maxViolations)
         {
-            Kick(senderId);
+            Kick(senderId, now);
             return;
         }
 
@@ -871,8 +899,10 @@ public sealed partial class OIDDAServerSession
 
     // Takes a client out of OIDDA. The engine can cut it off (NetworkPeer.Disconnect) but then keeps it in the list of the server, so it stays connected to the network: it gets
     // no state, its reports are ignored, and it is not registered again. Its state is not kept for a return and its profile is not saved.
-    void Kick(uint id)
+    void Kick(uint id, float now)
     {
+        // If the player connects again the next invalid report is enough.
+        if (_keyByPlayer.TryGetValue(id, out var key)) RememberConduct(key, new Violations { Count = _maxViolations, WindowStart = now });
         _host.UnregisterPlayer(id);
 
         Unbind(id);
@@ -886,6 +916,51 @@ public sealed partial class OIDDAServerSession
         _rejected.Clear();
 
         Debug.LogWarning($"OIDDA: client {id} was removed for repeated invalid metric reports. It stays connected to the network, but OIDDA ignores it from now on.");
+    }
+
+    // By the key or the profile of the player: the next connection has another client id. Whoever never said who it is starts clean.
+    void RememberConduct(string key, Violations violations)
+    {
+        if (violations.Count == 0) return;
+
+        var known = _conduct.ByPlayer;
+        if (known.Count >= Conduct.MaxPlayers && !known.ContainsKey(key))
+        {
+            string oldest = null;
+            float earliest = float.PositiveInfinity;
+            foreach (var pair in known)
+            {
+                if (pair.Value.WindowStart >= earliest) continue;
+                earliest = pair.Value.WindowStart;
+                oldest = pair.Key;
+            }
+            if (oldest != null) known.Remove(oldest);
+        }
+        known[key] = violations;
+    }
+
+    void RecallConduct(uint id, string key)
+    {
+        if (!_conduct.ByPlayer.Remove(key, out var before)) return;
+
+        // What it did before it said who it was counts too.
+        if (_violations.TryGetValue(id, out var since))
+        {
+            before.Count += since.Count;
+            before.WindowStart = System.Math.Min(before.WindowStart, since.WindowStart);
+        }
+        before.Count = System.Math.Min(before.Count, _maxViolations);
+        if (before.Count > 0) _violations[id] = before;
+    }
+
+    void PurgeConduct(float now)
+    {
+        if (_conduct.ByPlayer.Count == 0) return;
+
+        _keyScratch.Clear();
+        foreach (var pair in _conduct.ByPlayer)
+            if (now - pair.Value.WindowStart > _violationWindow) _keyScratch.Add(pair.Key);
+        for (int i = 0; i < _keyScratch.Count; i++) _conduct.ByPlayer.Remove(_keyScratch[i]);
     }
 
     // A metric name as it may be shown in the log: cut to the longest allowed name, and only plain characters (others could pass for the end of the line).

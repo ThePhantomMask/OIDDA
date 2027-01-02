@@ -42,6 +42,7 @@ static partial class PemTests
         ("Gate", _ => GateTests()),
         ("Metric", _ => MetricTests()),
         ("Trust", _ => TrustTests()),
+        ("Integrity", _ => IntegrityTests()),
         ("Visibility", _ => VisibilityTests()),
         ("Provider", _ => ProviderTests()),
         ("Fuzz", _ => FuzzTests()),
