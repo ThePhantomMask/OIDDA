@@ -124,7 +124,7 @@ static partial class PemTests
             string Print(Action<OIDDAConfig> change, bool reads = true, DDEE d = null)
             {
                 var rule = new Rule { RuleName = "r", Type = RuleType.All }; if (reads) rule.Condition = new RuleCondition { Clauses = new() { new ConditionClause { MetricName = "risk" } } };
-                var c = new OIDDAConfig(); change(c); return ConfigFingerprint.OfRule(rule, c, 0.3f, 0.7f, 30f, 60f, d);
+                var c = new OIDDAConfig { DirectorUpdateInterval = 0f }; change(c); return ConfigFingerprint.OfRule(rule, c, 0.3f, 0.7f, 30f, 60f, d);
             }
             Action<OIDDAConfig> With(float horizon) => c => { c.UseForecast = true; c.Forecasts.Add(new ResourceForecast { VariableName = "health", OutputVariable = "risk", HorizonSeconds = horizon }); };
             Check("FORECAST C1 the settings of a forecast count for a rule that reads it, and only for it", new[] { Print(_ => { }), Print(With(10f)), Print(With(20f)) }.Distinct().Count() == 3 && Print(_ => { }, false) == Print(With(10f), false));

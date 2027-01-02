@@ -159,9 +159,52 @@ static partial class PemTests
             Check("DDEE B9 AddIntensity replaced: the game goes through it", m.Intensity == 20f, $"{m.Intensity}");
         }
 
+        // ---- The Director group of the config: UseDirector is its switch, and the interval starts from the value of the settings.
+        {
+            // Evaluations in 5 s (50 frames), with this interval in the settings and this change in the config.
+            int Count(float settings, Action<OIDDAConfig> change = null)
+            {
+                var (x, _, c) = Game(100f, 5f); c.UseDirector = true; c.DirectorUpdateInterval = new OIDDAConfig().DirectorUpdateInterval; change?.Invoke(c); x.Plugin.Settings.UpdateInterval = settings;
+                var m = x.Of(x.Load(null)); var d = new FrameDirector(); m.Director = d; x.Run(5f); return d.Evaluations;
+            }
+            int plainCount = Count(1f), faster = Count(0.5f);
+            Check("DDEE E1 the interval of the Director starts from the initial value of that of the OIDDASettings, and is not 0", new OIDDAConfig().DirectorUpdateInterval == new OIDDASettings().UpdateInterval && new OIDDASettings().UpdateInterval == 1f && plainCount is >= 4 and <= 5, $"{new OIDDAConfig().DirectorUpdateInterval} {plainCount}");
+            int own = Count(1f, c => c.DirectorUpdateInterval = 0.5f), frame = Count(1f, c => c.DirectorUpdateInterval = 0f);
+            Check("DDEE E2 ... then it is its own: only the config changes it, also to 0 = every frame", faster == plainCount && own is >= 9 and <= 11 && frame >= 50, $"{faster} {own} {frame}");
+
+            float Saved(string json) => FlaxEngine.Json.JsonSerializer.Deserialize<OIDDAConfig>(json).DirectorUpdateInterval;
+            Check("DDEE E3 a config saved with an interval keeps it, also 0; one saved without it takes the initial value", Saved("{\"DirectorUpdateInterval\": 0.5}") == 0.5f && Saved("{\"DirectorUpdateInterval\": 0.0}") == 0f && Saved("{\"UseDirector\": true}") == 1f);
+
+            // Everything of the group changed, with UseDirector off: the same game as without touching it.
+            (string trace, int frames, string print) Off(Action<OIDDAConfig> change)
+            {
+                var (x, g, c) = Game(1000f, 5f, RuleOn("v", new GameplayValue(1f), type: RuleType.All), RuleOn("v", new GameplayValue(100f), type: RuleType.Director)); c.UseDirector = false; c.UseDDASmoothing = true; change?.Invoke(c);
+                var m = x.Of(x.Load(null)); var d = new FrameDirector(); m.Director = d; var trace = new List<string>();
+                for (int i = 0; i < 60; i++) { m.AddDirectorIntensity(50f); m.ReportCombat(); x.Run(0.5f); trace.Add($"{g.Values["v"]} {m.Intensity} {m.DirectorState} {m.IsShouldSpawnEncounter} {m.IsInFlowState}"); }
+                return (string.Join("|", trace), d.Frames, ConfigFingerprint.OfRule(c.Rules[0], c, 0.3f, 0.7f, 30f, 60f, d));
+            }
+            var plain = Off(null); var touched = Off(c => { c.UseDirectorSmoothing = false; c.OverrideDirectorSmoothing = true; c.DirectorSmoothingSpeed = 0.9f; c.DirectorUpdateInterval = 0.1f; });
+            Check("DDEE E4 UseDirector off: the Director never runs, and its settings change nothing", plain == touched && plain.frames == 0 && plain.trace.Contains("Build") && !plain.trace.EndsWith("1000 0 Build True False"), $"{plain.frames} {touched.frames}");
+
+            // What the editor shows cannot be tried here, only the conditions it reads.
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            bool Shown(OIDDAConfig c, string name)
+            {
+                var condition = (string)typeof(OIDDAConfig).GetField(name).GetCustomAttributesData().Single(a => a.AttributeType == typeof(VisibleIfAttribute)).ConstructorArguments[0].Value;
+                return (bool)(typeof(OIDDAConfig).GetField(condition, any)?.GetValue(c) ?? typeof(OIDDAConfig).GetProperty(condition, any).GetValue(c));
+            }
+            string Show(bool director, bool smoothing, bool over)
+            {
+                var c = new OIDDAConfig { UseDirector = director, UseDirectorSmoothing = smoothing, OverrideDirectorSmoothing = over };
+                return string.Concat(new[] { "UseDirectorSmoothing", "OverrideDirectorSmoothing", "DirectorSmoothingSpeed", "DirectorUpdateInterval" }.Select(n => Shown(c, n) ? '1' : '0'));
+            }
+            Check("DDEE E5 the other settings of the Director are shown only with UseDirector on", Show(false, true, true) == "0000" && Show(true, true, true) == "1111" && Show(true, true, false) == "1101" && Show(true, false, true) == "1001",
+                $"{Show(false, true, true)} {Show(true, true, true)} {Show(true, true, false)} {Show(true, false, true)}");
+        }
+
         // ---- Saved learning.
         {
-            string Print(DDEE d, RuleType type = RuleType.All) => ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, new OIDDAConfig(), 0.3f, 0.7f, 30f, 60f, d);
+            string Print(DDEE d, RuleType type = RuleType.All) => ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, new OIDDAConfig { DirectorUpdateInterval = 0f }, 0.3f, 0.7f, 30f, 60f, d);
             Check("DDEE C1 the standard Director keeps the fingerprint it had before DDEE: old saves are still good", Print(new DirectorManager()) == "2efd40442f618c95", Print(new DirectorManager()));
             Check("DDEE C2 a custom Director has its own, and another when its settings change", new[] { Print(new DirectorManager()), Print(new PlainDirector()), Print(new ScriptedDirector()), Print(new ScriptedDirector { Setting = 2f }) }.Distinct().Count() == 4);
             Check("DDEE C4 the emotions and the play styles in use count too", new[] { Print(new DirectorManager()), Print(new DirectorManager { UseEmotions = false }), Print(new DirectorManager { UsePlayerProfile = false }), Print(new CalmDirector()), Print(new TirelessDirector()) }.Distinct().Count() == 5);

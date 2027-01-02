@@ -17,7 +17,7 @@ static partial class PemTests
     sealed class World
     {
         public const float Decay = 40f;
-        public readonly OIDDAConfig Config = new();
+        public readonly OIDDAConfig Config = new() { DirectorUpdateInterval = 0f }; // at every frame, whatever the default is
         public readonly GameplayGlobals Globals = new();
         public OIDDAManager Manager;
         public float[] Push;

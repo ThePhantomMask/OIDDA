@@ -120,7 +120,7 @@ static partial class PemTests
             // Every setting of the Director, one at a time.
             string With(RuleType type, bool on, Action<OIDDAConfig, DirectorManager> change)
             {
-                var c = new OIDDAConfig { UseDirector = on, UseDDASmoothing = false, UseDirectorSmoothing = false, UseExperienceModel = true }; c.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall;
+                var c = new OIDDAConfig { UseDirector = on, UseDDASmoothing = false, UseDirectorSmoothing = false, UseExperienceModel = true, DirectorUpdateInterval = 0f }; c.ExperienceSettings.DdaScoreSource = DdaScoreSource.Overall;
                 var d = new DirectorManager(); change?.Invoke(c, d);
                 return ConfigFingerprint.OfRule(new Rule { RuleName = "r", Type = type }, c, 0.3f, 0.7f, 30f, 60f, d);
             }

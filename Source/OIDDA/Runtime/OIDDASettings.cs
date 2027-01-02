@@ -13,6 +13,9 @@ public class OIDDASettings : SettingsBase
     bool isSingle => GlobalType == GlobalType.Single;
     bool isMultiple => GlobalType == GlobalType.Multiple;
 
+    /// <summary> The initial value of <see cref="UpdateInterval"/>, and of <see cref="OIDDAConfig.DirectorUpdateInterval"/>. </summary>
+    internal const float InitialUpdateInterval = 1.0f;
+
     /// <summary>
     /// Select the mode.
     /// </summary>
@@ -44,10 +47,10 @@ public class OIDDASettings : SettingsBase
     [VisibleIf(nameof(isMultiple)), EditorOrder(1), EditorDisplay("DDA Config")]
     public List<JsonAssetReference<OIDDAConfig>> Configs;
     /// <summary>
-    /// Metrics update interval
+    /// Metrics update interval of the DDA. The Director has its own, <see cref="OIDDAConfig.DirectorUpdateInterval"/>, which starts from the same value.
     /// </summary>
     [EditorOrder(1), EditorDisplay("DDA Config"), Tooltip("Metrics update interval (seconds)")]
-    public float UpdateInterval = 1.0f;
+    public float UpdateInterval = InitialUpdateInterval;
     /// <summary>
     /// Collection of Static ORS (OIDDA Receiver Sender) agents for managing the OIDDA data.
     /// </summary>
