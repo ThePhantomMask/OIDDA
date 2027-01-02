@@ -109,7 +109,8 @@ internal sealed class ShortfallEstimator
 
         _mean = mean;
         _variance = variance;
-        // Learn gives a new second the weight 1 / _ticks: after n seconds the history still counts _ticks / (_ticks + n).
+        // The credibility of Buhlmann, with K set by hand: Learn gives a new second the weight 1 / _ticks, so after n seconds the history still counts K / (K + n).
+        // Later, when that weight is under the one of the half-life, it fades with the half-life.
         _ticks = Math.Min(_priorTicks, seconds);
         _tickTime = _tickLoss = 0f;
         _hasPrior = true;

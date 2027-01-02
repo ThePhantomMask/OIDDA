@@ -66,6 +66,7 @@ internal sealed class PlaySegmentHistory
         _tickLoss = 0.0;
     }
 
+    // Running mean and squares (Welford).
     void Add(double loss)
     {
         _seconds++;
@@ -109,7 +110,7 @@ internal sealed class PlaySegmentHistory
         seconds = 0;
         double total = 0.0;
 
-        // From the oldest to the newest, adding one segment at a time to the mean and the variance.
+        // From the oldest to the newest, adding one segment at a time to the mean and the variance (Chan, Golub and LeVeque, with weights).
         for (int age = _count - 1; age >= 0; age--)
         {
             ref readonly var s = ref _segments[(_next - 1 - age + _segments.Length) % _segments.Length];
