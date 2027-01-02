@@ -257,7 +257,7 @@ static partial class PemTests
         public DDEE D = new DirectorManager();
         public PlayerExperienceModel M = new();
         public GameplayGlobals G = new();
-        public OIDDAConfig C = new();
+        public OIDDAConfig C = new() { DirectorUpdateInterval = 0f }; // at every frame, whatever the default is
         public bool Model;
 
         public Rig(bool model, ExperienceSettings s = null, params Metrics[] extra) : this(new DirectorManager(), model, s, extra) { }

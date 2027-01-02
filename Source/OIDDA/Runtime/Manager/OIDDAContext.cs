@@ -862,7 +862,7 @@ public sealed class OIDDAContext
         public void Restart(OIDDAConfig config)
         {
             Estimator = new ShortfallEstimator(Settings.EmptyLevel, Settings.HorizonSeconds, Settings.HalfLifeSeconds, Settings.MinObservedSeconds,
-                config.UseSegmentHistory ? new PlaySegmentHistory(config.SegmentHistorySize, Settings.MinObservedSeconds) : null, config.SegmentPriorSeconds);
+                config.UseSegmentHistory ? new PlaySegmentHistory(config.SegmentHistorySize, Settings.MinObservedSeconds) : null, config.SegmentPriorSeconds, config.UseAdaptiveSegmentHistory);
             Written = float.NaN;
         }
     }

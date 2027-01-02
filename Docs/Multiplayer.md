@@ -86,7 +86,7 @@ Assign an `OIDDAGroupConfig` JSON asset to `OIDDAManager.GroupConfig` to turn th
 | `JoinWarmupSeconds` | 10 | A new player counts as neutral for the group (score 0.5, no intensity, stress or fatigue) for this long. Their own rules start at once. |
 | `IncludeDefaultPlayer` | on | Turn off where the default player is not a person. The network module does this on a dedicated server. |
 | `UseGroupFrustration` | off | The group Director also follows the players' frustration (see "Group frustration" below). Needs `UseExperienceModel` in the OIDDA config. |
-| `UpdateInterval` | 0.25 s | How often the group is evaluated. |
+| `UpdateInterval` | 0.25 s | How often the group is evaluated. It belongs to the group alone: the `DirectorUpdateInterval` of the `OIDDAConfig` is for the personal Directors of all the players. |
 | `UseSmoothing`, `SmoothingSpeed` | on, 0.1 | Smoothing of what group rules change. They belong to the group alone: the smoothing settings of the `OIDDAConfig` (`UseDirectorSmoothing`, `DirectorSmoothingSpeed`) are for the personal Directors of all the players. |
 | `GroupRules` | empty | Rules of the group Director. They act on group-level variables. A group has no DDA, so every group rule runs in the group Director whatever its `Type` (`DDA`, `Director` or `All`); `None` turns it off. Group configs saved before the rules were unified keep their rules. |
 
@@ -113,7 +113,7 @@ and `DirectorStatistics.FrustrationLevel` of the group Director; on a remote cli
 `UseExperienceModel` off the group frustration stays off and the log warns once. Experience clauses in `GroupRules` are never met:
 use a normal clause on `Group.Frustration` instead.
 
-**Combat hold and forecast.** Each player has their own, the past fights of `UseSegmentHistory` included. With `UseForecast` on, the group also publishes `Group.Risk.<resource>`, the highest
+**Combat hold and forecast.** Each player has their own, the past fights of `UseSegmentHistory` and the comparison of `UseAdaptiveSegmentHistory` included. With `UseForecast` on, the group also publishes `Group.Risk.<resource>`, the highest
 risk of its players that the resource runs out soon. See [Forecast.md](Forecast.md#several-players).
 
 **Leaving a player out of the group.** `ORS.SetGroupExcluded(playerId, true)` (or `OIDDAContext.ExcludedFromGroup`) takes a player

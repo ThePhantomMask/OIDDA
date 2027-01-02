@@ -75,6 +75,7 @@ A **play segment** is a fight or an attempt. It is not an *episode* of `UseEpiso
 | `SegmentHistorySize` | 10 | How many past segments to keep (1-100), for each resource. |
 | `SegmentPriorSeconds` | 10 | How many seconds watched the history is worth at the start of a segment (at least 1). |
 | `SegmentMaxSeconds` | 600 | A segment still open after this time is closed and not kept. Set it over your longest fight. 0: never. |
+| `UseAdaptiveSegmentHistory` | off | The history counts less while the fight is not like the past ones: see [below](#adaptive-history-when-the-player-changes). It needs `UseSegmentHistory`. |
 
 Mark the segments with the same calls as the [skill estimate](SkillEstimate.md), which can stay off:
 
@@ -118,10 +119,65 @@ A simulation: fights of 30 s with hits at random, 30 s of rest between them, 150
 | The same player, no rest between the fights | 0.07 > 0.04 | 0.09 > 0.06 | 0.08 > 0.06 | 0.07 > 0.06 |
 
 **It makes the forecast worse** when the past fights were not like this one: a player who suddenly gets much better, or an easy fight after hard ones, is believed in danger for the first seconds.
-With rare and heavy hits it helps only at the start. If your fights are very different from each other, or the player gets new equipment often, use a lower `SegmentPriorSeconds` or leave it off.
+With rare and heavy hits it helps only at the start. If your fights are very different from each other, or the player gets new equipment often, use a lower `SegmentPriorSeconds`, try the adaptive history below, or leave it off.
 
 The Brier score, against what then happened, gives the same picture with one exception: with easy and hard fights in turn it is a little better with the history also at the start.
 The tests print both (`SegmentSimulation` in `Tests/PEM/ForecastTests.cs`).
+
+## Adaptive history: when the player changes
+
+With `UseAdaptiveSegmentHistory` (**off** by default) the forecast compares what is lost in the fight with the past ones, second by second, and the history counts less while the two are far from each other.
+With it off, the forecasts are exactly those described above.
+
+### How it works
+
+After `n` seconds of the fight, let `d` be the mean loss of a second in it minus the mean `m` of the history, `v` the variance of the history, and `K` the seconds the history is worth. The history then counts as `D K` seconds instead of `K`:
+
+    D = 1                                     when (d / c)^2 <= v / n + v / K
+    D = (v / K) / ((d / c)^2 - v / n)         otherwise
+
+This is a *power prior*, with its weight estimated from the data (empirical Bayes). The sources, and how far we checked them, are in [REFERENCES.md](../REFERENCES.md).
+
+* **The seconds without losses count like the others.** A player who got better is recognised mostly by them.
+* **A single heavy blow never counts against the history.** When more is lost than in the past, the worst second is left out of the comparison. Two heavy blows close to each other can count.
+* The weight comes back if the difference goes away: a lucky start does not throw the history away.
+* At the start of a fight nothing has been seen, so nothing changes at second 0.
+* The comparison stops with the segment. The calm after a fight is not an improvement.
+* The history itself is not changed: the next fight starts again from all the past ones.
+
+Three things were set by hand, with no study behind them. They are in `ShortfallEstimator.cs`, not in the config:
+
+| | |
+| --- | --- |
+| `c` = 1.5 (`Tolerance`) | How many standard errors of difference are still taken as chance. With 1, the formula as published, a calculation gave an error about 0.03 higher after 3 seconds with a player who had not changed. Higher is steadier, and slower to react. |
+| The worst second left out | Only when more is lost than in the past. |
+| `MinSpread` = 0.5 | For the comparison, the deviation of the history is at least half its mean. Without it, past losses that were all equal would make any difference look certain. |
+
+### What it changes
+
+The same simulation: mean distance from the real risk, **without > with > with the adaptive** history. Lower is better. At the start the adaptive history is always the same as the plain one.
+
+| Player | After 3 s | After 5 s | After 10 s | After 20 s |
+| --- | --- | --- | --- | --- |
+| The same player | 0.161 > 0.059 > 0.066 | 0.153 > 0.062 > 0.065 | 0.133 > 0.063 > 0.064 | 0.101 > 0.058 > 0.059 |
+| Gets better slowly | 0.148 > 0.074 > 0.077 | 0.140 > 0.073 > 0.076 | 0.122 > 0.067 > 0.069 | 0.093 > 0.059 > 0.060 |
+| Suddenly much better, the next 3 fights | 0.047 > 0.206 > 0.199 | 0.045 > 0.177 > 0.155 | 0.042 > 0.132 > 0.105 | 0.037 > 0.086 > 0.067 |
+| Suddenly much worse, the next 3 fights | 0.291 > 0.219 > 0.229 | 0.277 > 0.194 > 0.193 | 0.241 > 0.149 > 0.142 | 0.178 > 0.105 > 0.100 |
+| Easy and hard fights in turn | 0.204 > 0.174 > 0.183 | 0.195 > 0.151 > 0.154 | 0.172 > 0.115 > 0.114 | 0.131 > 0.082 > 0.081 |
+| ... the easy ones (the last) | 0.060 > 0.146 > 0.146 | 0.058 > 0.127 > 0.127 | 0.053 > 0.094 > 0.089 | 0.045 > 0.064 > 0.062 |
+| ... the hard ones (the last) | 0.332 > 0.173 > 0.195 | 0.317 > 0.149 > 0.157 | 0.280 > 0.121 > 0.135 | 0.210 > 0.092 > 0.100 |
+| Rare, heavy hits | 0.125 > 0.126 > 0.129 | 0.124 > 0.134 > 0.137 | 0.123 > 0.140 > 0.141 | 0.122 > 0.134 > 0.135 |
+| The same player, no rest between the fights | 0.092 > 0.059 > 0.066 | 0.089 > 0.062 > 0.065 | 0.082 > 0.063 > 0.064 | 0.071 > 0.058 > 0.059 |
+
+* **Suddenly much better**: the error goes down, little after 3 seconds and more later. It is still well over the one without the history.
+* **The same player**: a little worse, by 0.007 at most.
+* **It makes the forecast worse** in other cases. The worst is a hard fight after an easy one, when easy and hard fights come in turn: up to 0.022 more after 3 seconds, and still 0.008 more after 20. The history, a mix of both, was closer to
+  the truth than the first seconds of the fight. A player who suddenly gets much worse is also forecast worse after 3 seconds (0.010 more), and better from 5 seconds on. A player who gets better slowly and rare, heavy hits lose up to 0.003.
+
+The Brier score gives the same picture, with one exception: for a player who suddenly gets much worse it is still a little higher after 5 seconds, and lower from 10 on.
+With another random seed, not used to choose anything, the differences between the plain and the adaptive history are the same within 0.006. The tests print both seeds.
+
+Turn it on if the player can change a lot from one fight to the next, for example with new equipment. If easy and hard fights come in turn, leave it off.
 
 ## Several players
 
@@ -143,6 +199,7 @@ ORS.Instance.EndAttempt(playerId, "warehouse_fight", playerWon);
 * Players in the warm-up or left out of the group do not count in either.
 * **Play segments**: each player has their own history and their own open attempts, so the same id can be open for several players. In a fight of the whole team call `BeginAttempt` and `EndAttempt` **for each player
   in it**: one who joins later has their own start, and one who dies can end before the others. The group has no history of its own: when a player starts from theirs, `Group.Risk.` follows at its next evaluation.
+* **Adaptive history**: with `UseAdaptiveSegmentHistory` the fight of each player is compared only with their own past ones. One who gets better does not change the forecast of the others; `Group.Risk.` is still the highest risk.
 * **Network**: both run on the server. The known risks are sent to the clients with the rest of the state, so on a client `TryGetShortfallRisk` gives the last one received: for its own player, for the others it receives
   (`ReplicateStateToAll`), and for a group with `TryGetGroupState(out var state)` and `state.TryGetShortfallRisk("Health", out var risk)`. `ReportCombat`, `BeginAttempt` and `EndAttempt` are ignored on a client, with a warning: call them on the server.
 * A player who disconnects and comes back finds the forecast as it was, with the past segments; the time away does not count. An attempt that was open is still open, and while the player is away it cannot be closed:
@@ -151,5 +208,5 @@ ORS.Instance.EndAttempt(playerId, "warehouse_fight", playerWon);
 ## Saved learning
 
 `CombatHoldSeconds`, when it is on, counts like the other settings of the Director. The settings of a forecast count for the rules that read its `OutputVariable`, in a condition or through a metric.
-`SegmentHistorySize`, `SegmentPriorSeconds` and `SegmentMaxSeconds` count with them while `UseSegmentHistory` is on, and so does turning it on or off.
+`SegmentHistorySize`, `SegmentPriorSeconds` and `SegmentMaxSeconds` count with them while `UseSegmentHistory` is on, and so does turning it on or off. `UseAdaptiveSegmentHistory` counts too, when both are on.
 Changing them discards the saved holdouts of those rules. See [SavedLearning.md](SavedLearning.md).

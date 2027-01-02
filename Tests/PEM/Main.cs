@@ -42,6 +42,10 @@ static partial class Program
         config.UseAdaptiveLearning = true;
         config.LearningSettings.ApplyLearning = true;
         config.LearningSettings.OutcomeVariables.Add(new OutcomeVariable { VariableName = "Health" });
+#if PEM
+        // The traces of master come from a Director that ran at every frame, then the default.
+        config.DirectorUpdateInterval = 0f;
+#endif
         NullValue = false;
         tweak?.Invoke(config);
         if (NullValue) globals.Values["Ghost"] = null;

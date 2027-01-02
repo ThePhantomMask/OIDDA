@@ -174,6 +174,7 @@ public sealed class OIDDAGroup
             UseDirectorSmoothing = config.UseSmoothing,
             SmoothingSpeed = config.SmoothingSpeed,
             UseDirector = true,
+            DirectorUpdateInterval = 0f, // at every update of the group, which has its own interval
             Rules = config.GroupRules ?? new List<Rule>()
         };
         _director.currentConfig = directorConfig;

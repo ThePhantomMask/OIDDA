@@ -106,7 +106,7 @@ For a rule of `Type` = `All` the Director counts too: see [below](#rules-the-dir
 * a rule that this level's config does not have is kept aside, for the level that has it;
 * two levels with **different configs that share the name of a rule** throw away each other's cases. Give those rules different names.
 
-A rule that reads a [forecast](Forecast.md), in a condition or through a metric, also loses its cases when the settings of that forecast change, those of the play segments included while `UseSegmentHistory` is on.
+A rule that reads a [forecast](Forecast.md), in a condition or through a metric, also loses its cases when the settings of that forecast change, those of the play segments and of their adaptive history included while `UseSegmentHistory` is on.
 
 ### Rules the Director runs too
 
@@ -138,10 +138,10 @@ visible difference, `MeasuredWeight` a small one, and the frustration limits cou
 
 Three things no fingerprint can see:
 
-* **The frame rate**, when `DirectorUpdateInterval` is 0 (the default): the Director then applies its rules once per frame, so at 120 fps they can act twice as often as at 60. **This is about the game too, not only the measures**:
-  with the same settings, who plays at 120 fps can get more interventions than who plays at 60. Set a fixed value, for example 0.5, **before** collecting data with the holdouts: changing it later discards
-  the cases of the rules of `Type` = `All`. It is in the OIDDA config; the `UpdateInterval` of `OIDDASettings` is for the DDA. Fewer evaluations mean fewer
-  interventions, so try the game again after setting it.
+* **The frame rate**, when `DirectorUpdateInterval` is 0: the Director then applies its rules once per frame, so at 120 fps they can act twice as often as at 60. **This is about the game too, not only the measures**:
+  with the same settings, who plays at 120 fps can get more interventions than who plays at 60. Choose the interval **before** collecting data with the holdouts: changing it later discards
+  the cases of the rules of `Type` = `All`. It is in the OIDDA config; the `UpdateInterval` of `OIDDASettings` is for the DDA. Both start from 1 second, and changing one does not change the other. Fewer evaluations mean fewer
+  interventions, so try the game again after setting it. **The default was 0 before**: a config saved with that 0 goes on at every frame, and one saved without the setting now takes 1.
 * The calls to `AddDirectorIntensity` in the code of your game.
 * Settings changed while the level runs: they are read when it starts.
 

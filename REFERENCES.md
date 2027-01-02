@@ -66,6 +66,9 @@ A source here says where the *method* comes from. It does not say that the metho
 | Play segments: in a new one the past ones count `K / (K + n)`, and what is seen now `n / (n + K)` | Credibility theory, Buhlmann [19]. There `K` comes from the data (the variance inside a risk over the variance between risks); setting it by hand, and using it for the variance too, is ours. |
 | Play segments: mean and variance of each one; putting them together | Welford [5]; Chan, Golub and LeVeque [11], with weights. |
 | Play segments: the weight halved every 3, less weight to the short ones, `K` = 10, 10 segments, 600 seconds before one is closed | Heuristic. |
+| Adaptive history: the past counts as `D K` seconds, with `D` between 0 and 1 | Power prior, Ibrahim and Chen [20]: the likelihood of the past data is raised to a power between 0 and 1. |
+| Adaptive history: `D = (v/K) / (max(d^2, v/n + v/K) - v/n)` | Empirical Bayes estimate of that power for normal data, Gravestock and Held [21], in the closed form given by [22]. Using it at every second of a fight, with the variance of the history for both, is ours. [22] calls for caution with this method. |
+| Adaptive history: `d / 1.5` in place of `d`, the worst second left out when more is lost than in the past, a deviation of at least half the mean | Heuristic. |
 | Normal distribution | Abramowitz and Stegun, 26.2.17 [17]. |
 | No decay of the intensity while the enemies engage the player | Left 4 Dead [18]. Ending the hold some seconds after the last report is ours. |
 
@@ -90,3 +93,6 @@ A source here says where the *method* comes from. It does not say that the metho
 17. M. Abramowitz, I. A. Stegun, *Handbook of Mathematical Functions*, 1964. **Second hand**: the book was not consulted. The result was compared with known values of the distribution.
 18. M. Booth, *The AI Systems of Left 4 Dead*, Valve, 2009. [Slides](https://cdn.fastly.steamstatic.com/apps/valve/2009/ai_systems_of_l4d_mike_booth.pdf). **Read** (the slides on adaptive dramatic pacing).
 19. H. Buhlmann, *Experience rating and credibility*, ASTIN Bulletin 4(3), 199-207, 1967. [Cambridge](https://www.cambridge.org/core/journals/astin-bulletin-journal-of-the-iaa/article/experience-rating-and-credibility/B9A879CE4A73397C653963B474A7F954). **Record only**; the formula is known from other works that describe it.
+20. J. G. Ibrahim, M.-H. Chen, *Power prior distributions for regression models*, Statistical Science 15(1), 46-60, 2000. [doi:10.1214/ss/1009212673](https://doi.org/10.1214/ss/1009212673). **Record only**.
+21. I. Gravestock, L. Held, *Adaptive power priors with empirical Bayes for clinical trials*, Pharmaceutical Statistics 16(5), 349-360, 2017. [doi:10.1002/pst.1814](https://doi.org/10.1002/pst.1814). **Record only**.
+22. *Comparison of Bayesian methods for extrapolation of treatment effects: a simulation study*, 2025. [arXiv:2504.01949](https://arxiv.org/abs/2504.01949). **Second hand**: the formula (appendix A.3) is known from an automatic summary of the page, not from the text itself. We derived it again and found the same.

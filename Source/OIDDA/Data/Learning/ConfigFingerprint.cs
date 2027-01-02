@@ -83,6 +83,7 @@ internal static class ConfigFingerprint
                 Add(b, "forecast", f.OutputVariable, f.VariableName, f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds);
                 // Only when it is on, so the saves made before still match.
                 if (config.UseSegmentHistory) Add(b, "play segments", config.SegmentHistorySize, config.SegmentPriorSeconds, config.SegmentMaxSeconds);
+                if (config.UseSegmentHistory && config.UseAdaptiveSegmentHistory) Add(b, "adaptive play segments");
             }
         }
     }

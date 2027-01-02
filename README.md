@@ -92,7 +92,7 @@ Each level has one `OIDDAManager`, with the variables and the config of its scen
 * A vector can be read and sent as `Vector`, `Float` or `Double` (`Vector3`, `Float3`, `Double3`): the variable keeps the type it has in the `GameplayGlobals`.
 * A rule on a variable of any other unknown type leaves it as it is, with a warning.
 * With the smoothing on, a rule reaches its value a little at a time: `SmoothingSpeed` (0 to 1) is the share of the change done in one second. Rules that act together on one variable add up.
-  `UseDDASmoothing` turns it on for the DDA, `UseDirectorSmoothing` for the Director. To give the Director its own speed, turn on `OverrideDirectorSmoothing` and set `DirectorSmoothingSpeed`. All of them are in the OIDDA config.
+  `UseDDASmoothing` turns it on for the DDA, `UseDirectorSmoothing` for the Director. To give the Director its own speed, turn on `OverrideDirectorSmoothing` and set `DirectorSmoothingSpeed`. All of them are in the OIDDA config; those of the Director count only with `UseDirector` on.
   A rule that acts again before the end starts from the value of that moment: what was left of the earlier change is not done.
 * A variable is moved by one system at a time. If the DDA and the Director both act on it, the last one that acted wins.
 * A DDA rule that has nothing to change (its variable is already at `MinValue` or `MaxValue`, is of another type, or does not exist) has not fired: no decision, no cooldown, no holdout, and nothing to learn from.

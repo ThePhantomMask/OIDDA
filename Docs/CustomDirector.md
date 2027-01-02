@@ -100,7 +100,7 @@ protected override void UpdateStress(float load, float deltaTime) =>
 
 * **The four states** (`Build`, `Peak`, `Fade`, `Relax`). The cooldown of the DDA and everything it learns are kept by state. A Director can skip some, or give them another meaning.
 * **How the rules are run**: the holdouts, and the smoothing shared with the DDA, depend on it.
-* **The timers, the interval and the history**: the `DirectorUpdateInterval` of the OIDDA config works for every Director, as long as an override of `OnDirectorUpdate` calls the base method.
+* **The timers, the interval and the history**: the `DirectorUpdateInterval` of the OIDDA config works for the Director of every player, as long as an override of `OnDirectorUpdate` calls the base method. A group has the `UpdateInterval` of its `OIDDAGroupConfig`.
 
 ## Saved learning
 
