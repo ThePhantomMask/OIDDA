@@ -6,6 +6,12 @@
 internal static class StrengthScaler
 {
     /// <summary>
+    /// Fuzzy logic: how far the rule goes from <paramref name="current"/> towards <paramref name="target"/> (what it would do with its condition fully met, learned
+    /// strength included) when the condition is met with this <paramref name="degree"/> (0 to 1). 1 gives the target, 0 the current value.
+    /// </summary>
+    public static GameplayValue ScaleByDegree(in GameplayValue current, in GameplayValue target, float degree) => Scale(current, target, degree);
+
+    /// <summary>
     /// Moves from <paramref name="current"/> towards <paramref name="target"/> (what the rule computed) by <paramref name="strength"/> times the
     /// normal distance: 1 gives the target, 0.5 half way, 2 twice as far.
     /// </summary>

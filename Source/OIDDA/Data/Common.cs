@@ -89,14 +89,32 @@ public abstract class ConditionBase
 
         return false;
     }
+
+    /// <summary>
+    /// How much the condition is met, from 0 (not at all) to 1 (fully). With every margin at 0 it is 1 when <see cref="IsMet(Dictionary{string, object}, in DifficultyContext)"/>
+    /// is true and 0 when it is false. It does not read <see cref="OIDDAConfig.UseFuzzyLogic"/>: who calls it does.
+    /// </summary>
+    public float Degree(Dictionary<string, object> metrics, in DifficultyContext ctx) => IsMet(metrics, ctx) ? 1f : 0f;
 }
 
 [Serializable]
 public class ConditionClause
 {
+    private bool isNumeric => CompareValue.Type is ValueType.Float or ValueType.Int;
+
     public string MetricName;
     public ComparisonOperator Operator;
     public GameplayValue CompareValue;
+
+    /// <summary>
+    /// Used only with <see cref="OIDDAConfig.UseFuzzyLogic"/>, and only for numbers (Float, Int). How far from <see cref="CompareValue"/>, on each side, the clause is
+    /// partly met, in the unit of the variable: its degree goes from 0 to 1 across that distance, and is 0.5 at the value. 0: met or not met, as without fuzzy logic.
+    /// </summary>
+    [VisibleIf(nameof(isNumeric)), Tooltip("Only with UseFuzzyLogic. Distance from the value, on each side, over which the clause goes from not met to met, in the unit of the variable. 0: a sharp threshold.")]
+    public float FuzzyMargin = 0f;
+
+    /// <summary> How much the clause is met, from 0 to 1. With <see cref="FuzzyMargin"/> at 0 it is <see cref="Evaluate"/>. </summary>
+    public float Degree(Dictionary<string, object> metrics) => Evaluate(metrics) ? 1f : 0f;
 
     public bool Evaluate(Dictionary<string, object> metrics)
     {
@@ -201,6 +219,16 @@ public class ExperienceClause
 
     [Range(0, 1), Tooltip("Confidence the dimension needs before this clause can be true. An estimate is worth at most 0.5.")]
     public float MinConfidence = 0.5f;
+
+    /// <summary>
+    /// Used only with <see cref="OIDDAConfig.UseFuzzyLogic"/>. Points, on each side of <see cref="Value"/>, over which the degree of the clause goes from 0 to 1 (0.5 at the value).
+    /// 0: met or not met, as without fuzzy logic. What is not known is never met, not even in part: <see cref="MinConfidence"/> stays a sharp limit.
+    /// </summary>
+    [Range(0, 100), Tooltip("Only with UseFuzzyLogic. Points, on each side of Value, over which the clause goes from not met to met. 0: a sharp threshold.")]
+    public float FuzzyMargin = 0f;
+
+    /// <summary> How much the clause is met, from 0 to 1. With <see cref="FuzzyMargin"/> at 0 it is <see cref="Evaluate"/>. </summary>
+    internal float Degree(in PlayerExperience experience) => Evaluate(experience) ? 1f : 0f;
 
     internal bool Evaluate(in PlayerExperience experience)
     {
@@ -345,10 +373,12 @@ public class RuleValue
     }
 
     /// <summary> Where this rule value moves the variable to. False when it would stay as it is (already at its limit, for example). </summary>
-    internal bool TryChange(in GameplayValue from, float strength, out GameplayValue to)
+    /// <param name="degree">How much the condition of the rule is met (0 to 1), with fuzzy logic. It is not the learned <paramref name="strength"/>: the two are kept apart.</param>
+    internal bool TryChange(in GameplayValue from, float strength, out GameplayValue to, float degree = 1f)
     {
         to = GameplayValueOperations.Apply(from, Value, Operator);
         if (strength != 1f) to = StrengthScaler.Scale(from, to, strength);
+        if (degree != 1f) to = StrengthScaler.ScaleByDegree(from, to, degree);
         to = ClampResult(to);
         return !Equals(from.Value, to.Value);
     }
