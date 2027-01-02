@@ -286,6 +286,7 @@ if the client leaves first.
 
 When the server stops (`NetworkManager.Stop`), every player is let go at once: as when they leave, identified players are saved (with
 `SaveProfiles`) and kept for `ReconnectGraceSeconds`, so they get their state back if the server starts again in the same scene.
+The clients can take about 30 seconds to notice (see [Troubleshooting](#troubleshooting)).
 
 The key travels in clear: the engine's default network driver (ENet) does not encrypt. Someone who can read the traffic can copy a
 key and take that player's kept state or profile. A game that needs more can supply keys bound to an account (see above) or use an
@@ -394,6 +395,7 @@ conversion.
 | State seems to lag or skip with `StateChannel = Unreliable` | Expected under packet loss: a lost message is not resent, the next one arrives within `StateSendInterval`. Use `Reliable` if every message matters. |
 | A client ignores every state message | Server and client use a different codec (for example a custom `OIDDANetworkCodec.Current` set on one side only: install the same codec on both sides, and raise the Protocol Version in the Network Settings when the codec changes), or the client is not connected. |
 | Client metrics are ignored | `AllowClientMetrics` is off, the metric is not in `AllowedClientMetrics`, the client is over `MaxReportsPerSecond`, or it was removed for invalid reports (the log says so). |
+| The server stopped, but a client still reads its last state | The client has not noticed yet: in a test on one PC it stayed `Connected` for about 30 seconds after `NetworkManager.Stop` on the host. If that matters, tell the clients with a message of your own before you stop the server. |
 | A client gets no state and its reports are ignored | It was removed from OIDDA for more than `MaxMetricViolations` invalid reports (see the warning in the log). It stays connected to the network; it is registered again after it reconnects. |
 
 With `DebugMode` on in the `OIDDAManager`, the network module logs the mode, `LocalClientId`, the ids of connecting
@@ -428,4 +430,10 @@ sequence number is not newer than the last applied; non-finite numbers become 0 
 
 The logic is tested without the engine, against a simulated copy of the engine's networking API whose signatures were read
 from the engine source, with golden-master traces of scripted scenarios for single player, local multiplayer and the group.
-It has **not** been run against a live engine session: try it in the editor with a host and at least one client.
+
+It was also run in the real engine (Flax 1.13, January 2027): two editors on one PC, a host and then a dedicated server, each with one client. The state
+the client received was compared with the server's (all of it but `ShouldSpawnEncounter`, which is drawn at random at each read). Also tried: client metrics
+and their limits, the removal of a client, reconnection, a restart of the network on the host, profiles read back from disk, a change of group and of level,
+and the `Unreliable` channel.
+
+**Not** tried in the engine: two machines (so no delay and no lost packets), more than one client at a time, and a cooked game.
