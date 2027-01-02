@@ -243,6 +243,7 @@ static partial class PemTests
         CustomDirectorMultiplayerTests();
         ForecastTests();
         ForecastMultiplayerTests();
+        SegmentMultiplayerTests();
         CodecTests();
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");

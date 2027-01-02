@@ -79,7 +79,11 @@ internal static class ConfigFingerprint
             bool Reads(ConditionBase c) => c?.Clauses != null && c.Clauses.Exists(x => x != null && x.MetricName == f.OutputVariable);
             if ((config.Metrics?.Exists(m => m != null && m.MetricName == f.OutputVariable) ?? false) || Reads(rule.Condition) ||
                 (rule.RuleExceptions?.Exists(e => e != null && Reads(e.Condition)) ?? false))
+            {
                 Add(b, "forecast", f.OutputVariable, f.VariableName, f.EmptyLevel, f.HorizonSeconds, f.HalfLifeSeconds, f.MinObservedSeconds);
+                // Only when it is on, so the saves made before still match.
+                if (config.UseSegmentHistory) Add(b, "play segments", config.SegmentHistorySize, config.SegmentPriorSeconds, config.SegmentMaxSeconds);
+            }
         }
     }
 

@@ -106,7 +106,7 @@ For a rule of `Type` = `All` the Director counts too: see [below](#rules-the-dir
 * a rule that this level's config does not have is kept aside, for the level that has it;
 * two levels with **different configs that share the name of a rule** throw away each other's cases. Give those rules different names.
 
-A rule that reads a [forecast](Forecast.md), in a condition or through a metric, also loses its cases when the settings of that forecast change.
+A rule that reads a [forecast](Forecast.md), in a condition or through a metric, also loses its cases when the settings of that forecast change, those of the play segments included while `UseSegmentHistory` is on.
 
 ### Rules the Director runs too
 

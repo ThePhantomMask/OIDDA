@@ -64,8 +64,10 @@ Run the dll directly (`dotnet run -- args` did not pass the arguments in earlier
 - The server (`ServerTests.cs`): what each client is sent, reconnection, metrics of the clients, and the clients of a server that changes level, stops, or turns its manager off.
   `FlaxNetworkStub.cs` stands in for the networking of the engine: nothing is sent, so the RPCs and a real connection are not tested.
 - Combat hold and forecast (`ForecastTests.cs`): the decay with and without reports, with long intervals, the states during a fight; the forecast against what happens with random losses, gaps in the values,
-  settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint.
+  settings out of range, a rule that reads the risk, wrong variables, both off, the fingerprint. The play segments: what is kept and for how long, the start from the history, a player who changes, attempts cancelled,
+  left without a start or one inside another, no allocations, the option off, and a simulation with and without the history (the lines `SIM`), also where it makes the forecast worse.
   In multiplayer: each player apart, what the group takes from them, a player parked and resumed, a restored profile, a remote client (a stand-in, without the network module).
+  The play segments of each player: kept apart, parked and resumed, dropped with a restored profile, closed when they are left open.
 
 ## Traces of master
 

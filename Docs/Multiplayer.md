@@ -113,7 +113,7 @@ and `DirectorStatistics.FrustrationLevel` of the group Director; on a remote cli
 `UseExperienceModel` off the group frustration stays off and the log warns once. Experience clauses in `GroupRules` are never met:
 use a normal clause on `Group.Frustration` instead.
 
-**Combat hold and forecast.** Each player has their own. With `UseForecast` on, the group also publishes `Group.Risk.<resource>`, the highest
+**Combat hold and forecast.** Each player has their own, the past fights of `UseSegmentHistory` included. With `UseForecast` on, the group also publishes `Group.Risk.<resource>`, the highest
 risk of its players that the resource runs out soon. See [Forecast.md](Forecast.md#several-players).
 
 **Leaving a player out of the group.** `ORS.SetGroupExcluded(playerId, true)` (or `OIDDAContext.ExcludedFromGroup`) takes a player

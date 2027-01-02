@@ -1325,7 +1325,7 @@ public class ORS : ORSAgent
 
     /// <summary>
     /// Starts a challenge and remembers the measured Difficulty of now. End it with <see cref="EndAttempt(string, bool)"/>, or give it up with <see cref="CancelAttempt(string)"/>.
-    /// Several can be open at once, each with its own id.
+    /// Several can be open at once, each with its own id. With <c>UseSegmentHistory</c> the forecasts also start from what was lost in the past attempts.
     /// </summary>
     public override void BeginAttempt(string challengeId)
     {

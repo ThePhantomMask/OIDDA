@@ -93,6 +93,26 @@ public class OIDDAConfig
     [Collection(Display = CollectionAttribute.DisplayType.Header), EditorDisplay("Forecast")]
     public List<ResourceForecast> Forecasts = new();
 
+    /// <summary>
+    /// Each play segment (from <c>ORS.BeginAttempt</c> to <c>ORS.EndAttempt</c>) starts its forecasts from what was lost in the past ones of this level.
+    /// Not the episodes of <c>LearningSettings.UseEpisodes</c>, which group decisions. Off by default: nothing changes without it.
+    /// </summary>
+    [EditorDisplay("Forecast")]
+    [Tooltip("The forecasts of a fight start from what the player lost in the past ones of this level. It needs UseForecast, and a game that calls ORS.BeginAttempt and EndAttempt. Off by default.")]
+    public bool UseSegmentHistory = false;
+
+    [EditorDisplay("Forecast")]
+    [Tooltip("How many past segments to keep (1-100). The recent ones count more.")]
+    public int SegmentHistorySize = 10;
+
+    [EditorDisplay("Forecast")]
+    [Tooltip("How many seconds watched the history is worth at the start of a segment (at least 1). Higher: it counts for longer, also when the player has changed.")]
+    public float SegmentPriorSeconds = 10f;
+
+    [EditorDisplay("Forecast")]
+    [Tooltip("A segment still open after this many seconds of game is closed and not kept: the game probably forgot to end an attempt. Set it over your longest fight. 0: never.")]
+    public float SegmentMaxSeconds = 600f;
+
     private bool hasDirectorSpeed => UseDirectorSmoothing && OverrideDirectorSmoothing;
 
     /// <summary> The smoothing speed the Director uses: its own with the override, otherwise the common one. </summary>
